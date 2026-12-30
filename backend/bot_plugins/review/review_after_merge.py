@@ -3,7 +3,7 @@ docs/design/2026-12-27-bots-redesign.md, "A problem merged unfixed").
 
 A blocking comment on a merged change stays open on the review site for good: nobody goes
 back to resolve it. So the Bot looks at the code itself. After each round of
-``core.bots.review_live`` (``start``) it takes the problems not known to be fixed
+``bot_plugins.review.review_live`` (``start``) it takes the problems not known to be fixed
 (``review_table.unfixed``, the page's own days only), and for each one due reads
 the comment's file on the branch the change went to (``bot_plugins.review.sources``, ``file_now``: the
 source's own allowed reads) and says: ``gone``, ``there`` or ``unsure``.
@@ -151,7 +151,7 @@ def _file_sha(record: dict, file: str) -> Optional[str]:
 def _merged_at(record: dict, records: list[dict], entry: Optional[dict]) -> tuple[Optional[datetime], bool]:
     """When *record*'s change was merged, and whether the store knows it (else it is the time
     of its review, a guess); ``(None, False)`` when it is not known to be merged."""
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     state = (entry or {}).get("state") if isinstance((entry or {}).get("state"), dict) else {}
     if review_table._recorded(record, records) != "merged" and state.get("status") != "merged":
         return None, False
@@ -178,7 +178,7 @@ def _later(row: dict, finding: dict, newest: list[dict], records: list[dict], ke
 def _due(records: list[dict], kept: dict[str, dict], now: datetime) -> list[tuple[dict, dict, dict, list[dict]]]:
     """``(row, finding, its last check, the later changes)`` of the comments to look at this
     round (module docstring)."""
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     newest = review_table.latest(records, now, review_table.MAX_DAYS)
     choices = review_table._choices(records)
     out = []
@@ -214,10 +214,10 @@ async def _fixed_by(thread: Any, row: dict, finding: dict, check: dict, later: l
                     state: dict) -> list[dict]:
     """The changes that may have fixed *finding* (module docstring, Which change); *state*:
     the stored one of its change."""
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     from bot_plugins.review.sources import REVIEW_SOURCES
     from core.bots.inputs import BotThread
-    from core.bots.review import record_ref
+    from bot_plugins.review.review import record_ref
     # the last look that found it there, or that the person corrected: fixed after that
     stood = max((t for t in (review_table._when(finding["said"].not_fixed_at),
                              review_table._when(check.get("at")) if check.get("verdict") == "there" else None) if t),
@@ -272,7 +272,7 @@ async def _look(row: dict, finding: dict, check: dict, later: list[dict], record
     ``_ModelFailed``."""
     from bot_plugins.review.sources import REVIEW_SOURCES
     from core.bots.inputs import BotThread
-    from core.bots.review import record_ref
+    from bot_plugins.review.review import record_ref
     # the newest review of that revision which read the change's files
     wrote = next(r for r in reversed(records) if r.get("kind") == "review" and r.get("key") == row["key"]
                  and r.get("revision") == finding.get("revision") and r.get("stage") == "done"
@@ -281,7 +281,7 @@ async def _look(row: dict, finding: dict, check: dict, later: list[dict], record
     text = await asyncio.wait_for(REVIEW_SOURCES.file_now(thread, finding["file"]), timeout=READS_S) \
         if finding.get("file") else None
     sha = _sha(text) if text is not None else ""
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     ruled = finding["said"].not_fixed_at
     when = review_table._when(ruled)
     meant = bool(when) and check.get("ruled") != ruled and not any(c["at"] > when for c in later) \
@@ -323,7 +323,8 @@ async def run(bot_id: str, *, now: Optional[datetime] = None) -> int:
     """One round of looks for *bot_id* (module docstring): how many ended with a check.
     A look that fails is noted (module docstring, A failure). Raises for a cancellation, or a ledger or store that cannot be read or written."""
     from core import executors
-    from core.bots import ledger, model_gate, review_live, review_table, store
+    from bot_plugins.review import review_live, review_table
+    from core.bots import ledger, model_gate, store
     from core.inbox.sources.base import SourceAuthError
     from core.inbox.sources.common import RateLimited
     now = now or datetime.now(timezone.utc)

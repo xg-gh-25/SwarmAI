@@ -1,7 +1,7 @@
 """A review Bot's page (design docs/design/2026-12-30-review-bot-page.md): one row per change
 of the last days, what it says of it, and whether it waits for the person's approval, all by
 rule. Nothing here reads a source: ``rows`` answers from the Bot's ledger and the store the
-runtime keeps fresh (``core.bots.review_live``).
+runtime keeps fresh (``bot_plugins.review.review_live``).
 
 **Rows** (``rows``): the changes that moved on the review site in the last *days* days or
 that the Bot reviewed in them: each with its newest finished review (``latest``: ``stage:
@@ -23,7 +23,7 @@ source's (``_from_source``). ``replies`` are the source's, None when not read.
   the source's last answer, else a record that says published.
 - ``fix``, of a problem only (``_fix``): ``fixed``; ``left`` (the person does not follow it
   up); ``unsure``; ``open``. After the merge nobody resolves a comment, so there the last
-  ``check`` of the code decides (``core.bots.review_after_merge``) and without one it is
+  ``check`` of the code decides (``bot_plugins.review.review_after_merge``) and without one it is
   ``unsure``. ``fixed_since`` says who found it fixed: ``bot`` or ``person``, whose
   ``not_fixed`` holds until a later check.
 
@@ -99,7 +99,7 @@ MAX_DAYS = 30
 CHOICES = ("no_follow", "handed", "fixed", "not_fixed")
 _COMMENT_KEYS = ("severity", "title", "file", "line", "end_line", "body", "blocking", "ref")
 
-#: what a row gives of a check of the code after the merge (``core.bots.review_after_merge``)
+#: what a row gives of a check of the code after the merge (``bot_plugins.review.review_after_merge``)
 _CHECK_KEYS = ("verdict", "at", "looked_at", "told_at", "why", "by")
 
 #: the change's facts a live read may give a row that lacks them
@@ -208,7 +208,7 @@ def _change_comments(record: dict, records: list[dict]) -> list[dict]:
     each with its ``revision``, whether a record says it was ``published`` or a later review
     saw it ``settled``, the ``ref_of`` (the thread ref of the review that wrote it, for its
     live read) and its ``item`` id (one kept has none: nothing to choose)."""
-    from core.bots.review import record_ref
+    from bot_plugins.review.review import record_ref
     key = record.get("key")
     by_ref: dict[str, dict] = {}
     settled: set[str] = set()
@@ -324,7 +324,7 @@ async def read_live(record: dict, groups: list[tuple[dict, list[str]]], out: Opt
     called. *out*: filled as it goes, so that a caller out of time has what was read."""
     from bot_plugins.review.sources import REVIEW_SOURCES, review_sources, unknown_status
     from core.bots.inputs import BotThread, is_configured
-    from core.bots.review import record_ref
+    from bot_plugins.review.review import record_ref
     from core.inbox.sources.base import SourceAuthError
     thread = BotThread(id=str(record.get("thread") or ""), input="code_review", ref=record_ref(record))
     out = {} if out is None else out
@@ -429,7 +429,7 @@ def _fix(f: dict, merged: bool) -> str:
 
 def unfixed(row: dict, f: dict) -> bool:
     """A problem the Bot wrote on a change merged since, not known to be fixed and not
-    decided about: what ``core.bots.review_after_merge`` looks at in the code."""
+    decided about: what ``bot_plugins.review.review_after_merge`` looks at in the code."""
     return row["status"] == "merged" and f["problem"] and f["by"] == "bot" and bool(f["ref"]) \
         and f["choice"] in (None, "not_fixed") and f["fix"] != "fixed"
 
@@ -498,8 +498,8 @@ def _why(key: str, records: list[dict], entry: dict, revision: int, now: datetim
     """Why the Bot has no finished review of the change's current *revision* (module docstring,
     ``held``), from what is recorded: ``{"code", "why"}``. *waiting*: it would wait for the
     person. *bot*: ``rows``'."""
-    from core.bots.method import in_scope
-    from core.bots.review import LEFT, REVIEW_TRIES, failed_tries
+    from bot_plugins.review.method import in_scope
+    from bot_plugins.review.review import LEFT, REVIEW_TRIES, failed_tries
 
     def say(code: str, why: Any = "") -> dict:
         return {"code": code, "why": str(why or "")}
@@ -588,7 +588,7 @@ def _finding(c: dict, detail: Optional[dict], *, by: str, kind: str, state: str,
 
 def _findings(record: dict, records: list[dict], entry: dict, status: str, comments: list[dict],
               choices: dict[str, Choice]) -> list[dict]:
-    from core.bots.review import fixed_states, written_refs
+    from bot_plugins.review.review import fixed_states, written_refs
     details = entry.get("details") if isinstance(entry.get("details"), dict) else None
     checks = entry.get("checks") if isinstance(entry.get("checks"), dict) else {}
     published = entry.get("published") if isinstance(entry.get("published"), dict) else {}

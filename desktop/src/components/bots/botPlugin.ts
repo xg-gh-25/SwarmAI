@@ -14,7 +14,7 @@
  * It is no boundary of safety: a plugin is SwarmAI's own code (designs 2026-12-30-bots-as-plugins,
  * 2026-12-30-all-bots-as-plugins).
  *
- * @exports type BotPlugin, type BotRow, type HomeLine, PLUGINS, pluginOf, nameOf, lineOf, addsTo, refreshesOf, weekOf
+ * @exports type BotPlugin, type BotRow, type HomeLine, PLUGINS, pluginOf, nameOf, lineOf, shownOf, addsTo, refreshesOf, weekOf
  */
 import type { ComponentType, LazyExoticComponent } from 'react';
 import type { BotDetail, DraftView, RosterRow, WeeklyReport, WorkRow } from '../../services/bots';
@@ -30,6 +30,8 @@ type Part<P> = LazyExoticComponent<ComponentType<P>>;
 /** What a Bot has that can wait, on the overview; no `text`: nothing. */
 export interface HomeLine { text: string; sub: string }
 
+/** What Accept would accept now. */
+type Current = NonNullable<BotDetail['current']>;
 type Run = (fn: () => Promise<unknown>) => Promise<void>;
 
 export interface BotPlugin {
@@ -87,6 +89,10 @@ export interface BotPlugin {
   };
   /** the refresh in the page's bar; `reads`: what is read again after it */
   refresh?: { of: (id: string, bot: BotDetail | undefined) => boolean; run: (id: string) => Promise<unknown>; reads: 'bots' | 'inbox' };
+  /** what else the person accepts with the SOP, wherever they do: what says which text they were
+   *  shown (sent with it, refused by the backend when it is another one), and the text itself, nothing for a Bot it
+   *  has no part in */
+  accepts?: { shown: (of: DraftView | Current) => Record<string, string>; Text: ComponentType<{ current: Current }> };
   /** a draft's enable form: what it adds, nothing for a draft it has no part in */
   Draft?: ComponentType<{ view: DraftView }>;
   /** the rows its own work leaves in a wake (`WorkRow`) */
@@ -124,6 +130,9 @@ function said<A>(of: () => A, otherwise: A): A {
 }
 export const nameOf = (p: BotPlugin | undefined, r: Pick<RosterRow, 'id' | 'name'>, t: T): string => said(() => p?.name?.(r.id, t), undefined) ?? r.name ?? r.id;
 export const lineOf = (p: BotPlugin, row: RosterRow, t: T): string => said(() => p.line?.(row, t) ?? '', '');
+/** What every plugin sends with an acceptance of what the person was shown. One that cannot say it
+ *  stops the acceptance: without its word the backend would take what was accepted before. */
+export const shownOf = (of: DraftView | Current): Record<string, string> => Object.assign({}, ...PLUGINS.map((p) => p.accepts?.shown(of)));
 /** The plugins that add something to this Bot's settings. */
 export const addsTo = (bot: BotDetail): BotPlugin[] => PLUGINS.filter((p) => said(() => !!p.adds?.to(bot), false));
 export const weekOf = (p: BotPlugin, report: WeeklyReport, t: T): string[] => said(() => p.week?.(report, t) ?? [], []);

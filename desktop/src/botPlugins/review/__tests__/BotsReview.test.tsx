@@ -1,7 +1,7 @@
 /**
  * A review Bot on the Bots page (design docs/design/2026-12-08-bots-review.md §3.9, the API
  * shapes of §8; mock docs/design/2026-12-08-bots-review-mockup.html), against a mocked Bots
- * service answering the review fixtures (__fixtures__/bot-page-review.json,
+ * service answering the review fixtures (fixtures/bot-page-review.json,
  * bot-draft-review.json; hand-written to §8).
  *
  * Invariants under test:
@@ -22,37 +22,39 @@ process.env.TZ = 'UTC';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { BotCard, BotDetail, BotReport, DraftView, WakePage } from '../../services/bots';
-import reviewPage from './__fixtures__/bot-page-review.json';
-import reviewHistory from './__fixtures__/bot-history-review.json';
-import reviewDraft from './__fixtures__/bot-draft-review.json';
+import type { BotCard, BotReport, WakePage } from '../../../services/bots';
+import type { ReviewBot, ReviewDraft } from '../api';
+import reviewPage from './fixtures/bot-page-review.json';
+import reviewHistory from './fixtures/bot-history-review.json';
+import reviewDraft from './fixtures/bot-draft-review.json';
 
 const svc = vi.hoisted(() => ({
   list: vi.fn<() => Promise<BotCard[]>>(),
   roster: vi.fn(),
-  detail: vi.fn<(id: string) => Promise<BotDetail>>(),
-  draft: vi.fn<(id: string) => Promise<DraftView>>(),
+  detail: vi.fn<(id: string) => Promise<ReviewBot>>(),
+  draft: vi.fn<(id: string) => Promise<ReviewDraft>>(),
   enable: vi.fn(),
-  setPublish: vi.fn<(id: string, publish: boolean) => Promise<void>>(),
   wakes: vi.fn<(id: string, before?: string) => Promise<WakePage>>(),
   report: vi.fn<(id: string) => Promise<BotReport>>(),
 }));
-vi.mock('../../services/bots', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../services/bots')>();
+vi.mock('../../../services/bots', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../services/bots')>();
   return { ...actual, botsService: svc };
 });
+const review = vi.hoisted(() => ({ setPublish: vi.fn<(id: string, publish: boolean) => Promise<void>>(), reviewSources: vi.fn(async () => []), reviews: vi.fn(), lookAtReviews: vi.fn(async () => false) }));
+vi.mock('../api', () => ({ reviewService: review }));
 const opener = vi.hoisted(() => ({ openExternal: vi.fn(() => Promise.resolve()) }));
-vi.mock('../../utils/openExternal', () => opener);
+vi.mock('../../../utils/openExternal', () => opener);
 
-import { BotsContent } from '../bots/BotsContent';
-import { ReviewScope } from './BotsReview';
-import type { T } from './botsText';
+import { BotsContent } from '../../../components/bots/BotsContent';
+import { ReviewScope } from '../BotsReview';
+import type { T } from '../../../components/layout/botsText';
 
-import type { BotsTarget } from '../../contexts/LayoutContext';
+import type { BotsTarget } from '../../../contexts/LayoutContext';
 
-const PAGE = reviewPage as unknown as BotDetail;
+const PAGE = reviewPage as unknown as ReviewBot;
 const HISTORY = reviewHistory as unknown as BotReport & Pick<WakePage, 'wakes'>;
-const DRAFT = reviewDraft as unknown as DraftView;
+const DRAFT = reviewDraft as unknown as ReviewDraft;
 const card = (d: Partial<BotCard> & { id: string }): BotCard => ({
   name: d.id, keeps: '', status: 'online', status_reason: '', last_wake_at: null,
   open_escalations: 0, ...d,
@@ -252,7 +254,7 @@ describe('a review Bot page', () => {
   ])('one switch says whether it publishes (%s) and saves the other choice', async (publish, words) => {
     svc.list.mockResolvedValue([reviewCard]);
     svc.detail.mockResolvedValue({ ...PAGE, publish });
-    svc.setPublish.mockResolvedValue(undefined);
+    review.setPublish.mockResolvedValue(undefined);
     renderBots('settings');
     const row = await screen.findByTestId('bot-settings-review');
     const toggle = within(row).getByTestId('bot-publish-toggle');
@@ -260,7 +262,7 @@ describe('a review Bot page', () => {
     expect(within(row).getByTestId('bot-publish-state').textContent).toBe(words);
     svc.detail.mockResolvedValue({ ...PAGE, publish: !publish });
     fireEvent.click(toggle);
-    await waitFor(() => expect(svc.setPublish).toHaveBeenCalledWith('cr-review', !publish));
+    await waitFor(() => expect(review.setPublish).toHaveBeenCalledWith('cr-review', !publish));
     await waitFor(() => expect(screen.getByTestId('bot-publish-toggle').getAttribute('aria-checked')).toBe(String(!publish)));
   });
 

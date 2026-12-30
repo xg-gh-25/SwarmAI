@@ -12,7 +12,7 @@ Each thread:
 
 1. **Which.** A thread is reviewed only when its ``ref`` names a source, a change and a
    positive revision, at least one package it names is in the review scope the person accepted
-   (``core.bots.method.in_scope``) or its source is one of which the person wants every change
+   (``bot_plugins.review.method.in_scope``) or its source is one of which the person wants every change
    reviewed (``method.every_change_since``), and the ledger has no finished review of it
    (``reviewable``). The change is then reviewed whole, its other packages too. The others
    are left out without a record.
@@ -92,7 +92,7 @@ Each thread:
    ``what``, ``decisions``, ``direction``, the ``summary`` and the checked comments
    (``comments``: ``severity``, ``title``, ``file``, ``line``, ``end_line``, ``body``,
    ``blocking``, the ``ref`` its draft got or None when nothing was written, ``published``),
-   which the Bots page's table reads (``core.bots.review_table``); the change's cursor (``cursor``: the last revision
+   which the Bots page's table reads (``bot_plugins.review.review_table``); the change's cursor (``cursor``: the last revision
    reviewed per ``<source>:<change>``) advances only with a ``done`` one, so a review that
    failed is the only one tried again. What wakes the Bot for a review is what no wake
    handled yet (``handled``: that cursor, the revisions whose tries ran out and the ones a
@@ -167,12 +167,13 @@ from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import unquote, urlsplit
 
 from core.bots import model_gate
+from bot_plugins.review.manifest import SCRATCH
 from bot_plugins.review.sources import TICKET_PEOPLE, ReviewComment
 from core.bots.inputs import BotThread
 
 logger = logging.getLogger(__name__)
 
-REVIEW_DIR = ".review"
+(REVIEW_DIR,) = SCRATCH
 #: the changes one wake reviews at the same time, how often it asks for new ones meanwhile (or
 #: when one's wait is over), and how long it starts reviews (module docstring)
 AT_ONCE = 3
@@ -455,7 +456,7 @@ def reviewable(threads: list[BotThread], accepted: dict, records: list[dict],
     bound since waits for the person's acceptance). *every*: the sources of which every change
     is reviewed (``method.every_change_since``); the source itself leaves out what was there
     before the person asked for it and does not wait for them."""
-    from core.bots.method import in_scope
+    from bot_plugins.review.method import in_scope
     done = cursor(records) or {}
     finished = {r.get("thread") for r in _review_records(records)
                 if r.get("stage") == "done" and r.get("outcome") == "done"}
@@ -1294,7 +1295,7 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
     ReviewFailed."""
     from core import executors, unattended
     from core.bots.definition import bot_dir
-    from core.bots.method import brains_binding
+    from bot_plugins.review.method import brains_binding
     from core.bots.research import _read_brain, recall
     from core.project_agent_session import brain_dir
     from core.inbox.sources.common import ItemUnreadable
@@ -1801,14 +1802,14 @@ async def _still_publishable(ctx, thread: BotThread, facts: dict) -> Any:
     published, nor is anything in a backend that does not run the Bots (a second one, another
     machine's)."""
     from core import executors
-    from core.bots import record_hashes, store, triggers
+    from core.bots import store, triggers
     from core.bots.actions import HOLD, Decision, decide
     if not triggers.running_here():
         return Decision(HOLD, "comments are published only where your Bots run")
 
     def read() -> tuple[bool, bool, list[str]]:
         # the values before their hashes, as a wake reads them (``runner._load``)
-        return store.chosen(ctx.bot_id, "publish"), store.is_paused(ctx.bot_id), record_hashes.changed(ctx.bot_id)
+        return store.chosen(ctx.bot_id, "publish"), store.is_paused(ctx.bot_id), store.changed(ctx.bot_id)
     try:
         chosen, paused, changed = await executors.run_in("bots", read)
     except Exception:  # noqa: BLE001 — cannot tell (RecordsUnchecked too): not published
@@ -1909,7 +1910,8 @@ async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict
     reads saw (``review_live``); what this read says is published is stored there too, for
     the weekly report (``core.bots.report``)."""
     from core import executors
-    from core.bots import ledger, review_live
+    from bot_plugins.review import review_live
+    from core.bots import ledger
     from bot_plugins.review.sources import REVIEW_SOURCES
     from core.bots.inputs import BotThread as _T
     from core.inbox.sources.base import SourceAuthError

@@ -605,7 +605,7 @@ async def test_the_review_sources_are_asked_off_the_loop(monkeypatch):
 
 
 async def test_a_reviews_fetched_files_are_written_off_the_loop(tmp_path, monkeypatch):
-    from core.bots.review_sources.github import GitHubReviewSource
+    from bot_plugins.review.review_sources.github import GitHubReviewSource
     from tests import test_bots_review_github as gh
     seen: list = []
     spy(monkeypatch, GitHubReviewSource, "_put", seen, static=True)

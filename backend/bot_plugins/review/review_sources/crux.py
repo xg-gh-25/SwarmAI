@@ -27,12 +27,12 @@ before it starts a server or sends anything (``CallRefused``):
   inside ``post_drafts`` and only on the thread's own change and revision;
 - ``CodeReviewWriteActions publish-comments`` only inside ``publish_drafts``, after its
   exact-refs check, on the thread's own change and revision. The executor calls it only for
-  a Bot whose comments the person chose to have published (``core.bots.review``). Nothing is
+  a Bot whose comments the person chose to have published (``bot_plugins.review.review``). Nothing is
   resolved: that stays the person's, and every other ``CodeReviewWriteActions`` action is
   refused.
 
 **Following** (design §3.10). ``followups(bot_id, follow)`` looks at each change the Bot
-follows (``core.bots.review.following``): ``get-cr-info`` (merged, or abandoned: ``_status``) and ``get-approval-status`` (approved: its
+follows (``bot_plugins.review.review.following``): ``get-cr-info`` (merged, or abandoned: ``_status``) and ``get-approval-status`` (approved: its
 ``allApprovals`` names someone; its ``approved`` only says the approval rules are met, true
 with nobody approving where no reviewer is required, so it is not read; measured 2026-12-09;
 an answer in another shape keeps the change followed) make a stop, carrying the revision it was seen at; one change that cannot be read is left for
@@ -49,7 +49,7 @@ for.
 word, compared upper-cased: ``MERGED_STATUSES`` (the site says ``SHIPPED``, also before the
 flag is set) is merged, ``ABANDONED_STATUSES`` (``CANCELED``) is abandoned, ``OPEN_STATUSES`` open, and any other word ``unknown``, never open
 (``bot_plugins.review.sources.unknown_status`` logs it once). An abandoned change is not pending either.
-**The Bots page's table** (``core.bots.review_table``) asks ``change_state(thread)``: the
+**The Bots page's table** (``bot_plugins.review.review_table``) asks ``change_state(thread)``: the
 change's status, its current ``revision``, who approved it (``approved_by``,
 ``get-approval-status``, as Following reads it), with its ``title``
 (``summary``), ``author`` (its id) and ``created_at`` when ``get-cr-info`` gives them, for
@@ -64,7 +64,7 @@ the status, title, author and approvers of every change of the week, also of tho
 reviewed; the same read the checks make), ``change_state``'s ``gates`` (the approval rules and the required checks that
 have not passed), ``approvers_at`` (who approved an older revision) and ``own_comments``
 (what the person wrote by hand).
-**After the merge** (``core.bots.review_after_merge``): ``file_now(thread, file)`` is the
+**After the merge** (``bot_plugins.review.review_after_merge``): ``file_now(thread, file)`` is the
 file on the package's ``destinationBranch`` (``get-cr-info``), a blob read as any other
 (the address of a blob on a branch is assumed, not measured: a read that fails is "cannot
 tell"); ``changes_named`` the merged changes among the ``CR-`` ids a reply names (at most
@@ -113,7 +113,7 @@ followed change's replies move nothing the list shows, so they are read once per
 The small read state (what was learned of each queued change's revision, each Bot's floor) is
 kept in the app data dir (``state_dir``), never in
 the workspace. It holds nothing about what a Bot was woken for or reviewed: that is the
-Bot's cursor, in its ledger (``core.bots.review.handled``).
+Bot's cursor, in its ledger (``bot_plugins.review.review.handled``).
 
 **Online and outstanding** (design 2026-12-14-bots-restart-reconcile R1): ``connect``
 starts the server and reads the queue once, the same rows ``outstanding``
@@ -217,9 +217,10 @@ from typing import Any, Callable, Iterator, Optional
 from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
 
 from bot_plugins.review.sources import REPLY_MAX, TICKET_PEOPLE, ReviewComment, register_review_source, review_sources, unknown_status
+from core import executors
 from core.bots.inputs import BotThread
 from core.inbox.sources.base import SourceAuthError
-from core.bots.review_sources.pace import Pace, soonest
+from bot_plugins.review.review_sources.pace import Pace, soonest
 from core.inbox.sources.common import (
     ItemUnreadable, RateLimited, SourceUnavailable, looks_like_auth_failure, rate_limit_from_text,
 )
@@ -1456,7 +1457,7 @@ class CruxReviewSource:
     async def followups(self, bot_id: str, follow: dict) -> tuple[list[BotThread], dict[str, dict]]:
         """The follow-up threads and the stops of the changes in *follow* (module
         docstring, Following)."""
-        from core.bots.review import follow_up_id
+        from bot_plugins.review.review import follow_up_id
         threads: list[BotThread] = []
         stops: dict[str, dict] = {}
         for key in sorted(follow or {}):
@@ -1556,7 +1557,7 @@ class CruxReviewSource:
         )
 
     async def change_state(self, thread: BotThread) -> dict:
-        """The change's state now, for the Bots page's table (``core.bots.review_table``):
+        """The change's state now, for the Bots page's table (``bot_plugins.review.review_table``):
         ``{"status", "approved", "approved_by", "revision"}`` from ``get-cr-info`` (``_status``)
         and ``get-approval-status`` (``_approved``), the two reads that
         following already makes, and when ``get-cr-info`` gives them ``title`` (its
@@ -1625,12 +1626,10 @@ class CruxReviewSource:
         change, revision = self._target(thread)
         info = await self._cr_info(change)
         page = await self._review_page(change, revision)
-        root = Path(into)
-        root.mkdir(parents=True, exist_ok=True)
-        base = root.resolve()
+        base = Path(into).resolve()
         written: list[str] = []
 
-        def put(rel: tuple[str, ...], text: str) -> None:
+        def write(rel: tuple[str, ...], text: str) -> None:
             target = base.joinpath(*rel)
             if not target.resolve().is_relative_to(base):
                 raise SourceUnavailable(f"crux: refused to write outside the review directory: {'/'.join(rel)}")
@@ -1638,9 +1637,12 @@ class CruxReviewSource:
             target.write_text(text, encoding="utf-8")
             written.append(PurePosixPath(*rel).as_posix())
 
+        async def put(rel: tuple[str, ...], text: str) -> None:
+            await executors.run_in("bots", write, rel, text)
+
         files = [f"{p.name}:{path}" for p in page.packages for path, _ in p.files]
         binary = [f"{p.name}:{path}" for p in page.packages for path, d in p.files if _is_binary(d)]
-        put(("change.json",), json.dumps({
+        await put(("change.json",), json.dumps({
             "change": change, "revision": revision, "summary": info.summary,
             "description": info.description, "author": info.author,
             "status": _status(info),
@@ -1648,7 +1650,7 @@ class CruxReviewSource:
             **({"binary_files": binary} if binary else {}),
             "url": review_url(self.host, change),
         }, indent=2, ensure_ascii=False))
-        put(("diff.patch",), "".join(d if d.endswith("\n") or not d else d + "\n"
+        await put(("diff.patch",), "".join(d if d.endswith("\n") or not d else d + "\n"
                                      for p in page.packages for _, d in p.files))
         scope = {p.name: frozenset(c for c in (p.commit, p.base) if c) for p in page.packages}
         with self._scope(_FETCH_SCOPE, scope):
@@ -1663,7 +1665,7 @@ class CruxReviewSource:
                     if text is None:      # not at the tip commit: deleted in a shape not recognised
                         logger.info("crux: %s:%s is not at the tip commit; not written", pkg.name, path)
                         continue
-                    put(("files", pkg.name, *parts), text)
+                    await put(("files", pkg.name, *parts), text)
                 # standards are the package's own rules, read where the change is based:
                 # nothing the change's author wrote (in any revision) is a standard
                 if not pkg.base:
@@ -1671,9 +1673,9 @@ class CruxReviewSource:
                     continue
                 agents = await self._blob(pkg.name, pkg.base, "AGENTS.md", optional=True)
                 if agents is not None:
-                    put(("standards", pkg.name, "AGENTS.md"), agents)
+                    await put(("standards", pkg.name, "AGENTS.md"), agents)
                 for rel, text in await self._steering(pkg.name, pkg.base):
-                    put(("standards", pkg.name, *STEERING.split("/"), *rel.split("/")), text)
+                    await put(("standards", pkg.name, *STEERING.split("/"), *rel.split("/")), text)
         read = 0
         people: dict[str, dict] = {}
         candidates = [t for t in dict.fromkeys(_TICKET.findall(thread.title or "")) if not t.startswith("CR-")]
@@ -1682,7 +1684,7 @@ class CruxReviewSource:
                 break
             data = await self._ticket(ticket)
             if data is not None:
-                put(("tickets", f"{ticket}.md"), _ticket_text(ticket, data))
+                await put(("tickets", f"{ticket}.md"), _ticket_text(ticket, data))
                 people[ticket] = _ticket_known_to(ticket, data)
                 read += 1
         await asyncio.to_thread((base / TICKET_PEOPLE).write_text, json.dumps(people, ensure_ascii=False),
@@ -1692,7 +1694,7 @@ class CruxReviewSource:
                      **({"parentRef": parent} if isinstance(parent := c.get("parentRef") or c.get("parent_ref"), str)
                         and parent else {})}
                     for c in page.comments if isinstance(c.get("revision"), int) and c["revision"] <= revision]
-        put(("comments.json",), json.dumps(comments, indent=2, ensure_ascii=False))
+        await put(("comments.json",), json.dumps(comments, indent=2, ensure_ascii=False))
         return written
 
     async def _steering(self, package: str, commit: str) -> list[tuple[str, str]]:
@@ -2081,7 +2083,7 @@ async def set_alias(alias: str, *, host: Optional[str] = None, own_changes: Opti
     read of the queue, save them in the source options and return them. *own_changes*,
     when given, sets whether the person's own queue page is read too (the saved choice
     is kept when None); when on, the validating read reads that page as well."""
-    options = load_options(state_dir)
+    options = await executors.run_in("bots", load_options, state_dir)
     if own_changes is not None:
         options["own_changes"] = bool(own_changes)
     probe = CruxReviewSource(options, client=client, state_dir=state_dir)
@@ -2089,15 +2091,19 @@ async def set_alias(alias: str, *, host: Optional[str] = None, own_changes: Opti
         options["alias"], options["host"] = await probe.validate_identity(alias, host or options.get("host") or "")
     finally:
         await probe.close()
-    _write_json((state_dir or _default_state_dir()) / "crux-options.json", options)
+    await executors.run_in("bots", _write_json, (state_dir or _default_state_dir()) / "crux-options.json", options)
     if isinstance(review_sources().get(SOURCE), CruxReviewSource):
-        install(options, state_dir=state_dir)      # the live source takes them at once
+        _take(CruxReviewSource(options, state_dir=state_dir))      # the live source takes them at once
     return options
 
 
 def install(options: Optional[dict] = None, **kwargs: Any) -> CruxReviewSource:
     """Register the crux review source (its saved options when none are given)."""
-    adapter = CruxReviewSource(options if options is not None else load_options(kwargs.get("state_dir")), **kwargs)
+    return _take(CruxReviewSource(options if options is not None else load_options(kwargs.get("state_dir")), **kwargs))
+
+
+def _take(adapter: CruxReviewSource) -> CruxReviewSource:
+    """*adapter* reads the source from now on, in place of the one before."""
     old = review_sources().get(SOURCE)
     register_review_source(SOURCE, adapter)
     if isinstance(old, CruxReviewSource) and old is not adapter:

@@ -11,8 +11,8 @@ the first review page (`2026-12-08-bots-review.md` §3.11) and the review part o
 `2026-12-27-bots-redesign.md`. It was accepted with a mockup of invented data
 (`2026-12-30-review-bot-page-mock.html`); where the two differ, this text holds.
 
-Code: `backend/core/bots/review_table.py` (the rules), `review_live.py` (what is kept and read),
-`review_sources/`, `desktop/src/components/bots/ReviewPage.tsx`, `reviewText.ts`.
+Code: `backend/bot_plugins/review/review_table.py` (the rules), `review_live.py` (what is kept and read),
+`review_sources/`, `desktop/src/botPlugins/review/ReviewPage.tsx`, `reviewText.ts`.
 
 Who comes here: the person whose name is on the comments and who approves changes. They ask: what
 waits for my approval, and what does the Bot advise? What was reviewed, what did we say, can the

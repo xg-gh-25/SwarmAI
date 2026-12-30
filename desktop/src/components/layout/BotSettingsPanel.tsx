@@ -13,7 +13,8 @@
  * 4. 它看什么 — the accepted inputs (each removable after a confirmation, never the last,
  *    never one the Bot is there for, `kept_inputs`), inputs named but not accepted, inputs it can add, when it
  *    wakes, and the people and projects it watches (each added or removed in place).
- * 5. 它怎么做 — when the SOP was accepted; its text and method folded under 查看全文.
+ * 5. 它怎么做 — when the SOP was accepted; its text, and what a plugin has accepted with it
+ *    (`BotPlugin.accepts`), folded under 查看全文.
  *    When what is on disk differs from what was accepted (or nothing was), that is said and
  *    Accept stands out; else Accept is inside the fold.
  * A changed Bot's records come first (what a confirm keeps).
@@ -26,7 +27,7 @@ import { botsService, type BotCard, type BotDetail } from '../../services/bots';
 import { fmtTs } from './overlayShell';
 import { SectionLabel } from '../overlay';
 import { ErrorBoundary } from '../common/ErrorBoundary';
-import { addsTo } from '../bots/botPlugin';
+import { PLUGINS, addsTo, shownOf } from '../bots/botPlugin';
 import { SettingRow } from '../bots/SettingRow';
 import { statusReason, type T } from './botsText';
 
@@ -128,8 +129,7 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, t
   const acceptButton = (
     <button type="button" className={`btn-sm ${needsAccept ? 'btn-primary' : 'btn-ghost'} self-start`} data-testid="bot-accept"
       disabled={busy || !current?.sop.sha}
-      onClick={() => run(() => botsService.accept(bot.id, { sop_sha: current?.sop.sha ?? '',
-        ...(current?.method?.sha ? { method_sha: current.method.sha } : {}) }))}>
+      onClick={() => run(async () => botsService.accept(bot.id, { sop_sha: current?.sop.sha ?? '', ...(current && shownOf(current)) }))}>
       {t('ui.BotsOverlay.accept')}</button>
   );
 
@@ -287,12 +287,7 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, t
             <summary className={`cursor-pointer text-small ${muted}`}>{t('ui.BotSettings.fullText')}</summary>
             <div className="flex flex-col gap-2 pt-2">
               <pre className={pre} data-testid="bot-current-sop">{current.sop.text ?? t('ui.BotsOverlay.sopUnreadable')}</pre>
-              {current.method && (
-                <div className="flex flex-col gap-1">
-                  <span className="font-mono text-small">{t('ui.BotDrafts.method', { name: current.method.name })}</span>
-                  <pre className={pre} data-testid="bot-current-method">{current.method.text ?? current.method.why ?? t('ui.BotsOverlay.sopUnreadable')}</pre>
-                </div>
-              )}
+              {PLUGINS.map(({ accepts }, i) => accepts && <ErrorBoundary key={i} variant="panel"><accepts.Text current={current} /></ErrorBoundary>)}
               {!needsAccept && acceptButton}
             </div>
           </details>

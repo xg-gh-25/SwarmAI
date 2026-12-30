@@ -28,6 +28,7 @@ import i18n from '../../i18n';
 import type { BotCard, BotDetail, DraftView } from '../../services/bots';
 import type { InboxCounts, ItemOut } from '../../services/inbox';
 import { ApiError } from '../../services/api';
+import type { ReviewBot } from '../../botPlugins/review/api';
 import pageFixture from './__fixtures__/bot-page.json';
 import historyFixture from './__fixtures__/bot-history.json';
 
@@ -38,13 +39,14 @@ const bots = vi.hoisted(() => ({
   setGoal: vi.fn(), setPaused: vi.fn(), accept: vi.fn(), declineProposal: vi.fn(),
   addInput: vi.fn(), removeInput: vi.fn(), closeEscalation: vi.fn(), inputs: vi.fn(),
   draft: vi.fn<(id: string) => Promise<DraftView>>(), enable: vi.fn(), closeLoop: vi.fn(),
-  reviewSources: vi.fn(),
   report: vi.fn(async () => historyFixture),
 }));
 vi.mock('../../services/bots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/bots')>();
   return { ...actual, botsService: bots };
 });
+const review = vi.hoisted(() => ({ reviewSources: vi.fn() }));
+vi.mock('../../botPlugins/review/api', () => ({ reviewService: review }));
 const inbox = vi.hoisted(() => ({
   counts: vi.fn<() => Promise<InboxCounts>>(),
   items: vi.fn<(lane: string) => Promise<ItemOut[]>>(),
@@ -78,7 +80,7 @@ const item = (id: string): ItemOut => ({
 beforeEach(async () => {
   await i18n.changeLanguage('en');
   bots.inputs.mockResolvedValue({ kinds: {}, sources: [] });
-  bots.reviewSources.mockResolvedValue([{ source: 'github', configured: true, health: null }]);
+  review.reviewSources.mockResolvedValue([{ source: 'github', configured: true, health: null }]);
   inbox.counts.mockResolvedValue({ sends_need_you: 0,
     updated_at: new Date().toISOString() });
   inbox.items.mockImplementation(async (lane) => (lane === 'reply' ? [item('r1')] : []));
@@ -219,7 +221,7 @@ describe('Accept shows what it accepts (fix 6)', () => {
   });
 
   it('a review Bot shows its method as it is now and sends that text\'s sha', async () => {
-    const reviewer: BotDetail = { ...INBOX_BOT, current: { ...PAGE.current!,
+    const reviewer: ReviewBot = { ...INBOX_BOT, current: { ...PAGE.current!,
       method: { name: 's_review/references/bot-mode.md', text: '# Review method', sha: 'method-sha' } } };
     serve(reviewer);
     renderBots({ target: { bot: 'inbox', tab: 'settings' } });

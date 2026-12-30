@@ -211,6 +211,7 @@ def test_the_folder_of_a_broken_plugin_is_backed_up_and_closed_to_jobs(root):
     "raise RuntimeError('x')", "IDS = ('a')", "IDS = ('a',)\nACTIONZ = {}", "IDS = ('a',)\nPLACE = '1'",
     "IDS = ('a',)\nPRIVATE_DIRS = {'Services': ()}", "IDS = ('a',)\nPRIVATE_DIRS = {'Services/../x': ()}",
     "IDS = ('a',)\nPRIVATE_DIRS = {'/etc/x': ()}", "IDS = ('a',)\nPRIVATE_DIRS = {'Services/a': 'tmp'}",
+    "SCRATCH = ('../x',)", "SCRATCH = ('.a/b',)", "SCRATCH = ('SOP.md',)",
     "IDS = ('xiaohongshu',)", "INPUTS = {'x': {'wrok': 'y'}}", "TEMPLATES = {'a': '/etc/x'}",
     "SOURCES = {'x': {'module': 'a.b', 'label': ('X', 'X')}}", "IDS = ('a', 'b')\nOTHER_SOURCES = True",
     "ACTIONS = {'x': {'work': 'w', 'as_you': True}}", "ACTIONS = {'x': {'work': 'w', 'choice': 'c'}}", "ACTIONS = {'x': {}}",

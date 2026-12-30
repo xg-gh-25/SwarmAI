@@ -14,26 +14,27 @@ process.env.TZ = 'UTC';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { BotCard, BotDetail, DraftView, ReviewBar } from '../../services/bots';
-import reviewPage from './__fixtures__/bot-page-review.json';
-import reviewDraft from './__fixtures__/bot-draft-review.json';
+import type { BotCard } from '../../../services/bots';
+import type { ReviewBar, ReviewBot, ReviewDraft } from '../api';
+import reviewPage from './fixtures/bot-page-review.json';
+import reviewDraft from './fixtures/bot-draft-review.json';
 
 const svc = vi.hoisted(() => ({
   list: vi.fn<() => Promise<BotCard[]>>(),
   roster: vi.fn(),
-  detail: vi.fn<(id: string) => Promise<BotDetail>>(),
-  draft: vi.fn<(id: string) => Promise<DraftView>>(),
+  detail: vi.fn<(id: string) => Promise<ReviewBot>>(),
+  draft: vi.fn<(id: string) => Promise<ReviewDraft>>(),
   enable: vi.fn(),
 }));
-vi.mock('../../services/bots', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../services/bots')>();
+vi.mock('../../../services/bots', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../services/bots')>();
   return { ...actual, botsService: svc };
 });
-vi.mock('../../utils/openExternal', () => ({ openExternal: vi.fn(() => Promise.resolve()) }));
+vi.mock('../../../utils/openExternal', () => ({ openExternal: vi.fn(() => Promise.resolve()) }));
 
-import { BotsContent } from '../bots/BotsContent';
-import { ReviewBarLine } from './BotsReview';
-import type { T } from './botsText';
+import { BotsContent } from '../../../components/bots/BotsContent';
+import { ReviewBarLine } from '../BotsReview';
+import type { T } from '../../../components/layout/botsText';
 
 const SILENT: ReviewBar = { min_confidence: 9, severities: ['blocking', 'non-blocking'], when_clean: 'silent', stable_after_s: 60 };
 const DEFAULT: ReviewBar = { min_confidence: 7, severities: ['blocking', 'non-blocking', 'suggestion', 'nitpick'],
@@ -59,7 +60,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 describe('the review bar', () => {
   it('is shown in the enable form', async () => {
     svc.list.mockResolvedValue([card({ id: 'cr-review', name: 'CR Review', status: 'not_started', draft: true })]);
-    svc.draft.mockResolvedValue({ ...(reviewDraft as unknown as DraftView), review: SILENT });
+    svc.draft.mockResolvedValue({ ...(reviewDraft as unknown as ReviewDraft), review: SILENT });
     renderBots();
     const page = await screen.findByTestId('bot-draft-cr-review');
     const section = within(page).getByTestId('bot-draft-review');
@@ -79,7 +80,7 @@ describe('the review bar', () => {
 
   it('is shown on the Bot page', async () => {
     svc.list.mockResolvedValue([card({ id: 'cr-review', name: 'CR Review' })]);
-    svc.detail.mockResolvedValue({ ...(reviewPage as unknown as BotDetail), review: SILENT });
+    svc.detail.mockResolvedValue({ ...(reviewPage as unknown as ReviewBot), review: SILENT });
     renderBots();
     const page = await screen.findByTestId('bot-settings');
     expect(within(page).getByTestId('bot-review-bar-clean').textContent).toBe('A clean change gets no comment at all');
@@ -87,7 +88,7 @@ describe('the review bar', () => {
 
   it('shows no bar on a page that has none', async () => {
     svc.list.mockResolvedValue([card({ id: 'cr-review', name: 'CR Review' })]);
-    svc.detail.mockResolvedValue({ ...(reviewPage as unknown as BotDetail), review: undefined });
+    svc.detail.mockResolvedValue({ ...(reviewPage as unknown as ReviewBot), review: undefined });
     renderBots();
     const page = await screen.findByTestId('bot-settings');
     expect(within(page).queryByTestId('bot-review-bar')).toBeNull();

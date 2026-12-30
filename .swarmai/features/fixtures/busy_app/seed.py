@@ -80,7 +80,8 @@ async def _inbox(now: datetime) -> None:
 
 def _bots(now: datetime) -> None:
     from config import get_swarmws
-    from core.bots import ledger, review_live
+    from bot_plugins.review import review_live
+    from core.bots import ledger
     from core.bots.store import _write_json
     from bot_plugins.inbox.template import seed_inbox_bot
     ws = Path(get_swarmws())

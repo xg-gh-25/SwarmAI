@@ -25,13 +25,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { overlayQuery } from './overlayQueries';
 import { useEscape } from '../../hooks/useLayer';
-import { OverlayError, OverlayLoading } from './OverlayState';
-import { Avatar, channelIcon, channelVar } from '../inbox/parts';
-import { Act, Section, Tag, type Hue } from '../look';
+import { OverlayError, OverlayLoading } from '../../components/layout/OverlayState';
+import { Avatar, channelIcon, channelVar } from '../../components/inbox/parts';
+import { Act, Section, Tag, type Hue } from '../../components/look';
 import { isApiError } from '../../services/api';
-import { botsService, type ReviewSource } from '../../services/bots';
+import { reviewService, type ReviewSource } from './api';
+import { sourcesQuery } from './queries';
 
 const CRUX = 'crux';
 const GITHUB = 'github';
@@ -45,7 +45,7 @@ const TONE_HUE: Record<Tone, Hue | undefined> = { ok: 'good', error: 'error', wa
 
 export function ReviewSourcesGroup() {
   const { t } = useTranslation();
-  const q = useQuery(overlayQuery.botReviewSources());
+  const q = useQuery(sourcesQuery());
   return (
     <div className="mt-9" data-testid="bots-review-sources">
       <Section title={t('ui.BotReviewSources.title')} />
@@ -164,14 +164,14 @@ function CruxForm({ id, busy, setBusy, setOutcome, configured, savedOwn, onClose
     setBusy(true);
     setOutcome(null);
     try {
-      const got = await botsService.setCrux(alias.trim(), host.trim(), own);
+      const got = await reviewService.setCrux(alias.trim(), host.trim(), own);
       setOutcome({ saved: t(got.own_changes ? 'ui.BotReviewSources.savedOwn' : 'ui.BotReviewSources.saved',
         { alias: got.alias, host: got.host }) });
     } catch (e) {
       setOutcome({ error: reasonOf(e, t('ui.BotReviewSources.saveFailed')) });
     } finally {
       setBusy(false);
-      void qc.invalidateQueries({ queryKey: overlayQuery.botReviewSources().queryKey });
+      void qc.invalidateQueries({ queryKey: sourcesQuery().queryKey });
     }
   };
 

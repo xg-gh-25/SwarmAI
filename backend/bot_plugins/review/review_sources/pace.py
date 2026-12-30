@@ -1,6 +1,6 @@
 """How often a review source is read (design docs/design/2026-12-08-bots-review.md §3.7): one
 ``Pace`` per source, shared by everything that reads it in the background (what wakes a Bot, its
-wake, the page's rounds in ``core.bots.review_live``, every Bot).
+wake, the page's rounds in ``bot_plugins.review.review_live``, every Bot).
 
 - **One list read serves all** (``listed``): a list read less than ``REUSE_S`` ago is given
   again, so the check, the wake it starts and the page's round of the same minute cost one.

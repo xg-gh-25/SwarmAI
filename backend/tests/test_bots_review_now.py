@@ -27,9 +27,10 @@ import pytest
 
 from bot_plugins.review import sources as review_inputs
 from bot_plugins.review.work import record_choice
-from core.bots import inputs, ledger, review_after_merge as after, review_live, review_table, store
+from bot_plugins.review import review_after_merge as after, review_live, review_table
+from core.bots import inputs, ledger, store
 from core.bots.inputs import BotThread
-from core.bots.review_sources import crux
+from bot_plugins.review.review_sources import crux
 from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
     BOT, _clean, install, ready,
@@ -615,7 +616,7 @@ def test_a_round_starts_the_looks_and_the_stop_cancels_them(client, monkeypatch)
 
 
 def test_crux_reads_one_file_on_the_branch_and_nothing_else(tmp_path):
-    from core.bots.review_sources import crux
+    from bot_plugins.review.review_sources import crux
     from tests.test_bots_review_crux import blob_url
     server = FollowServer()
     src = make(server, Clock(), tmp_path)

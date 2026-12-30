@@ -428,24 +428,9 @@ export const overlayQuery = {
     queryFn: ofBots((s) => s.templates()),
     staleTime: 0,
   }),
-  /** A review Bot's changes of the last 7 days, with their state as the Bot
-   *  runtime keeps it fresh in the background (no review-source read when the page opens):
-   *  read again when the Bot woke since (a wake reviews more). */
-  botReviews: (id: string, lastWake?: string | null) => ({
-    queryKey: ['overlay', 'bots', 'reviews', id, lastWake ?? null] as const,
-    queryFn: ofBots((s) => s.reviews(id)),
-    staleTime: OVERLAY_STALE_MS,
-  }),
   botDraft: (id: string) => ({
     queryKey: ['overlay', 'bots', 'draft', id] as const,
     queryFn: ofBots((s) => s.draft(id)),
-    staleTime: 0,
-  }),
-  /** The code-review sources (BotReviewSources): under 'bots', so a set-up there reads
-   *  them again; read fresh on every open (a source's health changes with every poll). */
-  botReviewSources: () => ({
-    queryKey: ['overlay', 'bots', 'review-sources'] as const,
-    queryFn: ofBots((s) => s.reviewSources()),
     staleTime: 0,
   }),
   /** The Brain page: what was decided and corrected this week, one Brain's last decisions,

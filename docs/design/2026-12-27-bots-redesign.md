@@ -8,8 +8,8 @@ status: active
 
 Status: in force. Code: `backend/core/inbox/owners.py`, `backend/core/inbox/agenda.py`,
 `backend/core/inbox/trends.py`, `backend/core/inbox/heat.py`, `backend/core/bots/roster.py`, `backend/core/bots/model_gate.py`,
-`backend/core/bots/review_table.py`, `backend/core/bots/review_live.py`,
-`backend/core/bots/review_after_merge.py`,
+`backend/bot_plugins/review/review_table.py`, `backend/bot_plugins/review/review_live.py`,
+`backend/bot_plugins/review/review_after_merge.py`,
 `desktop/src/components/bots/`. It replaces the page layout of
 `2026-12-01-bots-entry.md` §5A and the Inbox lanes as pages of `2026-11-20-inbox.md` §7.
 

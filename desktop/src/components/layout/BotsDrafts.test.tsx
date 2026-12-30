@@ -18,6 +18,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { BotCard, BotDetail, BotTemplate, DraftView } from '../../services/bots';
+import type { ReviewDraft } from '../../botPlugins/review/api';
 import pageFixture from './__fixtures__/bot-page.json';
 
 const bots = vi.hoisted(() => ({
@@ -30,6 +31,8 @@ const bots = vi.hoisted(() => ({
   enable: vi.fn(),
   inputs: vi.fn(),
 }));
+// the "add" page lists the review sources too
+vi.mock('../../botPlugins/review/api', () => ({ reviewService: { reviewSources: vi.fn(async () => []) } }));
 vi.mock('../../services/bots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/bots')>();
   return { ...actual, botsService: bots };
@@ -120,7 +123,7 @@ describe('enabling a draft', () => {
   });
 
   it('a review draft shows its method and scope and sends the sha of the method shown', async () => {
-    const review: DraftView = { ...VIEW, method: { name: 's_review/references/bot-mode.md',
+    const review: ReviewDraft = { ...VIEW, method: { name: 's_review/references/bot-mode.md',
       text: '# Review method\nLook for correctness.', sha: 'method-sha' }, review_scope: ['PkgA', 'PkgB'] };
     bots.list.mockResolvedValue([draftCard]);
     bots.draft.mockResolvedValue(review);

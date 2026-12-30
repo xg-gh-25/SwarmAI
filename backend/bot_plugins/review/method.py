@@ -24,7 +24,7 @@ change of the person's queue is, whatever its packages, once the person confirme
 (``every_change_since``: those made since, and what is open and waits for the person whenever it
 was made). A package no Brain binds is reviewed by the method and by the
 package's own standards. ``brains_binding`` is the other direction: the Brains that bind one of a
-change's packages, all a review whose comments go out unread may read (``core.bots.review``).
+change's packages, all a review whose comments go out unread may read (``bot_plugins.review.review``).
 
 Public: ``MethodError``, ``MAX_METHOD_BYTES``, ``skill_roots``, ``read_method``, ``drift``,
 ``review_scope``, ``brains_binding``, ``in_scope``, ``every_change_since``.

@@ -1,4 +1,4 @@
-"""A Bot that reviews a change (core/bots/review.py, design docs/design/2026-12-08-bots-review.md).
+"""A Bot that reviews a change (bot_plugins/review/review.py, design docs/design/2026-12-08-bots-review.md).
 
 Each test is one item of the design's §6 verification plan, with a fake review source
 (no network) behind the real ``code_review`` input (``review_inputs.ReviewSources``), the real
@@ -37,7 +37,8 @@ from typing import Any, Optional
 import pytest
 
 from bot_plugins.review import sources as review_inputs
-from core.bots import executor, inputs, ledger, method, plugins, review, runner, store, triggers
+from bot_plugins.review import method, review
+from core.bots import executor, inputs, ledger, plugins, runner, store, triggers
 from bot_plugins.review.sources import ReviewComment
 from core.bots.inputs import BotThread
 from core.inbox.sources.base import SourceAuthError
@@ -660,7 +661,7 @@ def test_11b_a_source_no_bot_reads_or_not_set_up_is_never_read(tmp_path, monkeyp
 
 
 def test_12_the_review_folder_is_deleted_and_gitignored(tmp_path, monkeypatch, session, recall):
-    from core.swarm_workspace_manager import BOT_REVIEW_IGNORE_RULE, GITIGNORE_CONTENT
+    from core.swarm_workspace_manager import BOT_IGNORE_RULES, GITIGNORE_CONTENT
     ws = make_workspace(tmp_path, monkeypatch)
     ready(ws)
     src = install(monkeypatch, FakeReview(threads=[change("CR-1", 1), change("CR-2", 1)]))
@@ -680,7 +681,7 @@ def test_12_the_review_folder_is_deleted_and_gitignored(tmp_path, monkeypatch, s
     assert {f["path"] for f in done["files"]} == {"change.json", "diff.patch", "files/PkgA/src/x.py"}
     assert all(set(f) == {"path", "sha"} for f in done["files"]), "names and hashes only"
     # the workspace .gitignore the product seeds ignores it
-    assert BOT_REVIEW_IGNORE_RULE in GITIGNORE_CONTENT.splitlines()
+    assert "Bots/*/.review/" in BOT_IGNORE_RULES and set(BOT_IGNORE_RULES) <= set(GITIGNORE_CONTENT.splitlines())
     repo = tmp_path / "repo"
     (repo / "Bots" / BOT / ".review" / "CR-1@1").mkdir(parents=True)
     (repo / ".gitignore").write_text(GITIGNORE_CONTENT, encoding="utf-8")

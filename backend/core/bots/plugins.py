@@ -31,7 +31,7 @@ imports some only when it needs them), and exits 1 when one cannot be loaded. Th
 the packaged backend with every module of ``bot_plugins/``: one left out would else be seen by nobody.
 
 Public: ``FAILED``, ``Failed``, ``NotStarted``, ``Listed``, ``ManifestError``, ``ids``, ``templates``, ``routes``, ``private_dirs``,
-``temporary_dirs``, ``holds_private``, ``inputs``, ``sources``, ``owners``, ``rest_owner``, ``actions``,
+``temporary_dirs``, ``scratch_dirs``, ``holds_private``, ``inputs``, ``sources``, ``owners``, ``rest_owner``, ``actions``,
 ``choices``, ``sends``, ``records``, ``openings``, ``drawn_by``; ``loaded``, ``having``, ``of_owner``, ``work_on``,
 ``any_failed``, ``failure_of``, ``whole_bot``, ``include_routes``, ``start_all``, ``stop_all``, ``standings``.
 """
@@ -144,6 +144,11 @@ def private_dirs() -> "tuple[str, ...]":
 def temporary_dirs() -> "tuple[str, ...]":
     """The folders in them that are removed when what made them ends; ``*`` stands for one name."""
     return tuple(f"{d}/{t}" for m in _manifests().values() for d, inner in m.private_dirs.items() for t in inner)
+
+
+def scratch_dirs() -> "tuple[str, ...]":
+    """The folders in a Bot's own folder that hold what it works on, removed after."""
+    return tuple(d for m in _manifests().values() for d in m.scratch)
 
 
 def inputs() -> "dict[str, Input]":

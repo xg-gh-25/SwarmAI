@@ -12,10 +12,10 @@
 ``method`` names one file of a skill written for a
 Bot that reviews a change: ``<skill folder>/<path in it>`` (a relative path of ``.md`` file,
 no ``..``). What a wake uses is the copy of its text the person accepted (``method`` of
-``accepted.json``: ``{"name", "sha", "text", "at"}``; ``core.bots.method``), never the file.
+``accepted.json``: ``{"name", "sha", "text", "at"}``; ``bot_plugins.review.method``), never the file.
 
 ``review`` is a review Bot's bar, enforced by code
-(``core.bots.review.parse_review`` and ``_one``), never by a prompt: ``min_confidence``
+(``bot_plugins.review.review.parse_review`` and ``_one``), never by a prompt: ``min_confidence``
 (7-10, default ``review.COMMENT_MIN``), ``severities`` (a non-empty subset of
 ``review.SEVERITIES``, default all), ``when_clean`` (``summary``, default, or ``silent``: a
 review where no finding passes the bar writes nothing on the change) and
@@ -27,7 +27,7 @@ floor, so they are not part of what the person accepts. The fifth, ``every_chang
 in the person's queue of that source, whatever its packages, instead of only those touching a
 package a Brain binds. It counts only from the moment the person confirmed or accepted a
 definition naming the source, which the acceptance keeps (``"every_change": {source: ISO time}``,
-``core.bots.method.every_change_since``): for revisions made after it, and of the older ones only
+``bot_plugins.review.method.every_change_since``): for revisions made after it, and of the older ones only
 for what is still open and waits for the person.
 The time stays while the definition keeps the source (a rename, a resume or a new SOP does
 not move it); a source taken out and named again, or a review input added again, gets a new one.
@@ -44,8 +44,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
-from core.bots import method
-from core.bots.review import COMMENT_MIN, SEVERITIES, STABLE_S
+from bot_plugins.review import method
+from bot_plugins.review.review import COMMENT_MIN, SEVERITIES, STABLE_S
 
 INPUT = "code_review"
 #: the keys of ``review`` of ``bot.yaml``
@@ -148,7 +148,7 @@ def _workspace() -> Path:
 
 def _copy(defn, accepted: dict) -> Optional[dict]:
     """``{name, text, sha, newer, upstream_sha, why}`` of the accepted method copy, None for
-    a Bot without a method (``core.bots.method.drift``)."""
+    a Bot without a method (``bot_plugins.review.method.drift``)."""
     if not defn.method:
         return None
     copy = accepted.get("method") if isinstance(accepted.get("method"), dict) else {}

@@ -62,7 +62,7 @@ export function without<R extends Attention & { waits?: Record<string, number> }
 }
 
 export interface PutAway {
-  /** what goes from the lists: item ids, or a review comment's, a question's, a loop's */
+  /** what goes from the lists: item ids, or a question's, a loop's */
   ids: string[];
   /** `asOf`: when it was put away, which is before this runs */
   write: (asOf: string) => Promise<unknown>;

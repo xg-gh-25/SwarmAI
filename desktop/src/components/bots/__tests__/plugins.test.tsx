@@ -55,7 +55,7 @@ const OTHER = row('signals', { kind: 'channel', group: 'external', name: undefin
 const byId = (id: string) => screen.getByTestId(id);
 const open = async (id: string) => fireEvent.click(await screen.findByTestId(`bots-item-${id}`));
 
-beforeEach(() => { Object.assign(world, { breaks: '', loaded: [], asked: [], refreshed: [] }); Object.assign(weather, makeParts()); });
+beforeEach(() => { Object.assign(world, { breaks: '', loaded: [], asked: [], refreshed: [] }); Object.assign(weather, makeParts(), { accepts: undefined }); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('one line in the list', () => {
@@ -80,6 +80,19 @@ describe('one line in the list', () => {
     expect(await screen.findByTestId('weather-page')).toBeTruthy();
   });
 
+  it('has its text accepted with the SOP, as it was shown; when it cannot say which, nothing is accepted', async () => {
+    weather.accepts = { shown: () => { part('shown'); return { sky_sha: 'blue' }; }, Text: () => <p data-testid="weather-text">Look up first</p> };
+    const { bots } = serve({ roster: [row('ops')], details: [detail('ops')] });
+    openBots({ target: { bot: 'ops', tab: 'settings' } });
+    expect((await screen.findByTestId('weather-text')).textContent).toBe('Look up first');
+    fireEvent.click(byId('bot-accept'));
+    await waitFor(() => expect(bots.accept).toHaveBeenCalledWith('ops', { sop_sha: detail('ops').current!.sop.sha, sky_sha: 'blue' }));
+    world.breaks = 'shown';
+    fireEvent.click(byId('bot-accept'));
+    expect((await screen.findByRole('alert')).textContent).toContain('shown broke');
+    expect(bots.accept).toHaveBeenCalledTimes(1);
+  });
+
   it('gives what waits its number, its section and its words, and its page a refresh', async () => {
     const { bots } = serve({ roster: [{ ...ROW, attention_count: 2, waits: { storm: 2 } }, row('ops', { attention_count: 1, waits: { escalation: 1 } })],
       details: [detail('ops')] });
@@ -96,7 +109,7 @@ describe('one line in the list', () => {
 
   it('gives a Bot of the person\'s its part of the settings; one that reads two things has both', async () => {
     const reads = (id: string, inputs: string[]) => detail(id, { definition: { ...detail(id).definition, inputs }, accepted: { ...detail(id).accepted, inputs } });
-    const { bots } = serve({ roster: [row('two'), row('one'), row('none')],
+    const { review } = serve({ roster: [row('two'), row('one'), row('none')],
       details: [reads('two', ['code_review', 'forecast']), reads('one', ['forecast']), reads('none', ['calendar'])] });
     openBots({ target: { bot: 'two', tab: 'settings' } });
     expect((await screen.findByTestId('weather-group')).textContent).toBe('Where two looks at the sky');
@@ -105,7 +118,7 @@ describe('one line in the list', () => {
     fireEvent.click(byId('bots-gear'));
     fireEvent.click(await screen.findByTestId('bots-refresh'));                    // asks both to read again
     await waitFor(() => expect(world.refreshed).toEqual(['two']));
-    expect(bots.refreshReviews).toHaveBeenCalledWith('two');
+    expect(review.refreshReviews).toHaveBeenCalledWith('two');
     for (const [id, has] of [['one', true], ['none', false]] as const) {
       await open(id);
       if (!screen.queryByTestId('bot-gear')) fireEvent.click(await screen.findByTestId('bots-gear'));

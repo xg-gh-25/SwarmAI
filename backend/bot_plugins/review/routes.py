@@ -4,12 +4,11 @@
   report, never an option or a secret. ``PUT /api/bots/review-sources/crux``: the internal review
   system's alias and host, and whether the person's own changes are read too (``own_changes``),
   saved by ``crux.set_alias`` only after one queue read with them works; a refused value or a
-  failed read is 422 with the reason; its two small option-file accesses are crux's own, on
-  the event loop. Each save is logged, and so is its refusal, so a save that never arrived can be told
+  failed read is 422 with the reason. Each save is logged, and so is its refusal, so a save that never arrived can be told
   from one that was refused.
 - ``GET /api/bots/{id}/reviews?days=7``: the reviewed changes with their state as the Bot runtime keeps it
-  fresh in the background with the person's own logins (``core.bots.review_live``), never read from the source
-  when the page opens; the advice and the person's choices (``core.bots.review_table``). Only the person's: 403
+  fresh in the background with the person's own logins (``bot_plugins.review.review_live``), never read from the source
+  when the page opens; the advice and the person's choices (``bot_plugins.review.review_table``). Only the person's: 403
   for anyone else.
 - ``POST /api/bots/{id}/reviews/refresh``: read the reviewed changes' state now, in the background: it returns
   at once. ``POST /api/bots/{id}/reviews/choice``: the person's choice about one problem of the page.
@@ -41,7 +40,7 @@ class PublishIn(BaseModel):
 
 
 class ReviewChoiceIn(BaseModel):
-    #: the item id the table gave (``core.bots.review_table``, choices)
+    #: the item id the table gave (``bot_plugins.review.review_table``, choices)
     item: str = Field(..., min_length=1, max_length=400)
     choice: Literal["no_follow", "handed", "fixed", "not_fixed"]
 
@@ -62,7 +61,7 @@ def _review_sources() -> list[dict]:
     page's checkbox starts as saved). No other option, no alias, no host, no secret.
     Blocking (a source's ``configured`` may look at the disk)."""
     from core.bots import inputs
-    from core.bots.review_sources.crux import CruxReviewSource
+    from bot_plugins.review.review_sources.crux import CruxReviewSource
     reports = {h["source"]: h for h in inputs.health() if h["kind"] == review_inputs.CODE_REVIEW}
     out = []
     for source, adapter in sorted(review_inputs.review_sources().items()):
@@ -89,7 +88,7 @@ async def put_crux_review_source(body: CruxSourceIn, request: Request) -> dict:
     is on), and the live source takes them at once. A refused value or a read
     that fails is 422 with the reason; nothing is saved then."""
     _the_person(request, "setting up the code-review source")
-    from core.bots import settings
+    from bot_plugins.review import settings
     try:
         options = await settings.set_crux_source(body.alias, body.host, body.own_changes)
     except Exception as exc:  # noqa: BLE001 — any failure is a refusal the page says, never a 500
@@ -105,7 +104,8 @@ async def put_crux_review_source(body: CruxSourceIn, request: Request) -> dict:
 
 def _review_table(bot_id: str, days: int, *, why: bool = True) -> dict:
     """*why*: with the reason of each change the Bot did not review; a count needs none."""
-    from core.bots import ledger, review_live, review_table, store
+    from bot_plugins.review import review_live, review_table
+    from core.bots import ledger, store
     bot: dict = {}
     if why:
         from core.bots.definition import load_bot
@@ -123,15 +123,15 @@ def _review_table(bot_id: str, days: int, *, why: bool = True) -> dict:
 
 @router.get("/{bot_id}/reviews")
 async def reviewed_changes(bot_id: str, request: Request, days: int = 7) -> dict:
-    """A review Bot's page (``core.bots.review_table``): one row per change of the last
+    """A review Bot's page (``bot_plugins.review.review_table``): one row per change of the last
     *days* days (1-30), reviewed or in the person's review queue, as the Bot runtime last
-    read it (``core.bots.review_live``: kept fresh in the background; this read never calls
+    read it (``bot_plugins.review.review_live``: kept fresh in the background; this read never calls
     a review site), with what waits, the advice computed by rule and the person's choices.
     ``refreshing``: a refresh of the store runs now. Only the person: it was read with the
     person's own review-system logins."""
     _the_person(request, "reading a Bot's reviewed changes")
     await _nav(_bot_or_404, bot_id)
-    from core.bots import review_live
+    from bot_plugins.review import review_live
     table = await _nav(_review_table, bot_id, days)
     table["refreshing"] = review_live.refreshing(bot_id)
     return table
@@ -141,12 +141,12 @@ async def reviewed_changes(bot_id: str, request: Request, days: int = 7) -> dict
 async def refresh_reviewed_changes(bot_id: str, request: Request, look: bool = False) -> dict:
     """The person asks for the state of the reviewed changes now: one refresh round of the
     store starts (or the one running is it) and this returns at once; the page reads the
-    table again while ``refreshing`` says so (``core.bots.review_live.start``). *look*: they
+    table again while ``refreshing`` says so (``bot_plugins.review.review_live.start``). *look*: they
     opened the page or came back to it: a round starts only when the last read is older than
     a minute (``review_live.look``)."""
     _the_person(request, "refreshing a Bot's reviewed changes")
     await _nav(_bot_or_404, bot_id)
-    from core.bots import review_live
+    from bot_plugins.review import review_live
     if look:
         if not await _nav(review_live.look, bot_id):
             return {"refreshing": False}
@@ -199,7 +199,7 @@ def _keys(bot_id: str) -> Optional[frozenset]:
     """What waits for the person on a review Bot's page (``review_table.waiting``), as
     attention keys (``core.bots.cards``): ``approve:<change>``, a change that waits for the person's review
     and approval. None when its table cannot be computed."""
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     try:
         return frozenset(review_table.waiting(_review_table(bot_id, review_table.DAYS, why=False)["rows"]))
     except Exception as exc:  # noqa: BLE001 — unknown, never a smaller count

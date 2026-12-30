@@ -1,19 +1,20 @@
 /**
  * inPlace — what the review of code changes puts into the pages every Bot has: one more decision in
- * its settings (what it reviews, whether it publishes its comments, its bar), what a draft would
- * review, and under a wake the changes it reviewed.
+ * its settings (what it reviews, whether it publishes its comments, its bar), its method where the SOP is
+ * accepted, what a draft would review, and under a wake the changes it reviewed.
  *
- * @exports ReviewsRow, DraftScope, RunRows, RunsBar
+ * @exports ReviewsRow, methodShown, MethodText, DraftScope, RunRows, RunsBar
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SettingRow } from '../../components/bots/SettingRow';
-import { EveryChange, ReviewBarLine, ReviewRows, ReviewScope, isReviewDraft, packagesCount } from '../../components/layout/BotsReview';
+import { EveryChange, ReviewBarLine, ReviewRows, ReviewScope, isReviewDraft, packagesCount } from './BotsReview';
 import { fmtTs } from '../../components/layout/overlayShell';
 import { Switch } from '../../components/look';
-import { botsService, type BotDetail, type DraftView, type ReviewRow, type WorkRow } from '../../services/bots';
+import type { WorkRow } from '../../services/bots';
+import { reviewService, type ReviewBot, type ReviewDraft, type ReviewRow } from './api';
 
-export function ReviewsRow({ bot, busy, run }: { bot: BotDetail; busy: boolean; run: (fn: () => Promise<unknown>) => Promise<void> }) {
+export function ReviewsRow({ bot, busy, run }: { bot: ReviewBot; busy: boolean; run: (fn: () => Promise<unknown>) => Promise<void> }) {
   const { t } = useTranslation();
   const [showScope, setShowScope] = useState(false);
   const scope = bot.review_scope ?? [];
@@ -41,7 +42,7 @@ export function ReviewsRow({ bot, busy, run }: { bot: BotDetail; busy: boolean; 
       {bot.publish !== undefined && (
         <span className="flex items-center gap-2 text-body">
           <Switch on={bot.publish} disabled={busy} aria-label={t('ui.BotSettings.publishOn')} data-testid="bot-publish-toggle"
-            onClick={() => { void run(() => botsService.setPublish(bot.id, !bot.publish)); }} />
+            onClick={() => { void run(() => reviewService.setPublish(bot.id, !bot.publish)); }} />
           <span data-testid="bot-publish-state">{t(bot.publish ? 'ui.BotSettings.publishOn' : 'ui.BotSettings.publishOff')}</span>
         </span>
       )}
@@ -50,7 +51,20 @@ export function ReviewsRow({ bot, busy, run }: { bot: BotDetail; busy: boolean; 
   );
 }
 
-export function DraftScope({ view }: { view: DraftView }) {
+/** Its method is accepted only as the text that was shown. */
+export const methodShown = ({ method }: Pick<ReviewDraft, 'method'> | NonNullable<ReviewBot['current']>): Record<string, string> => (method?.sha ? { method_sha: method.sha } : {});
+
+export function MethodText({ current: { method } }: { current: NonNullable<ReviewBot['current']> }) {
+  const { t } = useTranslation();
+  return method ? (
+    <div className="flex flex-col gap-1">
+      <span className="font-mono text-small">{t('ui.BotDrafts.method', { name: method.name })}</span>
+      <pre className="font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto" data-testid="bot-current-method">{method.text ?? method.why ?? t('ui.BotsOverlay.sopUnreadable')}</pre>
+    </div>
+  ) : null;
+}
+
+export function DraftScope({ view }: { view: ReviewDraft }) {
   const { t } = useTranslation();
   return isReviewDraft(view) ? <ReviewScope view={view} t={t} /> : null;
 }
@@ -60,7 +74,7 @@ export function RunRows({ wake, rows }: { wake: string; rows: WorkRow[] }) {
   return <ReviewRows wake={wake} rows={rows as ReviewRow[]} t={t} />;
 }
 
-export function RunsBar({ bot }: { bot: BotDetail }) {
+export function RunsBar({ bot }: { bot: ReviewBot }) {
   const { t } = useTranslation();
   return bot.review ? <ReviewBarLine bar={bot.review} t={t} /> : null;
 }

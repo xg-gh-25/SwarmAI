@@ -44,7 +44,8 @@ def said(conn, where="1=1", params=()):
 def product_prompts() -> dict[str, str]:
     """Every message SwarmAI sends into a chat session by itself, from what builds it."""
     from core import attention_auto, ddd_setup_state, job_message, swarm_out_wake, todo_close_judge, todo_handoff
-    from core.bots import research, review
+    from bot_plugins.review import review
+    from core.bots import research
     from core.caller_identity import Caller
     item = SimpleNamespace(id="i1", title="t", dispatch={"message": "fix it", "context": {"kind": "job"}})
     return {

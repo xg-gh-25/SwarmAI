@@ -1,4 +1,4 @@
-"""The review sources follow a change the Bot commented on (core/bots/review_sources/crux.py
+"""The review sources follow a change the Bot commented on (bot_plugins/review/review_sources/crux.py
 and github.py; design docs/design/2026-12-08-bots-review.md §3.10, the builder-mcp shapes
 measured 2026-12-09).
 
@@ -25,7 +25,7 @@ from datetime import timedelta
 
 import pytest
 
-from core.bots.review_sources.crux import CallRefused, CruxReviewSource
+from bot_plugins.review.review_sources.crux import CallRefused, CruxReviewSource
 from core.mcp_stdio_client import McpToolError
 from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
 from tests.test_bots_review_crux import (
@@ -262,7 +262,7 @@ async def test_github_writes_comments_json(tmp_path):
         ("review:7/comment:101", None, True), ("review:9/comment:102", "review:7/comment:101", True),
         ("review:8/comment:103", None, False)]
     assert rows[0]["location"] == f"{REPO}:src/x.py::3::3:"
-    from core.bots import review
+    from bot_plugins.review import review
     assert [c["ref"] for c in review.own_comments(into, ["review:7/comment:101", "review:8/comment:103"])] \
         == ["review:7/comment:101"]
     assert not hasattr(_source(gh, tmp_path), "followups")

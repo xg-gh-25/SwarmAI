@@ -1,4 +1,4 @@
-"""A review Bot follows a change it commented on (core/bots/review.py, design
+"""A review Bot follows a change it commented on (bot_plugins/review/review.py, design
 docs/design/2026-12-08-bots-review.md §3.10).
 
 What is tested, each through the real runner, executor checks, actions and ledger:
@@ -20,7 +20,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from core.bots import ledger, review
+from bot_plugins.review import review
+
+from core.bots import ledger
 from core.bots.inputs import BotThread
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
     BOT, FakeReview, _clean, block, change, finding, install, make_workspace, ready,

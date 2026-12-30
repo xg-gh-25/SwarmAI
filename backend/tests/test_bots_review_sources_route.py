@@ -29,7 +29,7 @@ from fastapi.testclient import TestClient
 
 from bot_plugins.review import sources as review_inputs
 from core.bots import inputs
-from core.bots.review_sources import crux, github
+from bot_plugins.review.review_sources import crux, github
 from routers import bots as bots_router
 from tests.caller_helpers import NOT_PERSON, with_caller
 from tests.test_bots_review_crux import ALIAS, HOST, FakeServer, page

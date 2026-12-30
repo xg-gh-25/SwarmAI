@@ -1,0 +1,51 @@
+/* The page of a Bot that reviews code changes; what the pages share is in components/bots/bots.css. */
+.bt-goal { scroll-margin-top: 12px; }
+/* what the Bot has still to review: one quiet line under the list, never a card of it */
+.bt-held { margin-top: 10px; padding: 0 6px; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.bt-held-line { display: flex; align-items: center; gap: 12px; }
+.bt-held-line > button:first-child { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 0; }
+.bt-held-line > button:first-child:hover { color: var(--color-text); }
+.bt-held ul { margin-top: 4px; }
+.bt-held li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 18px; padding: 8px 0; border-top: 1px solid var(--bt-line); }
+.bt-held li > b { font-weight: 400; color: var(--color-text-secondary); }
+.bt-held li > small { font-size: inherit; }
+/* what waits: each change with its four facts, one under the other so they can be compared */
+.bt-asked { padding: 4px 18px; }
+.bt-asked > article { padding: 14px 0; }
+.bt-asked > article + article { border-top: 1px solid var(--bt-line); }
+.bt-asked-top { display: flex; align-items: flex-start; gap: 12px; }
+.bt-asked-top > .lk-say { flex: 1; min-width: 0; }
+.bt-asked h3 { font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 600; color: var(--color-text); }
+.bt-asked p { font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
+.bt-asked .lk-say > p.lk-cut2 { display: -webkit-box; }
+.bt-asked dl { display: grid; grid-template-columns: 1.3fr 1fr 1fr 1.3fr; gap: 10px 18px; margin: 10px 0 0 38px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); }
+.bt-asked dt, .bt-cell > i { font-style: normal; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.bt-asked dd { margin: 0; }
+.bt-asked dd b { font-weight: 600; }
+:is(.bt-asked dd, .bt-cell) small { display: block; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }
+.bt-says[data-hue] { color: color-mix(in srgb, var(--h) 78%, var(--color-text)); }
+/* one table: columns side by side, or each labelled under the title in a narrow page */
+.bt-cr-cols, .bt-cr > .lk-row { display: grid; grid-template-columns: minmax(0, 2.4fr) 92px minmax(0, 1.15fr) minmax(0, .95fr) minmax(0, .95fr) minmax(0, 1fr) 16px; gap: 14px; }
+.bt-cr-cols { padding: 12px 14px 0 18px; font-size: var(--text-meta); line-height: var(--text-meta--line-height); color: var(--color-text-muted); }
+.bt-cr > .lk-row b { font-weight: 600; }
+.bt-cell { position: relative; min-width: 0; }
+/* read out, though the column says it to the eye */
+.bt-cell > i { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.bt-found + .bt-found { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--bt-line); }
+.bt-found h4 { font-size: var(--text-body); line-height: var(--text-body--line-height); font-weight: 600; color: var(--color-text); }
+.bt-found .bt-by { margin: 2px 0 6px; }
+.bots-page :is(.bt-goal, .bt-found):focus { outline: none; }
+
+@container bots-work (max-width: 860px) {
+  .bt-cr-cols { display: none; }
+  /* the chevron stands apart: a cell never falls into its column */
+  .bt-cr > .lk-row { position: relative; align-items: start; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; padding-right: 36px; }
+  .bt-cr > .lk-row > .lk-say { grid-column: 1 / -1; }
+  .bt-cr > .lk-row > .lk-chev { position: absolute; top: 12px; right: 10px; }
+  .bt-cell > i { display: block; position: static; width: auto; height: auto; clip-path: none; }
+  .bt-asked dl { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-left: 0; }
+}
+@container bots-work (max-width: 600px) {
+  .bt-asked-top { flex-wrap: wrap; }
+  .bt-cr > .lk-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

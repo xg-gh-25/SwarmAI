@@ -36,7 +36,7 @@ import { botsService, type BotCard } from '../../services/bots';
 import type { DispatchPrompt } from './overlayRegistry';
 import { Act, Icon, Section, Tag } from '../look';
 import { botsLoadError } from './botsText';
-import { PLUGINS } from '../bots/botPlugin';
+import { PLUGINS, shownOf } from '../bots/botPlugin';
 import { PluginPart } from '../bots/PluginPart';
 
 const muted = 'text-[var(--color-text-muted)]';
@@ -184,8 +184,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
         goal, sop_sha: view.sop.sha ?? '',
         goal_from: said && goal.trim() === said.trim() ? 'chat' : 'typed',
         definition_sha: view.definition_sha ?? '',
-        // a review Bot's method is enabled only as the text this form shows
-        ...(view.method ? { method_sha: view.method.sha } : {}),
+        ...shownOf(view),
       });
       await invalidateOverlay(qc, 'bots');
     } catch (e) {

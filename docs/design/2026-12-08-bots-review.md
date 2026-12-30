@@ -202,17 +202,17 @@ Bot 仍然不批准任何变更。
 ### 3.11 工作页：以变更为中心的表
 
 > **已被 `2026-12-30-review-bot-page.md` 取代**：读取、建议规则和页面以那份为准（代码
-> `core/bots/review_table.py`、`review_live.py`）。下面只有「记录」一段还在用。
+> `bot_plugins/review/review_table.py`、`review_live.py`）。下面只有「记录」一段还在用。
 
 一个评审 Bot（读 `code_review` 输入）的「工作」页是最近 7 天审过的变更表，其他 Bot 不变。
 
-**记录**（`core/bots/review.py`）：每条完成的 `review` 记录都带上源给的事实（`source_facts`：`title`、`author`、`created_at`（crux `get-cr-info` 的 `createdAt`，GitHub 的 `created_at`）、`packages`、整个线程 ref `thread_ref`），失败的也带。完成的（包括 `when_clean: silent` 什么都没写的）还带 REVIEW 块的三个只进记录、从不写到变更上的字段 `what`（一句话）、`decisions`（最多 5 条）、`direction`（`{"fit": aligned|concern|conflict|duplicate, "why"}`），以及 `summary` 和写过的评论 `comments`（severity、title、file、line、body、草稿拿到的 ref，没写到变更上时为 null，是否已发布）。这三个字段和别的文本一样去链接、断 @、限长、过凭据检查；不过工单引用检查（它们不离开本人的记录）。为了判断 duplicate，审查 prompt 列出同一来源、至少共享一个包的其他变更（这个 Bot 最近 7 天审过的和这次醒来要审的，最多 30 个，id、标题、what），围栏里，不可信数据；别的包可能是另一个受众（公开仓库旁边的私有仓库），所以不列。
+**记录**（`bot_plugins/review/review.py`）：每条完成的 `review` 记录都带上源给的事实（`source_facts`：`title`、`author`、`created_at`（crux `get-cr-info` 的 `createdAt`，GitHub 的 `created_at`）、`packages`、整个线程 ref `thread_ref`），失败的也带。完成的（包括 `when_clean: silent` 什么都没写的）还带 REVIEW 块的三个只进记录、从不写到变更上的字段 `what`（一句话）、`decisions`（最多 5 条）、`direction`（`{"fit": aligned|concern|conflict|duplicate, "why"}`），以及 `summary` 和写过的评论 `comments`（severity、title、file、line、body、草稿拿到的 ref，没写到变更上时为 null，是否已发布）。这三个字段和别的文本一样去链接、断 @、限长、过凭据检查；不过工单引用检查（它们不离开本人的记录）。为了判断 duplicate，审查 prompt 列出同一来源、至少共享一个包的其他变更（这个 Bot 最近 7 天审过的和这次醒来要审的，最多 30 个，id、标题、what），围栏里，不可信数据；别的包可能是另一个受众（公开仓库旁边的私有仓库），所以不列。
 
 （2026-12-28 起，状态词、版本、合入后跟进和分组以 `2026-12-27-bots-redesign.md`「A reviewed change shows its state now」为准：内部评审系统的取消写作 `CANCELED`；不认识的状态词是 `unknown`，不当成 open；已放弃的变更可能重新打开，所以照样读。）
 
 **读取**：`GET /api/bots/{id}/reviews?days=7`，只有本人（`require_person`，页面在这次读上带 caller key）。每个变更取最近一条完成的审查（跟进不算），新的在前。实时状态经源已有的允许读取：crux `get-cr-info` + `get-approval-status`（`allApprovals` 有人才算 approved），GitHub `pulls/<n>` + `reviews`（某人最近一次决定性 review 是 approved；关闭未合入算 abandoned）；评论用 `comment_details`（是否已修、正文、位置、下面的回复），变更的标题、作者、创建时间在记录缺少时取 `change_state` 的。只实时读还会变的行（记录里没合入也没放弃）或有 Bot 评论的行；合入或放弃且没有 Bot 评论的行按记录就是最终状态，不读，`live: true`。有界：最多 60 行实时读，同时 6 个，整体最多等 20 秒；成功的读缓存 60 秒。读失败、超时或超出上限的行显示记录里的状态（之后的 `follow` 停止记录优先于审查自己的），`live: false` 并说明原因，它的评论状态为 unknown。
 
-**建议**（`core/bots/review_table.advice`，按规则，从不由模型）：依次第一个成立的——
+**建议**（`bot_plugins/review/review_table.advice`，按规则，从不由模型）：依次第一个成立的——
 1. 有未解决的 blocking Bot 评论且已合入 → `fix_after_merge`（已合入：建 ToDo 跟进修复）；
 2. 已放弃，或状态未知 → `none`（无需操作）；
 3. 有未解决的 blocking Bot 评论 → `wait`（等 comments 修好再 approve）；

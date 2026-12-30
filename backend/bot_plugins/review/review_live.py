@@ -1,6 +1,6 @@
 """What the review sites say of a review Bot's changes, kept fresh in the background (design
 docs/design/2026-12-30-review-bot-page.md): the store the page answers from
-(``core.bots.review_table.rows``), so opening the page never reads a review site.
+(``bot_plugins.review.review_table.rows``), so opening the page never reads a review site.
 
 **What is kept** (``<bots>/<id>/review_live.json``, in the Bot's protected store next to
 its ledger; the product writes it only here, under one lock in the process, each write
@@ -22,7 +22,7 @@ when nothing is), and per change (its ledger ``key``):
   required checks of that revision; ``tells_checks``: whether the source tells them at all) from the change's own read; ``you``, the person's name there;
 - ``details`` (``{ref: {fixed, content, location, replies}}``, the Bot's comments) with
   ``details_at`` and the ``refs`` asked, ``checks`` (``{ref: check}``,
-  ``core.bots.review_after_merge``'s, written by ``put_checks``) and ``published`` (``{ref: bool}``:
+  ``bot_plugins.review.review_after_merge``'s, written by ``put_checks``) and ``published`` (``{ref: bool}``:
   whether the source last said the comment is published or a draft still, for the page and
   the weekly report, ``core.bots.report``; also what a wake read, ``put_published``; a
   comment the source does not list or tell of has none, and one no longer asked about
@@ -77,7 +77,7 @@ too: the reads are reads only, and what is reviewed is decided elsewhere. The ru
 cancels the rounds when it stops (``cancel_all``: a merge already running on its thread
 still writes its result whole). After a round, once per ``SINGLES_EVERY_S``, the problems merged
 unfixed are looked at in the code as it is now, in a task of its own
-(``core.bots.review_after_merge.start``).
+(``bot_plugins.review.review_after_merge.start``).
 
 **Fresh or stale** (``stale_after_s``): a state read longer ago than ``STALE_ROUNDS`` times
 ``SINGLES_EVERY_S``, or never read, is stale: the page says it could not be read. One read
@@ -174,7 +174,7 @@ def every_since(bot_id: str) -> dict[str, str]:
     from config import get_swarmws
     from core.bots import store
     from core.bots.definition import load_bot
-    from core.bots.method import every_change_since
+    from bot_plugins.review.method import every_change_since
     return every_change_since(store.get_accepted(bot_id), load_bot(Path(get_swarmws()), bot_id).review.every_change_from)
 
 
@@ -204,7 +204,7 @@ def _its_turn(entry: dict, now: datetime) -> bool:
     """The change is read by itself in this round (module docstring, Who reads the source): its
     row in the queue changed since it was, or that was ``SINGLES_EVERY_S`` ago; every round when
     they come no more often than that."""
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     if interval() >= SINGLES_EVERY_S or entry.get("tried_at") is None:
         return True
     queued = entry.get("queued") or {}
@@ -234,13 +234,13 @@ def _own_at(entry: dict) -> str:
 def _in_queue(entry: dict, now: datetime) -> bool:
     """The change is in the person's queue, and moved within the widest window: a source that
     is no longer read keeps none for ever."""
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     at = _moved(entry) or review_table._when(entry.get("state_at"))
     return entry.get("queued") is not None and at is not None and (now - at).total_seconds() <= review_table.MAX_DAYS * 86400
 
 
 def _moved(entry: dict) -> Optional[datetime]:
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     state = entry.get("state") or {}
     return review_table._when(state.get("updated_at")) or review_table._when(state.get("changed_at"))
 
@@ -264,7 +264,7 @@ def _tells_own(source: Any) -> bool:
 def _own_revisions(entry: dict, source: Any) -> list[int]:
     """The revisions whose comments of the person are read one by one, the current one first
     (0: all of them together); empty when the source tells none or no revision is known."""
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     if not _tells_own(source):
         return []
     if not getattr(source, "COMMENTS_BY_REVISION", False):
@@ -286,7 +286,7 @@ def _once(entry: dict, source: Any, now: datetime, asked: bool) -> list[_Read]:
     person's comments of the current revision, then in turn those never read, their problems
     that stand (the one read longest ago first) and an older revision's approvals, so that
     none of them waits for ever for another. One that failed before goes last."""
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     state = entry.get("state") or {}
     moved, you, open_now = _moved(entry), entry.get("you") or "", state.get("status") == "open"
     if not open_now and (moved is None or (now - moved).total_seconds() > review_table.DAYS * 86400):
@@ -323,7 +323,7 @@ def _once(entry: dict, source: Any, now: datetime, asked: bool) -> list[_Read]:
 
 
 def _reviewed_lately(record: dict, now: datetime) -> bool:
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     at = review_table._when(record.get("at"))
     return at is not None and (now - at).total_seconds() <= review_table.MAX_DAYS * 86400
 
@@ -341,7 +341,7 @@ def _due(records: list[dict], kept: dict[str, dict], now: datetime, asked: bool 
          down: frozenset[str] = frozenset(), most: Optional[int] = None) -> list[_Todo]:
     """The changes to read this round, in the order of the module docstring (Who reads the
     source), at most *most*; *asked*: the person asked for it; *down*: the sources not to ask now."""
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     week = now - timedelta(days=review_table.DAYS)
     sources = review_inputs.review_sources()
     # one reviewed long ago that is in the queue again too: its review says what was read
@@ -458,7 +458,7 @@ def _to_write(bot_id: str) -> dict[str, dict]:
 
 
 def put_checks(bot_id: str, checks: dict[str, dict[str, dict]]) -> None:
-    """Store ``{key: {ref: check}}`` (``core.bots.review_after_merge``) into the entries the
+    """Store ``{key: {ref: check}}`` (``bot_plugins.review.review_after_merge``) into the entries the
     store holds; a change no longer kept gets none. Blocking."""
     with _lock:
         kept = _to_write(bot_id)
@@ -553,7 +553,7 @@ def _quiet(source: Any) -> bool:
 async def _one(todo: _Todo, gate: asyncio.Semaphore) -> Optional[dict]:
     """What the source says of one change; None when it limits its reads by the time it is this
     one's turn. Never raises but for a cancellation."""
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     out: dict = {"state": None, "facts": {}, "details": None, "whole": False, "error": ""}
 
     async def read() -> None:
@@ -576,7 +576,7 @@ async def _read_once(todo: _Todo, out: dict) -> None:
     that does not end before the change's time is up is held as failed."""
     from bot_plugins.review.sources import REVIEW_SOURCES
     from core.bots.inputs import BotThread
-    from core.bots.review import record_ref
+    from bot_plugins.review.review import record_ref
     from core.inbox.sources.base import SourceAuthError
     from core.inbox.sources.common import RateLimited
     for read in todo.once:
@@ -609,7 +609,8 @@ async def _queues(bot_id: str, before: dict[str, dict], every: dict[str, str], f
     """The person's review queue in each set-up source that has one. One that cannot be read
     leaves what the store holds, and is said to be (*before*: the store's ``queues``; *every*: ``every_since``;
     *fresh*: not what another reader got a moment ago)."""
-    from core.bots import inputs, review_table
+    from bot_plugins.review import review_table
+    from core.bots import inputs
     from core.inbox.sources.base import SourceAuthError
     from core.inbox.sources.common import RateLimited
     rows: dict[str, list[dict]] = {}
@@ -646,7 +647,8 @@ async def refresh(bot_id: str, *, now: Optional[datetime] = None, asked: bool = 
     cannot be read or written. A cancellation while it reads writes nothing; once the merge
     has started on its pool thread it still writes the result whole (``cancel_all``)."""
     from core import executors
-    from core.bots import ledger, review_table
+    from bot_plugins.review import review_table
+    from core.bots import ledger
     now = now or datetime.now(timezone.utc)
     records = await executors.run_in("io", ledger.read_ledger, bot_id)
     listed = await _queues(bot_id, await executors.run_in("io", queues, bot_id),
@@ -668,7 +670,8 @@ async def refresh(bot_id: str, *, now: Optional[datetime] = None, asked: bool = 
 
 
 async def _round(bot_id: str, asked: bool) -> None:
-    from core.bots import inputs, review_after_merge
+    from bot_plugins.review import review_after_merge
+    from core.bots import inputs
     try:
         await (refresh(bot_id, asked=True) if asked else refresh(bot_id))
         now, last = asyncio.get_running_loop().time(), _looks.get(bot_id)
@@ -714,7 +717,8 @@ def look(bot_id: str) -> bool:
     """The person looks at the page: a round now when the queue was last read more than
     ``LOOK_S`` ago (or never). Whether one runs. Blocking (the store), so its caller starts it
     (``start``) on the loop."""
-    from core.bots import inputs, review_table
+    from bot_plugins.review import review_table
+    from core.bots import inputs
     now, sources = datetime.now(timezone.utc), review_inputs.review_sources()
     # (one that is no longer set up is never read again; one without a queue: when one of its
     # changes was last read)
@@ -730,7 +734,7 @@ def cancel_all() -> None:
     a pool thread, writes nothing; once the merge has started on its thread (which a
     cancellation cannot stop) it still writes the result, whole and under the lock. The
     next start reads again."""
-    from core.bots import review_after_merge
+    from bot_plugins.review import review_after_merge
     for task in list(_rounds.values()):
         task.cancel()
     review_after_merge.cancel_all()

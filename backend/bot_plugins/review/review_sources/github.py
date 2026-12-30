@@ -83,7 +83,7 @@ from ``comments.json``. This source has no ``resolve_comments`` (resolving a rev
 takes a GraphQL mutation, and GraphQL here is the one constant read) and no ``followups``:
 a follow-up could resolve nothing here.
 
-**The Bots page's table** (``core.bots.review_table``) asks ``change_state(thread)``
+**The Bots page's table** (``bot_plugins.review.review_table``) asks ``change_state(thread)``
 (``pulls/<n>``: merged, closed without merging as abandoned, open, or ``unknown`` for a
 state word it does not know; its ``reviews``: approved when someone's latest deciding
 review approved it, ``approved_by`` their logins; its ``revision``: the thread's while its
@@ -100,7 +100,7 @@ It also asks ``queue`` (what is waiting for the person's review: title, author a
 the search alone) and ``own_comments`` (what the person wrote there by hand). Whether a pull
 request's checks pass, and who approved an older head, it does not tell.
 
-**After the merge** (``core.bots.review_after_merge``): ``file_now(thread, file)`` is the
+**After the merge** (``bot_plugins.review.review_after_merge``): ``file_now(thread, file)`` is the
 file on the pull request's base branch (``contents``, then its ``blob``), ``changes_named``
 the merged pull requests of the same repository a reply names (at most ``MAX_NAMED``).
 
@@ -115,7 +115,7 @@ cannot be read, the pending review just created is deleted (``SendFailed``) so a
 is not refused, or, when even that fails, the outcome is unknown.
 
 **publish_drafts** (called by the executor only for a Bot whose comments the person chose to
-have published, ``core.bots.review``; otherwise the pending review is theirs to submit): the
+have published, ``bot_plugins.review.review``; otherwise the pending review is theirs to submit): the
 person's pending review on the pull request must be exactly the one the refs name, holding
 exactly the refs' comments (its body counts as ``review:<id>``); then it is submitted with
 ``event=COMMENT``, and its comments are read again: one the person added between the check and
@@ -152,7 +152,7 @@ from urllib.parse import quote, urlparse
 
 from bot_plugins.review.sources import REPLY_MAX, TICKET_PEOPLE, ReviewComment, register_review_source, unknown_status
 from core.bots.inputs import BotThread
-from core.bots.review_sources.pace import Pace, soonest
+from bot_plugins.review.review_sources.pace import Pace, soonest
 from core.inbox.sources.base import SendFailed, SourceAuthError
 from core.inbox.sources.common import RateLimited, SourceUnavailable, ToolGate, parse_time, rate_limit_from_text
 from core.inbox.gh import Runner, run_gh

@@ -1,5 +1,5 @@
 """A review Bot's bar (bot.yaml ``review``; bot_plugins/review/definition.py ``ReviewBar``, enforced in
-core/bots/review.py ``parse_review`` and ``_one``; design docs/design/2026-12-08-bots-review.md
+bot_plugins/review/review.py ``parse_review`` and ``_one``; design docs/design/2026-12-08-bots-review.md
 §3.10).
 
 What is tested:
@@ -23,7 +23,8 @@ import json
 from pathlib import Path
 
 from bot_plugins.review import sources as review_inputs
-from core.bots import drafts, inputs, review, runner, triggers
+from bot_plugins.review import review
+from core.bots import drafts, inputs, runner, triggers
 from bot_plugins.review.definition import ReviewBar
 from core.bots.definition import load_bot
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name

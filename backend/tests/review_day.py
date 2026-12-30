@@ -65,7 +65,8 @@ class _Datetime(datetime):
 def patch(monkeypatch) -> None:
     """The made-up clock in every module that reads one, and no thread (module docstring)."""
     from core import executors
-    from core.bots import ledger, review, review_after_merge, review_live, review_table, runner, store, triggers
+    from bot_plugins.review import review, review_after_merge, review_live, review_table
+    from core.bots import ledger, runner, store, triggers
 
     async def here(_pool, fn, *args):
         return fn(*args)

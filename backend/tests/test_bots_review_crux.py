@@ -62,8 +62,8 @@ import pytest
 from bot_plugins.review import sources as review_inputs
 from bot_plugins.review.sources import ReviewComment
 from core.bots.inputs import BotThread
-from core.bots.review_sources import crux
-from core.bots.review_sources.crux import (
+from bot_plugins.review.review_sources import crux
+from bot_plugins.review.review_sources.crux import (
     AUTH_FIX, CallRefused, CruxReviewSource, QueueFormatError, RevisionMoved, parse_queue,
 )
 from core.inbox.sources.base import SourceAuthError

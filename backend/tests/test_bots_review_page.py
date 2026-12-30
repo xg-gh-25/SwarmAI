@@ -1,6 +1,6 @@
 """What a review Bot's page counts and says (design docs/design/2026-12-30-review-bot-page.md):
-the person's review queue beside the Bot's reviews (core/bots/review_live), and the rules of
-one row (core/bots/review_table).
+the person's review queue beside the Bot's reviews (bot_plugins/review/review_live), and the rules of
+one row (bot_plugins/review/review_table).
 
 Each test names the wrong page it stops: a change nobody reviewed missing from the list; one
 the person approved, or wrote, still asked for; an approval of an older version taken for the
@@ -17,8 +17,9 @@ from datetime import timedelta
 import pytest
 
 from bot_plugins.review import sources as review_inputs
-from core.bots import executor, review_live, review_table, store
-from core.bots.review_sources import crux
+from bot_plugins.review import review_live, review_table
+from core.bots import executor, store
+from bot_plugins.review.review_sources import crux
 from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
 from tests.test_bots_review import BOT, _clean, install, ready  # noqa: F401 — fixtures used by name
 from tests.test_bots_review_crux import ALIAS, HOST, Clock, page
@@ -252,7 +253,7 @@ def test_the_persons_refresh_during_a_round_is_made_after_it(monkeypatch):
         ran.append(asked)
         await asyncio.sleep(0.01)
     monkeypatch.setattr(review_live, "refresh", slow)
-    from core.bots import review_after_merge
+    from bot_plugins.review import review_after_merge
     monkeypatch.setattr(review_after_merge, "start", lambda bot_id: None)
 
     async def go():

@@ -21,10 +21,11 @@
  *   isReviewRow, REVIEW_INPUT
  */
 import { useState } from 'react';
-import { SectionLabel, Hint } from '../overlay';
+import { SectionLabel, Hint } from '../../components/overlay';
 import { openExternal } from '../../utils/openExternal';
-import type { BotDetail, DraftView, ReviewBar, ReviewRow, WorkRow } from '../../services/bots';
-import type { T } from './botsText';
+import type { WorkRow } from '../../services/bots';
+import type { T } from '../../components/layout/botsText';
+import type { ReviewBar, ReviewBot, ReviewDraft, ReviewRow } from './api';
 
 const muted = 'text-[var(--color-text-muted)]';
 const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto';
@@ -46,12 +47,12 @@ function reviewViewWords(view: string, t: T): string {
 }
 
 /** A draft that reviews changes: it reads the code-review input, or names a method or a scope. */
-export const isReviewDraft = (v: DraftView): boolean =>
+export const isReviewDraft = (v: ReviewDraft): boolean =>
   v.inputs.includes(REVIEW_INPUT) || !!v.method || (v.review_scope?.length ?? 0) > 0;
 
 /** A Bot that reviews changes: it reads (or its bot.yaml names) the code-review input, or a
  *  wake of it reviewed. */
-export const isReviewBot = (b: BotDetail): boolean =>
+export const isReviewBot = (b: ReviewBot): boolean =>
   (b.accepted.inputs ?? []).includes(REVIEW_INPUT) || b.definition.inputs.includes(REVIEW_INPUT)
   || b.reviewed === true;
 
@@ -114,7 +115,7 @@ export function EveryChange({ sources, when, t }: { sources: string[]; when: (so
   );
 }
 
-export function ReviewScope({ view, t }: { view: DraftView; t: T }) {
+export function ReviewScope({ view, t }: { view: ReviewDraft; t: T }) {
   const scope = view.review_scope ?? [];
   const every = view.review?.every_change_from ?? [];
   const method = view.method ?? null;

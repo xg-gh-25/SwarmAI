@@ -71,7 +71,7 @@ that finds any other content does not run until the person confirms it on the Bo
 Public: ``bots_root``, ``bot_store_dir``, ``has_records``, ``get_goal``,
 ``set_goal``, ``check_goal``, ``GoalError``, ``get_accepted``, ``accept``, ``add_input``,
 ``remove_input``, ``AcceptError``,
-``get_watch``, ``set_watch``, ``WatchError``, ``chosen``, ``set_choice``, ``not_started``, ``whole``,
+``get_watch``, ``set_watch``, ``WatchError``, ``chosen``, ``set_choice``, ``changed``, ``not_started``, ``whole``,
 ``is_paused``, ``set_paused``, ``resumed_at``, ``add_proposal``, ``list_proposals``
 (each with the ``sha`` of its text).
 """
@@ -643,6 +643,12 @@ def set_choice(bot_id: str, kind: str, yes: bool) -> bool:
 
 
 # ── paused ───────────────────────────────────────────────────────────────────
+
+def changed(bot_id: str) -> list[str]:
+    """``record_hashes.changed``, for a plugin about to send: it may ask, never confirm."""
+    from core.bots import record_hashes
+    return record_hashes.changed(bot_id)
+
 
 def is_paused(bot_id: str) -> bool:
     data = _read_json(bot_store_dir(bot_id) / "state.json")

@@ -3,9 +3,9 @@
 1. the weekly report (core/bots/report.py) files no review row under an action: a wake's
    ``{"kind": "review", ...}`` rows (§8) are counted on their own (``reviews``: changes
    reviewed) and no ``None`` bucket appears; the comments published and the drafts kept are
-   counted by what the review system last said of each (core/bots/review_live), never by
+   counted by what the review system last said of each (bot_plugins/review/review_live), never by
    the Bot's record and never by a read when the report is opened;
-2. the ticket quote check (§3.3, core/bots/review.py): a finding that repeats 8 or more
+2. the ticket quote check (§3.3, bot_plugins/review/review.py): a finding that repeats 8 or more
    consecutive words of a fetched ticket is dropped, 7 is kept, a summary sentence that
    quotes one is taken out, and each drop's reason is in the review record.
 Methodology: the review tests reuse tests/test_bots_review.py's fake source and session
@@ -20,7 +20,8 @@ from pathlib import Path
 import pytest
 
 from bot_plugins.review import sources as review_inputs
-from core.bots import ledger, report, review, review_live
+from bot_plugins.review import review, review_live
+from core.bots import ledger, report
 from core.bots.store import _write_json
 from tests.test_bots_review import (_clean, block, change, finding, install,  # noqa: F401
                                     make_workspace, ready, recall, reviews, session, wake,

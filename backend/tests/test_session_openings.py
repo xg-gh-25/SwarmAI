@@ -51,7 +51,7 @@ async def test_the_first_words_the_person_sent_name_it():
 async def test_a_session_swarmai_started_by_itself_is_told_apart():
     from core.attention_auto import PREAMBLE as auto
     from core.bots.research import RESEARCH_PREAMBLE
-    from core.bots.review import REVIEW_PREAMBLE
+    from bot_plugins.review.review import REVIEW_PREAMBLE
     from core.todo_close_judge import PREAMBLE as judge
     m = sm.SessionManager()
     await m.store_session("op-marked", "default", "Reviewer: Fix the parser", unattended=True)

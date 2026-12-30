@@ -174,5 +174,5 @@ def actions_block(actions: list[dict], notes: Optional[list[dict]] = None) -> st
 def lists_read_anew(monkeypatch):
     """A review source's list is read again at every ask, also while a test's clock stands still
     (that one read serves a minute's askers: tests/test_bots_review_timing.py)."""
-    from core.bots.review_sources import pace
+    from bot_plugins.review.review_sources import pace
     monkeypatch.setattr(pace, "REUSE_S", 0.0)

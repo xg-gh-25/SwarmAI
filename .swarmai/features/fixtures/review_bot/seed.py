@@ -1,14 +1,14 @@
 """A review Bot with a week of made-up reviews and the live state its runtime keeps
-(core/bots/review_live), for the walk that opens its Work page (start state
+(bot_plugins/review/review_live), for the walk that opens its Work page (start state
 ``review-bot``, targets/app.yaml). Run from backend/ by the start state; it writes the
 Bot's folder in the workspace and its ledger and store under the app data folder.
 
 The changes, people and packages are made up. The shapes are the backend's own: each
-review line is what core/bots/review writes, the store what review_live writes.
+review line is what bot_plugins/review/review writes, the store what review_live writes.
 
 Usage: python seed.py [--json <path>]  (``--json``: write the table the page reads,
 review_table.rows, for the page's unit test fixture
-desktop/src/components/layout/__fixtures__/bot-reviews.json; it seeds a temporary data
+desktop/src/botPlugins/review/__tests__/fixtures/bot-reviews.json; it seeds a temporary data
 folder and workspace of its own, never the real ones, and does not accept the Bot, which
 needs the backend's database)
 """
@@ -56,7 +56,8 @@ def _bug(ref: str, title: str, line: int) -> dict:
 
 def seed(now: datetime, *, accept: bool = True) -> list[dict]:
     from config import get_swarmws
-    from core.bots import ledger, review_live, store
+    from bot_plugins.review import review_live
+    from core.bots import ledger, store
     from core.bots.store import _write_json
     ws = Path(get_swarmws())
     folder = ws / "Bots" / BOT
@@ -179,7 +180,8 @@ def main() -> int:
     now = datetime.now(timezone.utc)
     seed(now, accept=not args.json)
     if args.json:
-        from core.bots import ledger, review_live, review_table
+        from bot_plugins.review import review_live, review_table
+        from core.bots import ledger
         table = review_table.rows(ledger.read_ledger(BOT), review_live.load(BOT), now=now,
                                   bot={"stable_after_s": 600},
                                   stale_s=review_live.stale_after_s(), late_s=review_live.late_after_s())

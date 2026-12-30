@@ -233,7 +233,7 @@ def test_only_a_pause_changes_a_bot_whose_plugin_did_not_load(ws, monkeypatch):
     assert _files(ws) == before
     status = runner.bot_status(ws, READER)
     assert (status.state, status.code, status.params) == ("not_started", "failed_to_load", {"step": "load", "error": "ImportError"})
-    from core.bots import review_table
+    from bot_plugins.review import review_table
     assert review_table.stops_of(status) == {"code": "failed_to_load"}, "a reason of its own on the review page"
     assert asyncio.run(runner.wake(READER, {"kind": "manual"}, workspace=ws)) == "not_started"
     card = http.get("/api/bots").json()
@@ -345,7 +345,7 @@ def test_the_message_runner_stops_before_the_plugins():
 
 
 def test_the_prompt_a_review_begins_with_is_the_one_declared():
-    from core.bots.review import REVIEW_PREAMBLE
+    from bot_plugins.review.review import REVIEW_PREAMBLE
     assert plugins.openings() == (REVIEW_PREAMBLE.split(". ", 1)[0],)
 
 

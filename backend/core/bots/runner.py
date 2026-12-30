@@ -727,7 +727,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
 
     async def failed(reason: str, blocked: str = "") -> str:
         # *blocked*: the model could not be reached (``model_gate.kind_of``)
-        base.pop("blocked", None)       # a review's, when this step failed for its own reason
+        base.pop("blocked", None)       # a plugin's work's, when this step failed for its own reason
         if model_gate.note(blocked):
             base["blocked"] = blocked
             _, reason = ended("failed", reason)

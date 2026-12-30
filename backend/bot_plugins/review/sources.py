@@ -9,7 +9,7 @@ creation time as an ISO time when the source gives it, and ``title`` the change'
 ``ReviewComment``: unpublished drafts only the person sees), ``publish_drafts(thread,
 refs)`` -> ``"published"``, ``"not done: <why>"`` or ``"unknown: <why>"`` (publishes only when
 the person's own unpublished comments on that revision are exactly *refs*; called only by
-the executor and only when the person chose it, ``core.bots.review``), ``POLL_EVERY_S`` and
+the executor and only when the person chose it, ``bot_plugins.review.review``), ``POLL_EVERY_S`` and
 optionally ``comment_details(thread, refs, text=True)`` -> ``{ref: {"fixed": bool | None,
 "published": bool | None, "content": str, "location": str | None,
 "replies": [{"author", "text"}]}}`` (each of the
@@ -23,7 +23,7 @@ only ``fixed`` and ``published`` are needed, and a source may skip the reads the
 them, ``title``, ``author``,
 ``created_at``, ``revision`` (the change's current revision, above the thread's when a
 newer one is out), ``approved_by`` (names) and ``changed_at`` (when it was merged or given
-up on, ISO) (the change now, for the Bots page's table, ``core.bots.review_table``; a
+up on, ISO) (the change now, for the Bots page's table, ``bot_plugins.review.review_table``; a
 status word the source does not know is ``unknown``, never ``open``: ``unknown_status``
 logs it once), and besides ``you`` (the person's name there), ``packages``, ``updated_at``
 and ``gates`` (``{"met": the approval rules are met, "checks": the required checks that have
@@ -40,9 +40,9 @@ person's review queue, reviewed or not (``{"change", "revision", "status", "titl
 ``COMMENTS_BY_REVISION``, else on all of them; ``file_now(thread, file)`` -> the text of ``<package>:<path>`` on the branch
 the change goes to, or None when it cannot be told, and ``changes_named(thread, file,
 text)`` -> ``[{"change", "url", "at"}]``, the merged changes a reply names (both for
-``core.bots.review_after_merge``) and
+``bot_plugins.review.review_after_merge``) and
 ``followups(bot_id, follow)`` -> ``(threads, stops)`` (for the changes the Bot follows,
-``core.bots.review.following``: a follow-up thread per change someone replied on, and
+``bot_plugins.review.review.following``: a follow-up thread per change someone replied on, and
 ``{key: {"why": "merged" | "abandoned" | "approved", "revision": the revision it was seen
 at}}`` for the ones no longer to follow). A review source's ``outstanding(bot_id, done, *,
 follow, stable_after_s)`` counts the stable revisions newer than *done* and the follow-up
@@ -51,15 +51,15 @@ revision it left out as too new is stable. ``pending``
 and ``outstanding`` may take ``stable_after_s`` (a Bot's review bar: seconds from when a revision
 was made until it is pending, whatever touches its change meanwhile), passed only when it is not
 the default, and ``every_since``
-(an ISO time, ``core.bots.method.every_change_since``), passed only to a source of which the
+(an ISO time, ``bot_plugins.review.method.every_change_since``), passed only to a source of which the
 person wants every change reviewed: the source then gives its whole queue, whatever the
 packages. Whenever it was made, a revision is given that the page may ask the person about: its
 change open, in their queue, not their own, not approved by them, moved within
 ``review_table.DAYS``; of the rest only revisions made after that time. A source reads its queue
-through its ``pace`` (``core.bots.review_sources.pace``): one read a minute for all, none for a
+through its ``pace`` (``bot_plugins.review.review_sources.pace``): one read a minute for all, none for a
 while after a rate limit (``RateLimited``: what waits still waits, and the source is not ill). The runner owns a review input's cursor
 (``{"<source>:<change>": last revision handled}``, kept per change in the ledger's
-``review`` records and the revisions a wake left on purpose: ``core.bots.review.handled``)
+``review`` records and the revisions a wake left on purpose: ``bot_plugins.review.review.handled``)
 and never takes the one ``pending`` returns. The ``code_review`` input
 is served by one adapter, ``ReviewSources``: each source adapter (the
 internal review system's, GitHub's) registers with ``register_review_source(source,
@@ -102,7 +102,7 @@ class ReviewComment:
 
 #: a file a source's ``fetch`` writes beside ``tickets/`` (module docstring): ``{ticket id:
 #: {"people": [who the ticket names as assignee, requester or creator], "text": its own text,
-#: nothing of a ticket it links to}}``; ``core.bots.review`` reads and deletes it before a session
+#: nothing of a ticket it links to}}``; ``bot_plugins.review.review`` reads and deletes it before a session
 TICKET_PEOPLE = "ticket-people.json"
 #: the input kind every review source serves
 CODE_REVIEW = "code_review"
@@ -158,12 +158,12 @@ class ReviewSources:
         return min(every) if every else 300.0
 
     def cursor_of(self, view: BotView) -> dict:
-        """A review Bot's cursor, from its ledger (``core.bots.review``): ``done`` (each
+        """A review Bot's cursor, from its ledger (``bot_plugins.review.review``): ``done`` (each
         change's last revision handled, ``review.handled``), ``follow`` (the changes it
         follows whose next follow-up a wake would still take, ``review.handled_follow``)
         its ``stable_after_s`` when not the default and ``every_since`` (the sources of which it
         reviews every change, ``method.every_change_since``)."""
-        from core.bots import method, review
+        from bot_plugins.review import method, review
         bar = getattr(view.definition, "review", None)
         stable = getattr(bar, "stable_after_s", review.STABLE_S)
         return {"done": review.handled(view.records, view.since) or {},
@@ -307,7 +307,7 @@ class ReviewSources:
 
     async def followups(self, bot_id: str, follow: dict) -> tuple[list[BotThread], dict[str, dict]]:
         """Each source's follow-up threads and stops for the changes in *follow* (keys
-        ``<source>:<change>``, ``core.bots.review.following``) that are its own; a source
+        ``<source>:<change>``, ``bot_plugins.review.review.following``) that are its own; a source
         without ``followups`` follows nothing. A source whose login expired is reported and
         skipped, as in ``pending``. Each stop is ``{"why", "revision"}`` (the revision the
         source saw it at, or None)."""
@@ -383,8 +383,8 @@ class ReviewSources:
         return False
 
     async def measures(self, bot_id: str) -> dict:
-        """The review measures (design §3.8, ``core.bots.review.measures``)."""
-        from core.bots import review
+        """The review measures (design §3.8, ``bot_plugins.review.review.measures``)."""
+        from bot_plugins.review import review
         return await review.input_measures(bot_id)
 
 

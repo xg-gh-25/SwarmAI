@@ -34,6 +34,8 @@ const bots = vi.hoisted(() => ({
   report: vi.fn<(id: string) => Promise<BotReport>>(),
   inputs: vi.fn(), closeTracked: vi.fn(), confirmRecords: vi.fn(), closeLoop: vi.fn(),
 }));
+// the "add" page lists the review sources too
+vi.mock('../../botPlugins/review/api', () => ({ reviewService: { reviewSources: vi.fn(async () => []) } }));
 vi.mock('../../services/bots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/bots')>();
   return { ...actual, botsService: bots };

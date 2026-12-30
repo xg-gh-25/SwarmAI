@@ -3,9 +3,8 @@
  *
  * Reads: the Bot list (each card's status with its reason code and what waits for the person), one Bot's page (definition,
  * goal, acceptance, the SOP as it is now with its hash, status, what is open in its ledger,
- * open loops and its watch list), its wakes by page, its weekly report, and a review Bot's
- * changes (the person's own read, sent with the caller key).
- * Changes (goal, the watch list, whether a review Bot publishes its comments, accept with the hash shown, declining a proposed SOP,
+ * open loops and its watch list), its wakes by page and its weekly report.
+ * Changes (goal, the watch list, accept with the hash shown, declining a proposed SOP,
  * adding or removing an input, closing what the Bot asked, an open loop or something it
  * keeps track of, pause/resume) are the person's: the backend checks
  * that the caller is this desktop app (its caller key), not a process SwarmAI started.
@@ -85,135 +84,13 @@ export interface WakeAction {
  *  (components/bots/botPlugin, `runs`). An action has none. */
 export interface WorkRow { kind: string }
 
-/** A review Bot's row for one change it reviewed in a wake (design
- *  docs/design/2026-12-08-bots-review.md §8): the change and its link, the revision, the
- *  Bot's view (the model's, said as such), how many findings, and whether its comments were
- *  published or only drafted (``reason``: why not published). */
-export interface ReviewRow extends WorkRow {
-  kind: 'review';
-  change: string;
-  url: string;
-  revision: number;
-  view: string;
-  findings: number;
-  published: boolean;
-  /** a publish was tried and nobody can say whether the comments went out */
-  unclear?: boolean;
-  reason: string;
-}
-
-/** What the person chose about a problem merged unfixed (backend core/bots/review_table
- *  CHOICES, recorded in the Bot's ledger): not followed up, handed to a chat, or fixed / not
- *  fixed since, over what the Bot found. */
-export type ReviewChoice = 'no_follow' | 'handed' | 'fixed' | 'not_fixed';
-
-/** The Bot's last look at the code for a problem merged unfixed (backend
- *  core/bots/review_after_merge): gone, still there, or it could not tell. */
-export interface ReviewCheck {
-  verdict: 'gone' | 'there' | 'unsure';
-  /** when that was found, and when the code was last looked at */
-  at: string;
-  looked_at: string;
-  why: string;
-  /** the changes that may have fixed it; `revision`: the version of that change */
-  by: Array<{ change: string; url: string | null; revision: number | null }>;
-}
-
-/** A comment in the person's name on a change (backend core/bots/review_table, A finding). */
-export interface ReviewFinding {
-  title: string;
-  file: string;
-  line: number | null;
-  end_line: number | null;
-  body: string;
-  ref: string | null;
-  /** the version it was written on */
-  revision: number | null;
-  /** written by the Bot, or by the person by hand */
-  by: 'bot' | 'you';
-  /** it has to be fixed (a blocking comment) */
-  problem: boolean;
-  /** fixed or not by the review site; kept: not on the change; unknown: not read */
-  state: 'open' | 'fixed' | 'kept' | 'unknown';
-  /** whether the author can see it */
-  seen: 'sent' | 'draft' | 'unknown';
-  /** how far a problem is fixed; null for a comment that is none */
-  fix: 'open' | 'unsure' | 'left' | 'fixed' | null;
-  /** the replies under it, oldest first; null when they were not read */
-  replies: Array<{ author: string; text: string }> | null;
-  /** its id for the person's choice; null: there is none to make */
-  item: string | null;
-  choice: ReviewChoice | string | null;
-  check: ReviewCheck | null;
-  /** who says it was fixed after the merge */
-  fixed_since: 'bot' | 'person' | null;
-}
-
-/** One change of the last days on a review Bot's page (GET /bots/{id}/reviews): reviewed by
- *  the Bot, or in the person's review queue only (`unread`). What each value means is
- *  core/bots/review_table's "What a row is". */
-export interface ReviewedChange {
-  key: string;
-  change: string;
-  source: string;
-  url: string;
-  title: string;
-  author: string;
-  /** the person's own change */
-  own: boolean;
-  /** the person's name on the review site */
-  you?: string;
-  /** the version the Bot reviewed last, and the current one (0: not known) */
-  revision: number | null;
-  newest: number;
-  reviewed_at: string | null;
-  updated_at: string | null;
-  what: string;
-  summary: string;
-  direction: { fit: 'aligned' | 'concern' | 'conflict' | 'duplicate'; why: string } | null;
-  /** why the Bot never reviewed it; null when it did, any version */
-  unread: { code: UnreviewedCode; why: string } | null;
-  /** it would wait for the person had the Bot reviewed its current version: why it did not yet;
-   *  `final`: and never will. In no number */
-  held: { code: UnreviewedCode; why: string; final: boolean } | null;
-  findings: ReviewFinding[];
-  comments: { count: number; seen: ReviewFinding['seen'] | null; drafts: number; problems: number; open: number; fix: ReviewFinding['fix']; unread: boolean };
-  status: 'open' | 'merged' | 'abandoned' | 'unknown';
-  cr: { code: 'merged' | 'cancelled' | 'unknown' | 'unread' | 'unchecked' | 'failed' | 'fault' | 'approved' | 'running' | 'check_unknown' | 'waiting'; check: string; kind: string };
-  /** who approved the current version; null: not known */
-  approved_by: string[] | null;
-  approved_you: { revision: number | null; older: boolean } | null;
-  /** the Bot reviewed its current version and it is the person's to approve, and what is advised */
-  waits: boolean;
-  advice: 'wait_fix' | 'dont_approve' | 'check_failed' | 'look' | 'look_fault' | 'look_checks' | 'look_version' | 'look_comments' | 'approve' | null;
-  live_at: string | null;
-  /** its state was read long enough ago to say when */
-  read_late: boolean;
-}
-
-/** Why the Bot did not review a change's current version (backend core/bots/review_table `_why`). */
-export type UnreviewedCode = 'too_large' | 'failed' | 'retry' | 'before' | 'closed' | 'scope' | 'new' | 'next' | 'unknown' | StopCode;
-/** What stops the Bot itself, which the person puts right. */
-export type StopCode = 'paused' | 'confirm' | 'sign_in' | 'offline' | 'no_model' | 'failed_to_load' | 'not_started';
-
-export interface ReviewTable {
-  days: number;
-  rows: ReviewedChange[];
-  /** when the review site was last read (null: never) */
-  read_at?: string | null;
-  /** the review site whose list could not be read last time: changes may be missing */
-  unread_queue?: string | null;
-  /** a refresh of the stored state runs now: the page reads again until it ends */
-  refreshing?: boolean;
-}
-
 export interface WakeRecord {
   wake: string;
   at: string;
   trigger?: { kind: string; value: string };
   outcome: 'quiet' | 'done' | 'failed';
   reason?: string;
-  /** what it decided, and a row for each thing a plugin's own work did (a change reviewed) */
+  /** what it decided, and a row for each thing a plugin's own work did */
   actions?: Array<WakeAction | WorkRow>;
   measures?: Record<string, number | null>;
 }
@@ -262,37 +139,12 @@ export interface DraftView {
   /** a chat draft only: whether its goal_said is whole sentences of the message it names,
    *  one the person wrote in that chat (drafts.goal_check); null for a template's */
   goal_check?: { ok: boolean; reason: string | null } | null;
-  /** a review Bot's method (bot.yaml `method`): its text as the skill holds it now and its
-   *  sha, which Enable sends back (only the text shown is accepted); null for none */
-  method?: { name: string; text: string; sha: string } | null;
-  /** the packages or repositories a review Bot would review */
-  review_scope?: string[];
-  /** a review Bot's bar (bot.yaml `review`): enforced by SwarmAI, never looser than the default */
-  review?: ReviewBar;
 }
-
-/** A code-review source, in a review Bot's settings and on the Add page (backend routers/bots.py
- *  ``GET /bots/review-sources``): whether it is set up on this machine and its last health
- *  report (``core.bots.inputs.health``; null when none was made yet). No secret, and no
- *  option but the crux row's ``own_changes`` (whether it also reads the person's own
- *  changes; absent on every other source). */
-export interface ReviewSource {
-  source: string;
-  configured: boolean;
-  health: { ok: boolean; fix: string; why: string; at: string } | null;
-  own_changes?: boolean;
-}
-
-/** What ``PUT /bots/review-sources/crux`` saved (normalised by the backend). */
-export interface CruxSetup { alias: string; host: string; own_changes: boolean; configured: true }
 
 /** The last 7 days of the Bot's ledger (backend core/bots/report.py). */
 export interface WeeklyReport {
   wakes: { quiet: number; done: number; failed: number };
   drafts: number;
-  /** a review Bot's reviews (report.reviews): revisions reviewed to the end, comments
-   *  published on them, drafts left on the change for the person to publish */
-  reviews?: { reviewed: number; published: number; kept: number };
   messages: number;
   digests: number;
   /** The weekly table, one row per measure (report.rows): the page shows it, never computes it. */
@@ -325,34 +177,7 @@ export interface WeeklyRow {
   trend: 'better' | 'worse' | 'same' | null;
 }
 
-/** A review Bot's bar (backend bot_plugins/review/definition.ReviewBar): a finding below
- *  `min_confidence` or outside `severities` is never a comment; `silent` writes nothing on a
- *  change where none passes; a new revision is reviewed `stable_after_s` after it was made. */
-export interface ReviewBar {
-  min_confidence: number;
-  severities: string[];
-  when_clean: 'summary' | 'silent';
-  stable_after_s: number;
-  /** the review sources (`crux`, `github`) of which it is to review every change in the
-   *  person's queue, whatever its packages; none: only changes touching a package in its scope */
-  every_change_from?: string[];
-}
-
 export interface BotDetail extends BotCard {
-  /** a review Bot only (it names a method or reads code_review): the accepted method copy,
-   *  whether its skill holds a newer one, and the packages or repositories it reviews */
-  method?: { name: string; text: string | null; sha: string | null; newer: boolean; why: string } | null;
-  review_scope?: string[];
-  /** a review Bot only: its review bar (bot.yaml `review`) */
-  review?: ReviewBar;
-  /** of the sources `review.every_change_from` names, those that count, each with when the
-   *  person confirmed it: only changes made after that moment are reviewed */
-  every_change?: Record<string, string>;
-  /** an enabled Bot that reads code reviews only: the person's choice, its comments published
-   *  once a review is done (true) or left as drafts for them */
-  publish?: boolean;
-  /** a wake of late reviewed a change (also once its review input was taken away) */
-  reviewed?: boolean;
   definition: {
     inputs: string[];
     triggers: Array<{ kind: string; value: string }>;
@@ -372,16 +197,14 @@ export interface BotDetail extends BotCard {
   kept_inputs?: string[];
   paused: boolean;
   /** The protected records changed outside the Bots page (backend core/bots/record_hashes.KINDS). */
-  records_changed?: Array<'goal' | 'accepted' | 'state' | 'watch' | 'publish' | 'definition'>;
+  records_changed?: string[];
   /** The accepted SOP whole, only when the acceptance is one of those records. */
   accepted_sop?: string | null;
   /** bot.yaml whole, only when the definition is one of those records. */
   definition_text?: string | null;
   /** The SOP as it is on disk now, with the hash Accept sends back (a file changed since
    *  the page was read is refused). null: cannot be read. */
-  current?: { sop: { text: string | null; sha: string | null };
-    /** a review Bot's method as its skill holds it now; Accept sends its sha */
-    method?: { name: string; text: string | null; sha: string | null; why?: string } | null };
+  current?: { sop: { text: string | null; sha: string | null } };
   watch?: WatchList;
   summary: {
     /** what the Bot keeps track of; an open loop has ``loop`` (promised / waiting) */
@@ -401,6 +224,10 @@ export interface WakePage { wakes: WakeRecord[]; more: boolean }
 
 /** A Bot's weekly report and, by measure, its readings as its line is drawn, oldest first. */
 export interface BotReport { report: WeeklyReport | null; lines: Record<string, number[]> }
+
+/** What the person accepts: the SOP by the hash of the text shown, and what a Bot plugin adds
+ *  (`BotPlugin.accepts`). */
+export type Accepted = { sop_sha: string } & Record<string, string>;
 
 const enc = encodeURIComponent;
 
@@ -438,20 +265,12 @@ export const botsService = {
   async setWatch(id: string, watch: WatchList): Promise<void> {
     await api.put(`/bots/${enc(id)}/watch`, watch);
   },
-  async setPublish(id: string, publish: boolean): Promise<void> {
-    await api.put(`/bots/${enc(id)}/publish`, { publish });
-  },
   /** Accept what the page showed: the SOP by the hash of ``current`` (``sop_sha``), or a
-   *  proposed SOP by the hash of its text. The backend refuses (409) when it is not what was
-   *  shown. */
-  async accept(id: string, shown: { sop_sha?: string;
-    proposal?: { id: string; sha: string }; method_sha?: string }): Promise<void> {
-    // a review Bot's method is accepted only as the text shown (its sha); without one the
-    // copy accepted before stays
-    const method = shown.method_sha ? { method_sha: shown.method_sha } : {};
-    await api.post(`/bots/${enc(id)}/accept`, shown.proposal
-      ? { proposal_id: shown.proposal.id, proposal_sha: shown.proposal.sha, ...method }
-      : { sop_sha: shown.sop_sha, ...method });
+   *  proposed SOP by the hash of its text (what a plugin
+   *  accepted with the SOP before stays). The backend refuses (409) when it is not what was shown. */
+  async accept(id: string, shown: Accepted | { proposal: { id: string; sha: string } }): Promise<void> {
+    const { proposal } = shown;
+    await api.post(`/bots/${enc(id)}/accept`, typeof proposal === 'object' ? { proposal_id: proposal.id, proposal_sha: proposal.sha } : shown);
   },
   /** The person declines an SOP the Bot proposed: SOP.md stays, its escalation closes. */
   async declineProposal(id: string, proposal: string): Promise<void> {
@@ -477,12 +296,7 @@ export const botsService = {
   /** Enable a draft with the goal and the hashes the form showed.
    *  goal_from 'chat': the goal is the chat draft's goal_said, checked again against its
    *  message; 'typed': the words the person typed in the form. */
-  async enable(id: string, body: {
-    goal: string; sop_sha: string; goal_from: 'chat' | 'typed';
-    definition_sha: string;
-    /** a review Bot: the sha of the method text the form showed (required by the backend) */
-    method_sha?: string;
-  }): Promise<void> {
+  async enable(id: string, body: Accepted & { goal: string; goal_from: 'chat' | 'typed'; definition_sha: string }): Promise<void> {
     await api.post(`/bots/${enc(id)}/enable`, body);
   },
   /** The person keeps a changed Bot's records as they are: it wakes again. */
@@ -492,17 +306,6 @@ export const botsService = {
   /** Take an input away from a Bot (its triggers go with it; never its last input). */
   async removeInput(id: string, kind: string): Promise<void> {
     await api.delete(`/bots/${enc(id)}/inputs/${enc(kind)}`);
-  },
-  /** The code-review sources and their state (BotReviewSources). */
-  async reviewSources(): Promise<ReviewSource[]> {
-    return (await api.get<ReviewSource[]>('/bots/review-sources')).data;
-  },
-  /** The person sets the internal review system's alias and host, and whether their own
-   *  changes are reviewed too: saved only after one read of their review queue with them
-   *  works, their own queue too when *ownChanges* (422 with the reason otherwise). */
-  async setCrux(alias: string, host: string, ownChanges: boolean): Promise<CruxSetup> {
-    return (await api.put<CruxSetup>('/bots/review-sources/crux',
-      { alias, host, own_changes: ownChanges })).data;
   },
   /** The person answered what the Bot asked. */
   async closeEscalation(id: string, escalation: string): Promise<void> {
@@ -515,34 +318,5 @@ export const botsService = {
   /** The person closed an open loop. */
   async closeLoop(id: string, item: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/loops/${enc(item)}/close`, { why: 'done' });
-  },
-  /** A review Bot's changes of the last 7 days, reviewed or waiting, as the Bot runtime
-   *  keeps it (never read from the review source on this call; the person's own read: it
-   *  sends the caller key, services/callerKey.ts). */
-  async reviews(id: string): Promise<ReviewTable> {
-    const data = (await api.get<ReviewTable>(`/bots/${enc(id)}/reviews`,
-      { params: { days: 7 }, callerKeyOnRead: true })).data;
-    return {
-      days: data?.days ?? 7,
-      rows: Array.isArray(data?.rows) ? data.rows : [],
-      read_at: data?.read_at ?? null,
-      unread_queue: data?.unread_queue ?? null,
-      refreshing: data?.refreshing === true,
-    };
-  },
-  /** The person asks for the reviewed changes' state now: the runtime reads it in the
-   *  background and this returns at once. */
-  async refreshReviews(id: string): Promise<void> {
-    await api.post(`/bots/${enc(id)}/reviews/refresh`, null);
-  },
-  /** The person opened the page or came back to it: read again when the last read is older than
-   *  a minute. Whether a read runs now. */
-  async lookAtReviews(id: string): Promise<boolean> {
-    const { data } = await api.post<{ refreshing: boolean }>(`/bots/${enc(id)}/reviews/refresh`, null, { params: { look: true } });
-    return data.refreshing;
-  },
-  /** The person's choice about one problem (recorded in the Bot's ledger). */
-  async reviewChoice(id: string, item: string, choice: ReviewChoice): Promise<void> {
-    await api.post(`/bots/${enc(id)}/reviews/choice`, { item, choice });
   },
 };

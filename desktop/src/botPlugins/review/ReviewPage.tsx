@@ -16,18 +16,20 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
-import { overlayQuery } from '../layout/overlayQueries';
-import { OverlayError, OverlayLoading } from '../layout/OverlayState';
-import { botsService, type BotDetail, type ReviewChoice, type ReviewedChange, type ReviewFinding } from '../../services/bots';
-import { webUrl } from '../inbox/parts';
-import { reviewFollowPrompt } from '../inbox/chatPrompt';
+import { overlayQuery } from '../../components/layout/overlayQueries';
+import { OverlayError, OverlayLoading } from '../../components/layout/OverlayState';
+import type { BotDetail } from '../../services/bots';
+import { webUrl } from '../../components/inbox/parts';
 import { openExternal } from '../../utils/openExternal';
-import { openSettings } from '../common/settingsEvents';
-import { Act, Chevron, Face, Go, Open, Section, Tally, type Hue, type TallyPart } from '../look';
-import { OpenLink, PageHead, Quote, useBots } from './kit';
-import { Decisions, asksOf, proposalsOf, useRun } from './decisions';
+import { openSettings } from '../../components/common/settingsEvents';
+import { Act, Chevron, Face, Go, Open, Section, Tally, type Hue, type TallyPart } from '../../components/look';
+import { OpenLink, PageHead, Quote, useBots } from '../../components/bots/kit';
+import { Decisions, asksOf, proposalsOf, useRun } from '../../components/bots/decisions';
+import { reviewService, type ReviewChoice, type ReviewedChange, type ReviewFinding } from './api';
+import { reviewFollowPrompt } from './prompts';
 import { useReviews } from './useReviews';
 import { adviceText, approvedText, changeId, crText, heldOf, lineOf, placeOf, shortTime, siteOf, stopOf, titleOf, versionText, waitingOf, whyText } from './reviewText';
+import './review.css';
 
 /** Rows of the table at first, and what "See more" adds. */
 const FIRST_ROWS = 10;
@@ -49,7 +51,7 @@ function useLook(botId: string, onRead: () => void) {
       if (asking || document.visibilityState === 'hidden') return;
       asking = true;
       // not answered: the runtime reads by itself all the same
-      botsService.lookAtReviews(botId).then((runs) => { if (runs && here) then.current(); }, () => undefined).finally(() => { asking = false; });
+      reviewService.lookAtReviews(botId).then((runs) => { if (runs && here) then.current(); }, () => undefined).finally(() => { asking = false; });
     };
     look();
     window.addEventListener('focus', look);
@@ -267,7 +269,7 @@ function Finding({ bot, row: r, f }: { bot: string; row: ReviewedChange; f: Revi
   const { run, busy, error } = useRun();
   const here = useRef<HTMLElement | null>(null);
   // its button goes with the answer: the keyboard stays at the problem
-  const choose = (choice: ReviewChoice) => { here.current?.focus({ preventScroll: true }); void run(() => botsService.reviewChoice(bot, f.item!, choice)); };
+  const choose = (choice: ReviewChoice) => { here.current?.focus({ preventScroll: true }); void run(() => reviewService.reviewChoice(bot, f.item!, choice)); };
   const follow = () => {
     if (toChat(reviewFollowPrompt({ change: r.change, url: r.url, author: r.author, title: f.title || f.ref || '', where: placeOf(f), body: f.body }), true)) choose('handed');
   };

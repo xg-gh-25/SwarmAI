@@ -365,7 +365,7 @@ def _calls(path: Path) -> set[str]:
 
 
 def test_bot_code_has_no_other_send_path():
-    files = sorted((BACKEND / "core" / "bots").glob("*.py")) + [BACKEND / "core" / "inbox" / n for n in ("bot_input.py", "to_person.py")]
+    files = [*(BACKEND / "core" / "bots").glob("*.py"), *(BACKEND / "bot_plugins" / "review").glob("*.py")] + [BACKEND / "core" / "inbox" / n for n in ("bot_input.py", "to_person.py")]
     sending = {"reply", "send_item", "post_message", "_post", "postMessage", "send", "resend",
                "call_tool", "send_message"}
     for path in files:

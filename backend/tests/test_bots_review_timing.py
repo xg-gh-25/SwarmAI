@@ -15,9 +15,10 @@ from datetime import timedelta
 import pytest
 
 from bot_plugins.review import sources as review_inputs, work
-from core.bots import inputs, review, review_live, runner, store, triggers
-from core.bots.review_sources import crux, pace
-from core.bots.review_sources.crux import CruxReviewSource
+from bot_plugins.review import review, review_live
+from core.bots import inputs, runner, store, triggers
+from bot_plugins.review.review_sources import crux, pace
+from bot_plugins.review.review_sources.crux import CruxReviewSource
 from core.inbox.sources.common import RateLimited
 from tests import review_day as rd
 from tests.review_day import MIN, Change
@@ -411,7 +412,7 @@ def test_opening_the_page_reads_when_the_last_read_is_older_than_a_minute(monkey
 
 
 def test_merged_code_is_looked_at_no_more_often_than_before(day, monkeypatch):
-    from core.bots import review_after_merge
+    from bot_plugins.review import review_after_merge
     site, starts = day([Change("CR-1", [0.0])]), []
     monkeypatch.setattr(review_after_merge, "start", lambda bot_id: starts.append(rd.now()))
     rd.run(site, 0.5)

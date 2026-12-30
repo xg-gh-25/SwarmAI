@@ -1,5 +1,5 @@
-"""Which changes a review Bot reviews, and what a rename keeps (core/bots/method.in_scope,
-every_change_since; core/bots/store ``every_change``; core/bots/review.reviewable, _tickets_for;
+"""Which changes a review Bot reviews, and what a rename keeps (bot_plugins/review/method.in_scope,
+every_change_since; core/bots/store ``every_change``; bot_plugins/review/review.reviewable, _tickets_for;
 the two sources' ``every_since``; design docs/design/2026-12-08-bots-review.md §3.6).
 
 Held here: one bound package is enough; ``review.every_change_from`` takes a source's whole
@@ -17,7 +17,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from bot_plugins.review import sources as review_inputs
-from core.bots import inputs, ledger, method, record_hashes, review, runner, store, triggers
+from bot_plugins.review import method, review
+from core.bots import inputs, ledger, record_hashes, runner, store, triggers
 from core.bots.definition import load_bot
 from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here
 from tests.test_bots_review import (BOT, FakeReview, _clean, change, install, make_workspace,  # noqa: F401
@@ -199,7 +200,7 @@ def _iso(epoch: float) -> str:
 
 
 async def test_crux_gives_the_whole_queue_and_only_revisions_made_since(tmp_path):
-    from core.bots.review_sources.crux import CruxReviewSource
+    from bot_plugins.review.review_sources.crux import CruxReviewSource
     server, clock = FakeServer(), Clock()
     src = CruxReviewSource({"alias": ALIAS, "host": HOST, "packages": ["PkgA"]}, client=server,
                            state_dir=tmp_path, clock=clock)
@@ -232,7 +233,7 @@ def _pr(number, sha, created, repo="other/repo", login="ana", **kw):
 
 
 async def test_crux_reviews_what_is_open_and_waits_for_the_person_whenever_it_was_made(tmp_path):
-    from core.bots.review_sources.crux import CruxReviewSource
+    from bot_plugins.review.review_sources.crux import CruxReviewSource
     server, clock = FakeServer(), Clock()
     src = CruxReviewSource({"alias": ALIAS, "host": HOST}, client=server, state_dir=tmp_path, clock=clock)
     asked, day = NOW - 600, 86400
@@ -346,7 +347,7 @@ def ticket(assignee="x1", requester="x2", creator="x3", **more) -> dict:
 
 
 async def _folder(tmp_path, tickets: dict, title="Bound it AB-1"):
-    from core.bots.review_sources.crux import CruxReviewSource
+    from bot_plugins.review.review_sources.crux import CruxReviewSource
     from tests.test_bots_review_crux import SHA_A, blob_url
     server = FakeServer()
     server.add_change("CR-1", 1)

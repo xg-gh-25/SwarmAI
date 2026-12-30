@@ -1,4 +1,4 @@
-/** The Bots page's tests share this: both services answered in memory (every method a spy),
+/** The Bots page's tests share this: the services answered in memory (every method a spy),
  *  and a page opened on what a test needs. Queries, the roster and the pages are the real ones. */
 import { vi } from 'vitest';
 import { act, render } from '@testing-library/react';
@@ -7,6 +7,7 @@ import { inboxService, type GroupOut, type ItemOut, type LaneName, type TargetOu
 import { botsService, type BotDetail, type BotReport, type RosterRow, type WakeRecord } from '../../../services/bots';
 import { inboxAutoService, type AutoOut } from '../../../services/inboxAuto';
 import { jobsService, type JobRosterRow } from '../../../services/jobs';
+import { reviewService } from '../../../botPlugins/review/api';
 import { BotsContent } from '../BotsContent';
 import { forgetEdits } from '../kit';
 import { forgetRuns } from '../JobsPage';
@@ -78,6 +79,7 @@ export function serve(over: Partial<World> = {}) {
   const world: World = { roster: [], items: {}, groups: [], answered: [], details: [], jobs: [], auto: noAuto(), ...over };
   const inbox = spies(inboxService);
   const bots = spies(botsService);
+  const review = spies(reviewService);
   const jobs = spies(jobsService);
   const auto = spies(inboxAutoService);
   for (const read of [auto.get, auto.now, auto.mark, auto.writer]) read.mockImplementation(async () => world.auto);
@@ -123,11 +125,11 @@ export function serve(over: Partial<World> = {}) {
   });
   bots.wakes.mockResolvedValue({ wakes: HISTORY.wakes, more: false });
   bots.report.mockResolvedValue({ report: HISTORY.report, lines: HISTORY.lines });
-  bots.reviewSources.mockResolvedValue([]);
+  review.reviewSources.mockResolvedValue([]);
   bots.templates.mockResolvedValue([]);
   jobs.fetchRoster.mockImplementation(async () => world.jobs);
   jobs.fetchJobRuns.mockResolvedValue({ jobId: '', lastOutput: null, recent: [] });
-  return { world, inbox, bots, jobs, auto };
+  return { world, inbox, bots, review, jobs, auto };
 }
 
 type Props = Partial<Parameters<typeof BotsContent>[0]>;

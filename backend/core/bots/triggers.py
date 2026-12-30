@@ -13,7 +13,7 @@ own (``reconcile_at_start``: chat and the rest of the backend never wait for it)
    ``online``, or ``offline`` with the fix;
 2. each Bot whose last wake was started and has no end record (a stop killed it:
    ``ledger.summary``'s ``interrupted``) is woken with ``{"kind": "resume"}``
-   (``resume_interrupted``). The reviews that wake finished have their own records, so
+   (``resume_interrupted``). What a plugin's work finished in that wake has its own records, so
    the resumed wake does only the rest. A wake that is running now is no killed one, and
    a wake killed ``RESUME_LIMIT`` times in a row (its resume was killed too: it may be what
    stops the backend) is not resumed again: it gets a ``failed`` record, which counts in the
@@ -65,7 +65,7 @@ ledger has no timer wake today, marked ``made_up`` (design §8.2 A: the morning 
 still goes out that day).
 
 **What a plugin's work looks after.** Each tick also asks the work each plugin brings to start what is due
-in the background (``look_after``, ``contract.Work.look_after``: a review Bot's changes read again, so its
+in the background (``look_after``, ``contract.Work.look_after``: what its page shows read again, so the
 page answers from what is stored).
 
 One wake per Bot at a time (``request_wake``): a wake asked for while the Bot is awake

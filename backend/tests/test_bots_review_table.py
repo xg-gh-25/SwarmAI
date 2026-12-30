@@ -1,6 +1,6 @@
-"""A review Bot's page (core/bots/review_table.py, design
+"""A review Bot's page (bot_plugins/review/review_table.py, design
 docs/design/2026-12-30-review-bot-page.md; the queue and the numbers: test_bots_review_page.py) and what the review records for it
-(core/bots/review.py): the source facts, the three REVIEW fields kept only in the record,
+(bot_plugins/review/review.py): the source facts, the three REVIEW fields kept only in the record,
 the written comments, the live read with its fallback, the person-only route and the
 advice rule, one test per branch. Made-up changes, packages and people only."""
 from __future__ import annotations
@@ -13,7 +13,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from bot_plugins.review import sources as review_inputs
-from core.bots import executor, ledger, review, review_live, review_table
+from bot_plugins.review import review, review_live, review_table
+from core.bots import executor, ledger
 from core.bots.inputs import BotThread
 from tests.caller_helpers import NOT_PERSON, with_caller
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
@@ -45,7 +46,7 @@ def _row(rec: dict, records: list[dict], live, late: str = "") -> dict:
 
 
 def _refresh() -> dict:
-    """One round of the runtime's refresh of the stored live state (core/bots/review_live)."""
+    """One round of the runtime's refresh of the stored live state (bot_plugins/review/review_live)."""
     return asyncio.run(review_live.refresh(BOT))
 
 
@@ -338,7 +339,7 @@ def _reviewed(cid: str, *, at: datetime, blocking: bool = True, fit: str = "alig
 def client(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from core.bots import review_live
+    from bot_plugins.review import review_live
     from routers import bots as bots_router
     monkeypatch.setattr(review_live, "_looks", {})      # when merged code was last looked at, in this process
     make_workspace(tmp_path, monkeypatch)
@@ -625,7 +626,7 @@ def test_github_refuses_a_change_of_another_host(tmp_path):
 def test_a_crux_created_time_no_date_has_gives_none(tmp_path):
     from tests.test_bots_review_crux import Clock
     from tests.test_bots_review_crux_follow import FollowServer, make
-    from core.bots.review_sources import crux
+    from bot_plugins.review.review_sources import crux
     assert crux._iso(1e18) is None
     server = FollowServer()
     src = make(server, Clock(), tmp_path)

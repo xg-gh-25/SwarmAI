@@ -1,6 +1,6 @@
 /**
  * A review Bot's page (docs/design/2026-12-30-review-bot-page.md), on the table the backend
- * builds (layout/__fixtures__/bot-reviews.json, written by core/bots/review_table through
+ * builds (fixtures/bot-reviews.json, written by bot_plugins/review/review_table through
  * .swarmai/features/fixtures/review_bot/seed.py: the backend's own shapes).
  *
  * Each test names the wrong page it stops:
@@ -16,16 +16,16 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import type { BotDetail, ReviewTable, ReviewedChange } from '../../../services/bots';
-import tableFixture from '../../layout/__fixtures__/bot-reviews.json';
-import reviewPage from '../../layout/__fixtures__/bot-page-review.json';
+import type { ReviewBot, ReviewTable, ReviewedChange } from '../api';
+import tableFixture from './fixtures/bot-reviews.json';
+import reviewPage from './fixtures/bot-page-review.json';
 import * as opener from '../../../utils/openExternal';
 import i18n from '../../../i18n';
-import * as settingsEvents from '../../common/settingsEvents';
-import { openBots, row, serve, said } from './harness';
+import * as settingsEvents from '../../../components/common/settingsEvents';
+import { openBots, row, serve, said } from '../../../components/bots/__tests__/harness';
 
 const TABLE = tableFixture as unknown as ReviewTable;
-const DETAIL = { ...(reviewPage as unknown as BotDetail), id: 'rev', name: 'Reviewer', status: 'online', status_params: {} } as BotDetail;
+const DETAIL = { ...(reviewPage as unknown as ReviewBot), id: 'rev', name: 'Reviewer', status: 'online', status_params: {} } as ReviewBot;
 const one = (change: string) => TABLE.rows.find((r) => r.change === change)!;
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date(Date.parse(TABLE.read_at!) + 60_000) }); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -33,7 +33,7 @@ const byId = (id: string) => screen.getByTestId(id);
 
 function page(rows: ReviewedChange[] = TABLE.rows, over: Partial<ReviewTable> = {}) {
   const s = serve({ roster: [row('rev', { name: 'Reviewer', plugin: 'review', attention_count: 7, waits: { approve: 7 } })], details: [DETAIL] });
-  s.bots.reviews.mockImplementation(async () => ({ ...TABLE, ...over, rows }));
+  s.review.reviews.mockImplementation(async () => ({ ...TABLE, ...over, rows }));
   vi.spyOn(opener, 'openExternal').mockResolvedValue(undefined);
   return { ...s, ...openBots({ target: { bot: 'rev' } }) };
 }
@@ -184,10 +184,10 @@ describe('what waits for the person', () => {
   });
 
   it('approving only opens the change', async () => {
-    const { bots } = page();
+    const { review } = page();
     fireEvent.click(await screen.findByTestId('bot-reviews-go-CR-1001'));
     expect(opener.openExternal).toHaveBeenCalledWith(one('CR-1001').url);
-    expect(bots.reviewChoice).not.toHaveBeenCalled();
+    expect(review.reviewChoice).not.toHaveBeenCalled();
   });
 
   it('nothing waits is said only once the review site was read', async () => {
@@ -206,7 +206,7 @@ describe('what waits for the person', () => {
   });
 
   it('a number leads the keyboard to its list, also an empty one; a choice leaves it at the problem', async () => {
-    const { bots } = page([one('CR-1003')]);
+    const { review } = page([one('CR-1003')]);
     await screen.findByTestId('bot-reviews-table');
     fireEvent.click(number('waits'));
     expect(document.activeElement).toBe(byId('bot-reviews-waits-none').closest('section'));
@@ -215,7 +215,7 @@ describe('what waits for the person', () => {
     const r = await openRow('CR-1003');
     fireEvent.click(within(r).getByTestId('bot-reviews-is-fixed'));
     expect(document.activeElement).toBe(byId('bot-reviews-finding-r2p2'));
-    await waitFor(() => expect(bots.reviewChoice).toHaveBeenCalled());
+    await waitFor(() => expect(review.reviewChoice).toHaveBeenCalled());
   });
 
   it('the title is not said twice, and a problem nobody checked is not called unfixed', async () => {
@@ -239,7 +239,7 @@ describe('a row', () => {
   });
 
   it('opened, a problem merged unfixed is handed to Swarm as data, once a chat took it', async () => {
-    const { bots, onDispatch, close } = page();
+    const { review, onDispatch, close } = page();
     const r = await openRow('CR-1003');
     expect(r.textContent).toContain('Entries are still only ever added.');
     // a draft is the person's to send
@@ -247,40 +247,40 @@ describe('a row', () => {
     fireEvent.click(within(r).getByTestId('bot-reviews-follow'));
     expect(onDispatch.mock.calls[0][0]).toMatch(/```review-comment[\s\S]*Cache never evicts/);
     expect(close).toHaveBeenCalled();
-    await waitFor(() => expect(bots.reviewChoice).toHaveBeenCalledWith('rev', 'crux:CR-1003#r2p2', 'handed'));
+    await waitFor(() => expect(review.reviewChoice).toHaveBeenCalledWith('rev', 'crux:CR-1003#r2p2', 'handed'));
   });
 
   it('with no chat to take it nothing is recorded, and that is said', async () => {
-    const { bots, rerender } = page();
+    const { review, rerender } = page();
     await screen.findByTestId('bot-reviews-table');
     rerender({ target: { bot: 'rev' }, onDispatch: () => false });
     const r = await openRow('CR-1003');
     fireEvent.click(within(r).getByTestId('bot-reviews-follow'));
     expect(byId('bots-toast').textContent).toContain('No chat can take this');
-    expect(bots.reviewChoice).not.toHaveBeenCalled();
+    expect(review.reviewChoice).not.toHaveBeenCalled();
   });
 
   it('it is fixed, leave it, and still not fixed are recorded at once; the table is read again', async () => {
-    const { bots } = page();
+    const { review } = page();
     const r = await openRow('CR-1003');
-    const reads = bots.reviews.mock.calls.length;
+    const reads = review.reviews.mock.calls.length;
     fireEvent.click(within(r).getByTestId('bot-reviews-is-fixed'));
-    await waitFor(() => expect(bots.reviews.mock.calls.length).toBeGreaterThan(reads));
+    await waitFor(() => expect(review.reviews.mock.calls.length).toBeGreaterThan(reads));
     fireEvent.click(within(r).getByTestId('bot-reviews-leave'));
-    await waitFor(() => expect(bots.reviewChoice).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(review.reviewChoice).toHaveBeenCalledTimes(2));
     // one the Bot found fixed names the change, and can be put back
     const fixed = await openRow('CR-1011');
     expect(fixed.textContent).toContain('Fixed by CR-1012');
     fireEvent.click(within(fixed).getByText('Open CR-1012'));
     expect(opener.openExternal).toHaveBeenCalledWith('https://reviews.example.com/r/CR-1012');
     fireEvent.click(within(fixed).getByTestId('bot-reviews-not-fixed'));
-    await waitFor(() => expect(bots.reviewChoice.mock.calls).toEqual([
+    await waitFor(() => expect(review.reviewChoice.mock.calls).toEqual([
       ['rev', 'crux:CR-1003#r2p2', 'fixed'], ['rev', 'crux:CR-1003#r2p2', 'no_follow'], ['rev', 'crux:CR-1011#r2p2', 'not_fixed']]));
   });
 
   it('a choice that cannot be written says why in its place', async () => {
-    const { bots } = page();
-    bots.reviewChoice.mockRejectedValue(new Error('the ledger is locked'));
+    const { review } = page();
+    review.reviewChoice.mockRejectedValue(new Error('the ledger is locked'));
     const r = await openRow('CR-1003');
     await act(async () => { fireEvent.click(within(r).getByTestId('bot-reviews-leave')); });
     expect(byId('bot-reviews-action-error').textContent).toContain('the ledger is locked');
@@ -300,44 +300,44 @@ describe('a row', () => {
 
 describe('the page around it', () => {
   it('an open question of the Bot stands on top', async () => {
-    const asking = { ...DETAIL, summary: { ...DETAIL.summary, open_escalations: [{ escalation: 'e1', asks: 'x', summary: 'May I?', at: '2026-12-26T00:00:00Z' }] } } as BotDetail;
+    const asking = { ...DETAIL, summary: { ...DETAIL.summary, open_escalations: [{ escalation: 'e1', asks: 'x', summary: 'May I?', at: '2026-12-26T00:00:00Z' }] } } as ReviewBot;
     const s = serve({ roster: [row('rev', { plugin: 'review' })], details: [asking] });
-    s.bots.reviews.mockResolvedValue({ days: 7, rows: [], read_at: TABLE.read_at });
+    s.review.reviews.mockResolvedValue({ days: 7, rows: [], read_at: TABLE.read_at });
     openBots({ target: { bot: 'rev' } });
     expect((await screen.findByTestId('bot-title')).textContent).toBe('1 thing for you to decide');
     expect(byId('bot-waiting').textContent).toContain('May I?');
   });
 
   it('refresh asks the Bot runtime; a table that cannot be read says so with a way to try again', async () => {
-    const { bots } = page();
+    const { review } = page();
     await screen.findByTestId('bot-reviews-waits');
     fireEvent.click(byId('bots-refresh'));
-    await waitFor(() => expect(bots.refreshReviews).toHaveBeenCalledWith('rev'));
+    await waitFor(() => expect(review.refreshReviews).toHaveBeenCalledWith('rev'));
     cleanup();
     vi.restoreAllMocks();
     const s = serve({ roster: [row('rev', { plugin: 'review' })], details: [DETAIL] });
-    s.bots.reviews.mockRejectedValue(new Error('500'));
+    s.review.reviews.mockRejectedValue(new Error('500'));
     openBots({ target: { bot: 'rev' } });
     expect(await screen.findByTestId('bot-reviews-error')).toBeTruthy();
   });
 
   it('opening it and coming back to it ask for a read, and what is shown stays meanwhile', async () => {
-    const { bots } = page();
-    bots.lookAtReviews.mockResolvedValue(false);
+    const { bots, review } = page();
+    review.lookAtReviews.mockResolvedValue(false);
     await screen.findByTestId('bot-reviews-waits');
-    expect(bots.lookAtReviews.mock.calls).toEqual([['rev']]);
-    const reads = bots.reviews.mock.calls.length;
+    expect(review.lookAtReviews.mock.calls).toEqual([['rev']]);
+    const reads = review.reviews.mock.calls.length;
     await act(async () => { window.dispatchEvent(new Event('focus')); });
-    expect(bots.lookAtReviews).toHaveBeenCalledTimes(2);
-    expect(bots.reviews).toHaveBeenCalledTimes(reads);            // read less than a minute ago: nothing to fetch
+    expect(review.lookAtReviews).toHaveBeenCalledTimes(2);
+    expect(review.reviews).toHaveBeenCalledTimes(reads);            // read less than a minute ago: nothing to fetch
     // one runs now: the table is read again until it ended, and stays where it is
-    bots.lookAtReviews.mockResolvedValue(true);
+    review.lookAtReviews.mockResolvedValue(true);
     fireEvent.click(within(byId('bot-reviews-held')).getByRole('button'));
     const list = byId('bot-reviews-waits');
     let answer: (t: ReviewTable) => void = () => undefined;
-    bots.reviews.mockImplementation(() => new Promise((r) => { answer = r; }));
+    review.reviews.mockImplementation(() => new Promise((r) => { answer = r; }));
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    await waitFor(() => expect(bots.reviews).toHaveBeenCalledTimes(reads + 1));
+    await waitFor(() => expect(review.reviews).toHaveBeenCalledTimes(reads + 1));
     expect(byId('bot-reviews-waits')).toBe(list);
     await act(async () => { answer({ ...TABLE, refreshing: true, rows: TABLE.rows.filter((r) => r.change !== 'CR-1001') }); });
     await waitFor(() => expect(within(byId('bot-reviews-waits')).getAllByRole('article')).toHaveLength(4));
@@ -351,10 +351,10 @@ describe('the page around it', () => {
 
   it('a wake of the Bot does not take the page away while it is read again', async () => {
     const s = serve({ roster: [row('rev', { plugin: 'review', waits: { approve: 5 } })], details: [DETAIL] });
-    s.bots.reviews.mockResolvedValue(TABLE);
+    s.review.reviews.mockResolvedValue(TABLE);
     const { qc: client } = openBots({ target: { bot: 'rev' } });
     await screen.findByTestId('bot-reviews-waits');
-    s.bots.reviews.mockImplementation(() => new Promise(() => undefined));
+    s.review.reviews.mockImplementation(() => new Promise(() => undefined));
     s.bots.detail.mockResolvedValue({ ...DETAIL, last_wake_at: '2026-12-30T09:00:00Z' });
     await act(async () => { await client.invalidateQueries(); });
     expect(byId('bot-reviews-waits')).toBeTruthy();
@@ -363,7 +363,7 @@ describe('the page around it', () => {
 
   it('the overview lists what waits with the advice, and no problem merged unfixed', async () => {
     const s = serve({ roster: [row('rev', { name: 'Reviewer', plugin: 'review', attention_count: 7, waits: { approve: 7 } })], details: [DETAIL] });
-    s.bots.reviews.mockResolvedValue(TABLE);
+    s.review.reviews.mockResolvedValue(TABLE);
     openBots();
     const part = await screen.findByTestId('bots-part-approve-rev');
     await waitFor(() => expect(within(part).getAllByTestId('bots-approve')).toHaveLength(3));

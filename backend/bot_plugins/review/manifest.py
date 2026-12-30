@@ -22,3 +22,6 @@ RECORDS = ("review", "follow", "review_choice")
 OPENINGS = ("[Bot review] SwarmAI started this session by itself, for one of the person's Bots, "
             "to review one revision of one change",)
 ROUTES = ("review-sources",)
+
+#: what was fetched for one review (a change's files, its diff), deleted when the review ends
+SCRATCH = (".review",)

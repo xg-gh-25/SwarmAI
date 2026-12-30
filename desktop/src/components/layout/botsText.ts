@@ -5,16 +5,12 @@
  * backend's English words for a code it does not know, so a newer backend never shows a
  * blank.
  *
- * @exports statusReason, didNotStart, whyNotStarted, failureWords, botsLoadError, KNOWN_STATUS_CODES
+ * @exports statusReason, didNotStart, whyNotStarted, failureWords, botsLoadError
  */
 import { isApiError } from '../../services/api';
 import type { BotCard } from '../../services/bots';
 
 export type T = (k: string, o?: Record<string, unknown>) => string;
-
-/** The status codes the page translates (core/bots/runner.STATUS_CODES). */
-export const KNOWN_STATUS_CODES = ['draft', 'definition_problems', 'records_unchecked', 'changed',
-  'no_sop', 'no_method', 'paused', 'connecting', 'online', 'working', 'offline', 'no_input', 'no_model', 'failed_to_load'] as const;
 
 /** SwarmAI could not start this Bot: nothing of its page is loaded (design 2026-12-30-bots-as-plugins). */
 export const didNotStart = (bot: Pick<BotCard, 'status_code'> | undefined): boolean => bot?.status_code === 'failed_to_load';
@@ -44,7 +40,6 @@ const join = (...parts: string[]) => parts.filter(Boolean).join(' ');
 export function statusReason(bot: Pick<BotCard, 'status_code' | 'status_params' | 'status_reason'>, t: T): string {
   const code = bot.status_code ?? '';
   const p = bot.status_params ?? {};
-  if (!(KNOWN_STATUS_CODES as readonly string[]).includes(code)) return bot.status_reason;
   switch (code) {
     case 'online': return failureWords(p, t);
     case 'connecting': return join(t('ui.BotsOverlay.reason_connecting'), failureWords(p, t));
@@ -71,10 +66,8 @@ export function statusReason(bot: Pick<BotCard, 'status_code' | 'status_params' 
       return t('ui.BotsOverlay.reason_failed_to_load', { reason: whyNotStarted(bot, t) });
     case 'definition_problems':
       return t('ui.BotsOverlay.reason_definition_problems', { problems: strings(p.problems).join('; ') });
-    case 'no_method':
-      return t('ui.BotsOverlay.reason_no_method', { method: String(p.method ?? '') });
-    default:
-      return t(`ui.BotsOverlay.reason_${code}`, { defaultValue: bot.status_reason });
+    default:    // also a code of a Bot plugin's own, with its params
+      return code ? t(`ui.BotsOverlay.reason_${code}`, { ...p, defaultValue: bot.status_reason }) : bot.status_reason;
   }
 }
 

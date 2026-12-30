@@ -487,7 +487,7 @@ def test_interrupted_is_the_newest_started_record_without_its_end():
 def test_a_follow_up_no_wake_will_review_is_not_outstanding(monkeypatch):
     """A follow-up out of tries, or left on purpose by a wake, is not counted: otherwise
     the runtime would wake the Bot for it at every check, forever."""
-    from core.bots import review
+    from bot_plugins.review import review
     follow = {"crux:CR-1": {"source": "crux", "change": "CR-1", "revision": 2, "refs": ["r2p1"],
                             "answered": [], "next": 1, "url": ""}}
     monkeypatch.setattr(review, "following", lambda records: dict(follow))

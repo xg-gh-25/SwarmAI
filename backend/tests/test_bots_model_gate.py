@@ -24,7 +24,8 @@ from datetime import date
 import pytest
 
 from core.aws_account import NeedsLogin
-from core.bots import ledger, model_gate, reader, report, review, runner, triggers
+from bot_plugins.review import review
+from core.bots import ledger, model_gate, reader, report, runner, triggers
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT
 

@@ -698,8 +698,9 @@ _RESERVED_NAMES = frozenset({
     *(f"LPT{i}" for i in range(1, 10)),
 })
 
-#: the Bot plugins' private folders (core/bots/plugins)
-PRIVATE_IGNORE_RULES = [f"{d}/" for d in plugins.private_dirs()]
+#: the Bot plugins' folders git never sees (core/bots/plugins): the person's private ones, and what a
+#: Bot works on in its own folder until it is done
+BOT_IGNORE_RULES = [*(f"{d}/" for d in plugins.private_dirs()), *(f"Bots/*/{d}/" for d in plugins.scratch_dirs())]
 
 # .gitignore content for git-backed workspace
 GITIGNORE_CONTENT = """\
@@ -733,12 +734,10 @@ Hive/
 # A pipeline run's copy of its Feature Map replay evidence (screenshots, traces):
 # replay output, never content. The run's feature-checks.json (the results) stays.
 Projects/*/.artifacts/runs/*/artifacts/feature-checks/
-# What a review Bot fetched for one review (a change's files, its diff): deleted when the
-# review ends, never content (core/bots/review).
-Bots/*/.review/
-# The private folders of the Bots that come as plugins (core/bots/plugins): the person's own,
-# kept by the hourly local snapshots, never by git.
-""" + "".join(f"{rule}\n" for rule in PRIVATE_IGNORE_RULES) + """\
+# The folders of the Bots that come as plugins (core/bots/plugins): the person's private ones,
+# kept by the hourly local snapshots, never by git; and what a Bot fetched to work on, deleted
+# when it is done.
+""" + "".join(f"{rule}\n" for rule in BOT_IGNORE_RULES) + """\
 
 # ── Secrets + isolated corrupt stores — never commit ──
 # secrets.json holds API keys (0o600, see AppConfigManager). A store that could
@@ -838,8 +837,6 @@ _PROJECTION_UNTRACK_MARKER = ".swarm_projections_untracked"
 # matches no file and still exits 0) and ``:(glob)``, so that ``*`` stops at ``/`` as it
 # does in the ignore rule: both name the same files, and nothing untracked is re-added.
 FEATURE_CHECKS_IGNORE_RULE = "Projects/*/.artifacts/runs/*/artifacts/feature-checks/"
-#: what a review Bot fetches for one review lives here until the review ends (core/bots/review)
-BOT_REVIEW_IGNORE_RULE = "Bots/*/.review/"
 _FEATURE_CHECKS_PATHSPEC = ":(glob)Projects/*/.artifacts/runs/*/artifacts/feature-checks/**"
 # Written once the index holds no file under that pathspec.
 _FEATURE_CHECKS_UNTRACK_MARKER = ".swarm_feature_checks_untracked"
@@ -2122,7 +2119,7 @@ class SwarmWorkspaceManager:
                      "secrets.json", "*.corrupt-*", ".context/.eval-canary-daily.json",
                      ".claude/skills/", ".claude/experts/", _PROJECTION_UNTRACK_MARKER,
                      "Hive/", FEATURE_CHECKS_IGNORE_RULE, _FEATURE_CHECKS_UNTRACK_MARKER,
-                     BOT_REVIEW_IGNORE_RULE, *PRIVATE_IGNORE_RULES]
+                     *BOT_IGNORE_RULES]
                     + _PRIVACY_GITIGNORE_RULES
                 ):
                     if entry not in existing_rules:

@@ -124,7 +124,8 @@ backend/
 │   ├── signals/               # External Signals: the feeds (feeds/, source), the day's picks (trends), their routes
 │   ├── publishing/            # The publishing Bot: notes and topics (store), writing (making), pages (cards),
 │   │                          #   the platform's window (window, driver/), numbers (read, screenshot), learning
-│   ├── review/                # The Bots that review code changes; the work itself is still in core/bots/review*.py
+│   ├── review/                # The Bots that review code changes: a review (review), its method and scope (method), the review
+│   │                          #   systems (review_sources/), what the page shows (review_table, review_live, review_after_merge)
 │   └── inbox/                 # The Inbox Bot; its input and automatic replies are still in core/inbox/
 ├── database/sqlite.py         # SQLite + WAL + FTS5 + migrations
 ├── utils/file_lock.py         # Cross-platform flock (fcntl/msvcrt) — USE THIS, not raw fcntl
@@ -327,7 +328,7 @@ implementations in `security_hooks.py`). By category:
    of its own: it is a session nobody watches, so what it would send or publish as the person is
    left as a draft for them (`core/bots/actions.py`). The one exception is the person's own
    yes/no per review Bot, to publish its comments once a review is done (`core/bots/store.chosen`,
-   `PUT /api/bots/{id}/publish`, the person only; safeguards in `core/bots/review.py`). Everything else a Bash command does on
+   `PUT /api/bots/{id}/publish`, the person only; safeguards in `bot_plugins/review/review.py`). Everything else a Bash command does on
    this machine is decided without asking (design §3.2): allowed, saved first and allowed, or
    refused with what to do instead. Every agent CLI spawn (`core/exec_shims.agent_env`:
    `PromptBuilder.build_options`, each SessionUnit spawn, the job executor's

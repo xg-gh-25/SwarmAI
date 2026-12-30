@@ -33,8 +33,8 @@ no adapter keeps its own record of what it already woke a Bot for, so a wake tha
 was skipped or was killed leaves its work outstanding and the next check wakes the Bot
 again. ``cursor_for(kind, adapter, view)`` reads it from a ``BotView`` (the Bot's ledger
 records and summary): the newest saved cursor of that input, or what an adapter's
-optional ``cursor_of(view)`` builds from the same records (a review input's per-change
-cursor). The runner and the runtime both read it there, so
+optional ``cursor_of(view)`` builds from the same records (one per thing of the input's, for
+work of its own). The runner and the runtime both read it there, so
 what a wake takes up and what wakes the Bot are one answer.
 
 How often the runtime asks: ``POLL_EVERY_S`` of the adapter when it has one, else

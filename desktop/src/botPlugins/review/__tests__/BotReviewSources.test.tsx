@@ -1,5 +1,5 @@
 /**
- * The code-review sources (BotReviewSources), against a mocked Bots service.
+ * The code-review sources (BotReviewSources), against a mocked review service.
  *
  * Invariants under test:
  *   - each registered review source is a row with its state: GitHub says it uses the gh
@@ -24,20 +24,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import i18n from '../../i18n';
-import { ApiError } from '../../services/api';
-import type { ReviewSource } from '../../services/bots';
+import i18n from '../../../i18n';
+import { ApiError } from '../../../services/api';
+import type { ReviewSource } from '../api';
 
 const bots = vi.hoisted(() => ({
   reviewSources: vi.fn<() => Promise<ReviewSource[]>>(),
   setCrux: vi.fn(),
 }));
-vi.mock('../../services/bots', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../services/bots')>();
-  return { ...actual, botsService: bots };
-});
+vi.mock('../api', () => ({ reviewService: bots }));
 
-import { ReviewSourcesGroup } from './BotReviewSources';
+import { ReviewSourcesGroup } from '../BotReviewSources';
 
 const HOST = 'review.example.test';
 const NOT_SET: ReviewSource[] = [

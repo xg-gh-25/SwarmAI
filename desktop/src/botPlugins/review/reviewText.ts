@@ -1,14 +1,14 @@
 /**
  * reviewText — a review Bot's rows in words, for its page and the overview. Nothing here
  * judges a change: what waits, where it is, what is advised and how far a problem is fixed
- * are the backend's (core/bots/review_table, What a row is), which every count is made of.
+ * are the backend's (bot_plugins/review/review_table, What a row is), which every count is made of.
  * What waits is only what the Bot reviewed; the rest of the person's is `heldOf`.
  *
  * @exports waitingOf, heldOf, whyText, stopOf, changeId, titleOf, shortTime, placeOf, siteOf, crText, readText, versionText, adviceText, approvedText, lineOf
  */
 import type { TFunction } from 'i18next';
-import { relTime } from '../inbox/parts';
-import type { ReviewedChange, StopCode } from '../../services/bots';
+import { relTime } from '../../components/inbox/parts';
+import type { ReviewedChange, StopCode } from './api';
 
 /** `MM/DD HH:mm` in local time; '' without a time. */
 export function shortTime(iso: string | null | undefined): string {

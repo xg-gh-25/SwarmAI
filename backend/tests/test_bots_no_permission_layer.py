@@ -24,7 +24,8 @@ import pytest
 
 from bot_plugins.review import sources as review_inputs
 from bot_plugins.inbox import template as inbox_template
-from core.bots import actions, ledger, method, record_hashes, research, review, runner, store
+from bot_plugins.review import method, review
+from core.bots import actions, ledger, record_hashes, research, runner, store
 from bot_plugins.review.sources import ReviewComment
 from core.bots.inputs import BotThread
 from tests import bots_fixtures as bf
@@ -343,7 +344,7 @@ def test_review_drafts_and_leaves_publishing_and_resolving_to_the_person(tmp_pat
 
 def test_no_review_source_can_resolve_or_publish_on_its_own():
     from core.bots import inputs
-    from core.bots.review_sources import crux, github
+    from bot_plugins.review.review_sources import crux, github
     for name in ("resolve_comments", "can_resolve"):
         assert not hasattr(review_inputs.ReviewSources, name), name
         assert not hasattr(crux.CruxReviewSource, name), name
@@ -355,7 +356,7 @@ def test_no_review_source_can_resolve_or_publish_on_its_own():
 
 
 def test_crux_own_changes_still_saved():
-    from core.bots.review_sources import crux
+    from bot_plugins.review.review_sources import crux
     from bot_plugins.review.routes import CruxSourceIn
     assert "own_changes" in CruxSourceIn.model_fields
     url = crux.queue_url("code.example.com", "me", "2026-12-01", "2026-12-08", page=crux.FROM_USER)

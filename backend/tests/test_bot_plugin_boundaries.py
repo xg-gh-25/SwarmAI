@@ -21,8 +21,10 @@ READS_THE_LIST = "core/bots/plugins.py"
 
 #: What a plugin may use of the shared code. A new line here is a decision: is this for every Bot?
 SHARED = frozenset({
+    "channels.egress_redactor",     # no secret in a text that leaves
     "config",                       # where the workspace and the app's data are
     "core.artifact_thumbs",         # the environment of a browser without network
+    "core.bots.actions",            # what a Bot may do
     "core.bots.cards",              # what waits for the person, counted
     "core.bots.contract",           # the contract
     "core.bots.definition",         # a Bot's bot.yaml
@@ -32,6 +34,7 @@ SHARED = frozenset({
     "core.bots.inputs",             # what an input gives a Bot
     "core.bots.ledger",             # what a Bot did
     "core.bots.model_gate",         # waiting for a model that cannot be reached
+    "core.bots.research",           # a session that only reads, and what the Brains say
     "core.bots.runner",             # how a Bot stands now
     "core.bots.store",              # a Bot's protected records
     "core.bots.templates",          # a Bot made from a shipped template
@@ -56,7 +59,13 @@ SHARED = frozenset({
     "core.inbox.sources.common",    # the time and the tools of a source
     "core.inbox.standing",          # how a Bot stands that only reads
     "core.inbox.store",             # the messages kept
+    "core.mcp_config_loader",       # which MCP servers are set up
+    "core.mcp_stdio_client",        # one call of an MCP server
     "core.process_group",           # a process that ends with the backend
+    "core.project_agent_session",   # where a Brain's folder is
+    "core.resource_monitor",        # whether one more session fits this machine
+    "core.session_registry",        # the sessions that run now
+    "core.skill_manager",           # where the skills are
     "core.ui_language",             # a text in the person's language
     "core.unattended",              # a session nobody watches
     "database",                     # the rows of the messages, and what a plugin keeps with them
@@ -73,12 +82,6 @@ SHARED = frozenset({
 #: goes then. Such a file may use its plugin, and only its plugin may use it but for what is
 #: named with it.
 STILL_OUTSIDE = {
-    "review": {
-        "core.bots.method", "core.bots.review", "core.bots.review_after_merge", "core.bots.review_live",
-        "core.bots.review_sources", "core.bots.review_sources.crux", "core.bots.review_sources.github",
-        "core.bots.review_sources.pace",
-        "core.bots.review_table", "core.bots.settings",
-    },
     "inbox": {
         "core.inbox.assistants", "core.inbox.bot_input", "core.inbox.calendar_input", "core.inbox.open_loops",
         *(f"core.inbox.auto_reply{m}" for m in ("", ".directory", ".engine", ".facts", ".lines", ".questions",
@@ -179,10 +182,8 @@ def test_nothing_is_listed_that_no_plugin_uses():
     ("main.py", "def f():\n    import bot_plugins.publishing.store"),
     ("main.py", "from bot_plugins import PLUGINS"),
     (READS_THE_LIST, "from bot_plugins import PLUGINS, publishing"),
-    ("core/bots/runner.py", "from core.bots import review"),
     ("core/inbox/runner.py", "def f():\n    from core.inbox.auto_reply import engine"),
-    ("core/bots/review.py", "from bot_plugins.inbox import template"),
-    ("core/bots/review.py", "from core.inbox import bot_input"),
+    ("core/inbox/bot_input.py", "from bot_plugins.review import review"),
 ])
 def test_a_shared_file_with_a_plugin_in_it_is_found(tmp_path, monkeypatch, where, code):
     assert shared_code_that_knows_a_plugin(_write(tmp_path, monkeypatch, where, code))
@@ -194,8 +195,8 @@ def test_a_shared_file_with_a_plugin_in_it_is_found(tmp_path, monkeypatch, where
     ("bot_plugins/a/x.py", "from core.inbox import store", True),
     ("bot_plugins/a/x.py", "from core.inbox import send", False),
     ("bot_plugins/a/x.py", "from core.inbox.submit import submit", False),
-    ("bot_plugins/a/x.py", "from core.bots import review", False),
-    ("bot_plugins/review/x.py", "from core.bots import review", True),
+    ("bot_plugins/a/x.py", "from core.inbox import bot_input", False),
+    ("bot_plugins/inbox/x.py", "from core.inbox import bot_input", True),
     ("bot_plugins/a/x.py", "from core import executors, session_unit", False),
     ("bot_plugins/a/x.py", "import core.session_unit", False),
     ("bot_plugins/a/x.py", "def f():\n    from core.bots import record_hashes", False),

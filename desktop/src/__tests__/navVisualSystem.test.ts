@@ -136,7 +136,7 @@ export const FILES = [
   'components/bots/HomePage.tsx',
   'components/bots/InboxPage.tsx',
   'components/bots/followed.tsx',
-  'components/bots/ReviewPage.tsx',
+  'botPlugins/review/ReviewPage.tsx',
   'components/bots/WorkPage.tsx',
   'components/bots/JobsPage.tsx',
   'components/bots/GearPage.tsx',

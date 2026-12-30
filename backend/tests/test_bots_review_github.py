@@ -14,8 +14,8 @@ import pytest
 from bot_plugins.review import sources as review_inputs
 from bot_plugins.review.sources import ReviewComment
 from core.bots.inputs import BotThread
-from core.bots.review_sources import github as gh_review
-from core.bots.review_sources.github import GitHubReviewSource, RevisionMoved
+from bot_plugins.review.review_sources import github as gh_review
+from bot_plugins.review.review_sources.github import GitHubReviewSource, RevisionMoved
 from core.inbox.sources.base import SendFailed, SourceAuthError
 from core.inbox.sources.common import RateLimited, ReadToolRefused, SourceUnavailable
 from tests.bots_fixtures import lists_read_anew  # noqa: F401 — every test here

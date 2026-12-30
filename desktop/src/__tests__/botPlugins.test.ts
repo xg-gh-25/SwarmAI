@@ -23,15 +23,19 @@ const LIST = 'components/bots/plugins.ts';
 const ALLOWED = [
   'components/bots/botPlugin',        // what it fills in
   'components/bots/kit',              // the parts and the state of a Bot's page
+  'components/bots/decisions',        // what every Bot asks the person
   'components/bots/homeParts',        // a section on the overview of Bots
   'components/bots/waits',            // the kinds of what waits, and their words
   'components/bots/SettingRow',       // one decision in the settings every Bot has
   'components/bots/reply',            // an answer the person writes, and its draft
+  'components/common/settingsEvents', // the way to the app's own settings
   'components/inbox/chatPrompt',      // somebody else's words in a prompt, as data
   'components/inbox/parts',           // how a day and an hour are written
   'components/layout/OverlayState',   // loading, could not be read
   'components/layout/botsText',
   'components/layout/overlayQueries', // a read given up with its page; read again after a write
+  'components/layout/overlayShell',   // how a time is written there
+  'components/overlay',               // a label and a hint in a form
   'components/look',                  // cards, buttons, marks
   'hooks/useLayer',
   'services/api',
@@ -44,13 +48,6 @@ const ALLOWED = [
 /** Files of one Bot that still stand among the shared ones: its folder reaches them there. The
  *  line of a file goes when the file moves in. */
 const STILL_OUTSIDE = [
-  // the review of code changes
-  'components/bots/ReviewPage',
-  'components/bots/reviewText',
-  'components/bots/useReviews',
-  'components/layout/BotReviewSources',
-  'components/layout/BotsReview',
-  'components/layout/overlayShell',
   // the Inbox
   'components/bots/InboxPage',
   'components/bots/AutoReplySettings',

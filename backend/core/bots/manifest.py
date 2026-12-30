@@ -14,6 +14,8 @@ not load. Every name below may be left out; one that is not among them is a mist
 ``PRIVATE_DIRS``   ``{folder of the workspace: (temporary folders in it, "*" for one name)}``. Each is
                    ignored by the workspace's git, in the hourly backups without its temporary folders,
                    closed to jobs, and changed through the file routes by the person only.
+``SCRATCH``        folders in the folder of a Bot of the person's (``Bots/<id>/``) that hold what it works on
+                   and are removed after: ignored by the workspace's git.
 ``ROUTES``         words its routes use beside ``/api/bots/{id}``: no Bot id either.
 ``INPUTS``         ``{kind: Input fields}``: what a Bot can read through it.
 ``SOURCES``        ``{kind: Source fields}``: the message sources that are its (``core.inbox.owners``).
@@ -44,6 +46,7 @@ _PART = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
 #: at least two names: a whole top folder of the workspace is never one Bot's
 _DIR = re.compile(rf"{_PART}(/{_PART})+")
 _TEMPORARY = re.compile(rf"(\*|{_PART})(/(\*|{_PART}))*")
+_SCRATCH = re.compile(r"\.[a-z][a-z0-9-]*")
 _FILE = re.compile(r"[a-z][a-z0-9_]*\.json")
 
 
@@ -120,6 +123,7 @@ class Manifest:
     place: int = 0
     counted: bool = False
     private_dirs: "Mapping[str, tuple[str, ...]]" = field(default_factory=dict)
+    scratch: "tuple[str, ...]" = ()
     routes: "tuple[str, ...]" = ()
     inputs: Mapping[str, Input] = field(default_factory=dict)
     sources: Mapping[str, Source] = field(default_factory=dict)
@@ -160,7 +164,7 @@ _DECLARED: "dict[str, tuple[type, dict[str, Any]]]" = {
     "ACTIONS": (Action, {"work": _NAME, "as_you": bool, "choice": _NAME, "held": _WORDS}),
     "CHOICES": (Choice, {"file": _FILE, "stops": bool, "yes": (_NAME,), "words": _WORDS, "missing_is_change": bool, "before": tuple}),
 }
-_PLAIN: "dict[str, Any]" = {"IDS": (_ID,), "PLACE": int, "COUNTED": bool, "ROUTES": (_ID,), "OTHER_SOURCES": bool,
+_PLAIN: "dict[str, Any]" = {"IDS": (_ID,), "PLACE": int, "COUNTED": bool, "SCRATCH": (_SCRATCH,), "ROUTES": (_ID,), "OTHER_SOURCES": bool,
                            "RECORDS": (_NAME,), "OPENINGS": (_WORDS,)}
 
 

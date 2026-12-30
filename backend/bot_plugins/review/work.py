@@ -1,5 +1,5 @@
 """How the changes under review are worked on in a wake (``core.bots.contract.Work``): the seam between the
-Bot runtime and ``core.bots.review``.
+Bot runtime and ``bot_plugins.review.review``.
 
 An input thread is one revision of one change. ``take_up`` asks the input for the stable revisions past the
 Bot's cursor (``review.handled``: per change, from the ledger's ``review`` records) and for the follow-ups of the
@@ -11,7 +11,7 @@ REVIEW block checked and the review's actions decided (``core.bots.actions``) an
 
 Its records in the Bot's ledger (``manifest.RECORDS``):
 
-- ``review`` — one revision of one change a review Bot took up (core/bots/review):
+- ``review`` — one revision of one change a review Bot took up (bot_plugins/review/review):
   ``{thread, key, revision, stage}`` with ``stage`` ``drafted`` (the refs of the drafts just
   written, before anything else), ``publishing`` (written right before its one publish
   attempt, when the person chose that the Bot publishes) and ``done`` (``outcome`` ``done`` | ``failed``, ``reason``, ``refs``, ``left_refs`` (drafts a failed
@@ -21,13 +21,13 @@ Its records in the Bot's ledger (``manifest.RECORDS``):
   ``url``, ``status``, ``pending_at``, ``first_seen``, ``drafted_at``, the source's
   ``title``, ``author``, ``created_at``, ``packages`` and ``thread_ref``, and the review's
   ``what``, ``decisions``, ``direction``, ``summary`` and ``comments``, which the Bots
-  page's table reads, ``core.bots.review_table``); the change's cursor
+  page's table reads, ``bot_plugins.review.review_table``); the change's cursor
   is the last revision with a ``done`` one (``review.cursor``);
 - ``follow`` ``{key, revision, change, source, stage: "stopped", why}`` — a change it follows no more (merged,
   abandoned or approved);
 - ``review_choice`` ``{item, key, choice, by}`` — what the person chose on a review
   Bot's page about one problem (``item``, the id the table gives it,
-  ``core.bots.review_table``; ``key`` its change): ``no_follow`` (not followed up), ``handed``
+  ``bot_plugins.review.review_table``; ``key`` its change): ``no_follow`` (not followed up), ``handed``
   (a chat was started to follow it up), ``fixed`` or ``not_fixed`` (whether it is fixed since,
   over what the Bot found in the code); ``by`` ``person``. The newest choice of an item is the
   one that holds. An older version's also say ``todo``, ``ignore`` or ``sent``.
@@ -38,7 +38,7 @@ to the end (``outcome: done``); of the comments the Bot wrote in the window (the
 records), ``published`` the published ones and ``kept`` the drafts left on the change
 for the person to publish. The person may publish them later, so which is which is what the
 review system said at the last look, a wake's or the background round's, stored by
-``core.bots.review_live``: opening the report reads no source, and a comment not looked up
+``bot_plugins.review.review_live``: opening the report reads no source, and a comment not looked up
 yet, or that the source does not tell of, is in neither.
 
 Public: ``WORK``, ``record_choice``.
@@ -49,7 +49,8 @@ import logging
 from typing import Any, Mapping, Optional
 
 from core import executors
-from core.bots import ledger, method, review, review_live, review_table
+from bot_plugins.review import method, review, review_live, review_table
+from core.bots import ledger
 from core.bots.contract import Done, Taken, Wake
 from core.bots.inputs import cursor_for
 

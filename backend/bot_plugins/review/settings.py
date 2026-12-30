@@ -22,7 +22,7 @@ def crux_refusal(exc: BaseException) -> str:
     value it refuses, an expired login with its fix, a queue it cannot read), cut to
     ``REASON_CHARS``; a server that cannot start or answered with an error, and anything
     unexpected, in fixed words (the log has the detail)."""
-    from core.bots.review_sources.crux import ServerError
+    from bot_plugins.review.review_sources.crux import ServerError
     from core.inbox.sources.base import SourceAuthError
     from core.inbox.sources.common import SourceUnavailable
     from core.mcp_stdio_client import McpUnavailable
@@ -47,7 +47,7 @@ async def set_crux_source(alias: str, host: str, own_changes: Optional[bool]) ->
     saved options. Raises whatever the read or the check raised; nothing is saved then
     (``crux_refusal`` says it in words)."""
     from core.bots import inputs
-    from core.bots.review_sources import crux
+    from bot_plugins.review.review_sources import crux
     options = await crux.set_alias(alias, host=host, own_changes=own_changes)
     # the read just made worked: the live source is healthy (a login failure reported
     # earlier is over; a read still running with the old options reports none,

@@ -1,4 +1,4 @@
-"""A review Bot publishes its comments when its person chose so (core/bots/review._publish,
+"""A review Bot publishes its comments when its person chose so (bot_plugins/review/review._publish,
 core/bots/store.chosen, PUT /api/bots/{id}/publish; design
 docs/design/2026-12-08-bots-review.md §3.5).
 
@@ -17,7 +17,9 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from core.bots import ledger, record_hashes, review, review_table, runner, store, triggers
+from bot_plugins.review import review, review_table
+
+from core.bots import ledger, record_hashes, runner, store, triggers
 from tests.test_bots_review import (BOT, FakeReview, _clean, change, finding, block, install,  # noqa: F401
                                     last_wake, make_workspace, ready, recall, reviews, session, wake)
 
@@ -441,7 +443,7 @@ def test_only_the_person_sets_it_and_only_for_an_enabled_review_bot(bot):
 
 def test_a_write_that_failed_half_way_records_what_it_left_there(bot):
     """Else the Bot's own drafts read as the person's comments on the Bot's page."""
-    from core.bots.review_sources.crux import DraftsPartlyWritten
+    from bot_plugins.review.review_sources.crux import DraftsPartlyWritten
 
     async def half(thread, comments):
         raise DraftsPartlyWritten("no answer", ["r2p1"], unknown=True)
