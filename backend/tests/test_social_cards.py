@@ -27,7 +27,7 @@ EVERY = [COVER, PAGE,
 def refused(card: dict) -> str:
     with pytest.raises(cards.CardProblem) as err:
         cards.clean(card, 4)
-    assert err.value.params == {"card": 4}
+    assert err.value.params["card"] == 4
     return err.value.code
 
 
@@ -42,6 +42,22 @@ def test_every_type_passes_and_only_its_own_fields_stay():
     ({"paras": ["好"] * 5}, "card_invalid"), ({"title": "长" * 27}, "card_too_long"), ({"paras": ["长" * 100] * 2}, "card_too_long")])
 def test_a_card_outside_its_limits_is_refused(change, code):
     assert refused({**PAGE, **change}) == code
+
+
+@pytest.mark.parametrize("text, wide", [
+    ("自主", 2), ("Autonomous Factory", 9), ("AI 原生", 4), ("abc", 2), ("2026", 2), ("café", 2), ("cafe\u0301", 2),
+    ("“说”，…", 5), ("ＡＢ", 2), ("🙂", 1), ("", 0)])
+def test_what_is_drawn_narrow_is_half_a_character(text, wide):
+    assert cards.width(text) == wide
+
+
+def test_an_english_card_holds_twice_the_letters_and_says_by_how_much_it_is_over():
+    page = {**PAGE, "tag": "Autonomous Factory", "title": "A" * 52, "paras": ["b" * 380]}
+    assert cards.clean(page, 1) == page
+    for change, over in (({"tag": "x" * 25}, (13, 12)), ({"title": "A" * 53}, (27, 26)), ({"paras": ["b" * 200] * 2}, (200, 190))):
+        with pytest.raises(cards.CardProblem) as err:
+            cards.clean({**page, **change}, 1)
+        assert err.value.params == {"card": 1, "n": over[0], "max": over[1]}
 
 
 def test_a_text_of_a_card_never_becomes_html():

@@ -265,7 +265,9 @@ const COMMANDS = {
     if (current?.id === job) current.over = true;
   },
   front: () => {
-    const page = [waiting?.page, current?.page, ...ctx.pages()].find((one) => one && !one.isClosed());
+    // the tab that asks for a sign-in comes before the form that waits
+    const asks = current?.page && !current.over && !current.page.isClosed() && platform.atSignIn(current.page.url());
+    const page = [asks ? current.page : null, waiting?.page, current?.page, ...ctx.pages()].find((one) => one && !one.isClosed());
     if (page) show(page).catch(() => {});
   },
 };

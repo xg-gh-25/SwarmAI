@@ -231,8 +231,11 @@ export function useBotsApi({ close, onDispatch, go, openGear }: {
         await invalidateOverlay(qc, 'bots');
         // a Bot not on screen is read again too, or it would show this once more
         await qc.refetchQueries({ type: 'inactive', ...its });
-        // not read again: what is held here still lists it, so it stays hidden
-        if (qc.getQueryCache().findAll(its).some((q) => q.state.isInvalidated)) return;
+        // asked for once more meanwhile (the next one put away): that answer is waited for
+        await qc.refetchQueries({ type: 'active', predicate: (q) => its.predicate(q) && q.state.isInvalidated }, { cancelRefetch: false });
+        // not read again: what is held here still lists it, so it stays hidden (one that was never
+        // read, as the details of a Bot that has none, lists nothing)
+        if (qc.getQueryCache().findAll(its).some((q) => q.state.data !== undefined && q.state.isInvalidated)) return;
       } else {
         qc.setQueriesData<ItemOut[]>({ queryKey: ['overlay', 'inbox', 'items'] }, (rows) => rows?.filter((x) => !ids.includes(x.id)));
         await invalidateOverlay(qc, 'inbox');

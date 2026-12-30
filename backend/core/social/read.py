@@ -9,8 +9,8 @@ Nothing found means the page is not known (``page_changed`` for the caller).
 Everything here was written by strangers or by the platform: it is compared, counted and stored
 as text, never followed.
 
-Public: ``NUMBERS``, ``notes_from_payloads``, ``comments_from_payloads``, ``match``,
-``number``, ``rate``, ``day_of``.
+Public: ``NUMBERS``, ``notes_from_payloads``, ``comments_from_payloads``,
+``only_known``, ``lists_nothing``, ``match``, ``number``, ``rate``, ``day_of``.
 """
 from __future__ import annotations
 
@@ -42,8 +42,12 @@ _FIELDS: dict[str, tuple[str, ...]] = {
     "comment_note": ("note_id",),
     "comment_note_title": ("note_title",),
 }
+_NONE_YET = {"note_infos": []}
 _NOTE_OF_COMMENT = ("note", "note_info", "target_note")     # an object that names the note itself
 _ZONE = timezone(timedelta(hours=8))    # a time without an offset is the platform's own
+
+#: a key that is a name, not a value used as one (an id, a number, an address)
+_FIELD_NAME = re.compile(r"[A-Za-z_]{1,40}")
 
 MAX_DEPTH = 12
 MAX_COMMENTS = 500
@@ -215,6 +219,32 @@ def notes_from_payloads(platform: Any, payloads: list[dict]) -> list[dict]:
                 nth[key] += 0 if note["platform_id"] else 1
                 _merge(found.setdefault((*key, nth[key]), note), note)
     return list(found.values())
+
+
+def lists_nothing(payloads: list[dict]) -> bool:
+    """The page's own list of notes is there and empty: a first post it does not list yet."""
+    return any(one.get("body") == _NONE_YET for one in payloads)
+
+
+def only_known(platform: Any, payload: dict) -> dict:
+    """What may be kept of one answer: its address, the names of its ``fields``, and as ``body``
+    the notes and comments found in it, written new from what was read. Nothing else is taken
+    over: the page also loads what is about the account and the readers themselves (a phone
+    number, a real name, who wrote a comment), which nothing here needs and nothing may keep."""
+    url, body = payload.get("url"), payload.get("body")
+    names, level = set(), [body]
+    for _ in range(MAX_DEPTH):
+        names.update(key for one in level if isinstance(one, dict) for key in one if _FIELD_NAME.fullmatch(str(key)))
+        level = [v for one in level if isinstance(one, (dict, list))
+                 for v in (one.values() if isinstance(one, dict) else one)]
+    out = {"url": url, "fields": sorted(names)[:200]}
+    notes = [{_FIELDS[field][0]: value for field, value in one.items()} for one in notes_from_payloads(platform, [payload])]
+    said = [{"note_id": one["platform_id"], "note_title": one["title"], "content": one["text"], "time": one["at"]}
+            for one in comments_from_payloads(platform, [payload])]
+    if notes or said:
+        return {**out, "body": {"note_infos": notes, "comments": said}}
+    empty = any(isinstance(v, dict) and v.get("note_infos") == [] for v in (body, *(body.values() if isinstance(body, dict) else ())))
+    return {**out, "body": _NONE_YET} if empty else out
 
 
 def _key(note: dict) -> tuple:

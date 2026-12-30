@@ -9,7 +9,7 @@
  * field is left and before an upload; only what was changed is sent. When the same field was
  * changed elsewhere meanwhile (a chat may), nothing is sent: both are there, the person picks.
  *
- * @exports PublishContext, usePublish, useDo, useMakeNext, useNote, useHeld, isEnter, useNoteEdit, type NoteEditing
+ * @exports PublishContext, ELSEWHERE, usePublish, useDo, useMake, useMakeNext, useNote, useHeld, isEnter, useNoteEdit, type NoteEditing
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -64,10 +64,12 @@ export interface PublishApi {
   name: string;
   page: SocialPage;
   run: Run;
+  /** what runs now, `ELSEWHERE` where the Bot does not run: nothing here can be changed then */
   busy: string | null;
   /** the page of one published note */
   openNote: (id: string) => void;
 }
+export const ELSEWHERE = 'elsewhere';
 export const PublishContext = createContext<PublishApi | null>(null);
 export function usePublish(): PublishApi {
   const api = useContext(PublishContext);
@@ -77,6 +79,17 @@ export function usePublish(): PublishApi {
 
 /** Enter, but not the one that ends a word of an input method. */
 export const isEnter = (e: KeyboardEvent) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229;
+
+/** "Write now": what is said is what came of it; without the AI it waits and nothing has begun. */
+export function useMake(): (topic?: string) => void {
+  const { t } = useTranslation();
+  const { platform, run } = usePublish();
+  const { notify } = useBots();
+  return (topic) => { void run('make', async () => {
+    const made = await socialService.make(platform, topic);
+    notify(t(made?.result === 'waiting' ? 'ui.Publish.nothing_waiting' : 'ui.Publish.startedWriting'));
+  }); };
+}
 
 /** "Make it the next post": the comment, with those like it, becomes a topic, and that one is
  *  marked as the next. */
@@ -89,12 +102,12 @@ export function useMakeNext(): (comment: string) => void {
   }, t('ui.Publish.madeNext')); };
 }
 
-/** One note whole, read again whenever the list says it changed: a chat edited it, or its
- *  numbers came in while its page was open. */
+/** One note whole, read again whenever the list says it changed: a chat edited it, its numbers
+ *  came in, or its comments were read while its page was open. */
 export function useNote(row: NoteRow) {
-  const { platform } = usePublish();
+  const { platform, page } = usePublish();
   const q = useQuery(overlayQuery.socialNote(platform, row.id));
-  const stamp = `${row.state} ${row.edited_at} ${row.last_read?.at} ${row.judgment}`;
+  const stamp = `${row.state} ${row.edited_at} ${row.last_read?.at} ${row.judgment} ${row.media} ${!!page.learning}`;
   const seen = useRef(stamp);
   const { refetch } = q;
   useEffect(() => {

@@ -13,7 +13,7 @@ refused, a browser without network, and an environment that carries no key.
 
 Everything here blocks: call it on a worker thread.
 
-Public: ``SPEC``, ``ROOM``, ``CardProblem``, ``DrawFailed``, ``plain``, ``clean``, ``texts``, ``draw``.
+Public: ``SPEC``, ``ROOM``, ``COUNTED``, ``CardProblem``, ``DrawFailed``, ``plain``, ``width``, ``clean``, ``texts``, ``draw``.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-#: type -> field -> what it holds: a number is the most characters; ``?`` marks a field that may
+#: type -> field -> what it holds: a number is the most characters (counted by ``width``); ``?`` marks a field that may
 #: be left out; ``[fewest, most, entry]`` is a list; two numbers are a row of two texts
 SPEC: "dict[str, dict[str, Any]]" = {
     "big": {"tag": 12, "lines": [1, 4, 7], "note?": 60},
@@ -39,6 +39,9 @@ SPEC: "dict[str, dict[str, Any]]" = {
     "steps": {"tag?": 12, "title": 26, "items": [2, 5, {"head": 14, "text": 45}]},
 }
 PARAS_TOGETHER = 190
+#: how ``width`` counts, as the sessions read it in their brief
+COUNTED = ("A character of these limits is as wide as it is high. What is drawn narrow (a Latin letter, a digit, a "
+           "space and their punctuation) counts as half of one: a limit of 12 holds 12 Chinese characters or 24 letters.")
 #: what a page surely holds beside the longest title: the fields' limits do not all fit at once
 ROOM = {"compare": "4 rows with up to 18 characters a cell, or 2 rows with up to 40",
         "list": "5 items with a text of up to 18 characters, 4 with 30, or 3 with 45",
@@ -78,6 +81,22 @@ def plain(text: str) -> str:
     return _UNSEEN.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
+def width(text: str) -> int:
+    """How much room *text* takes, in the characters of ``SPEC`` (``COUNTED``), rounded up. What
+    stands on another character, or is drawn as nothing, takes none."""
+    halves = 0
+    for ch in text:
+        if unicodedata.category(ch) not in ("Mn", "Me", "Cf"):
+            shape = unicodedata.east_asian_width(ch)        # "A": wide among Chinese, but a letter such as é never is
+            halves += 2 if shape in "WF" or (shape == "A" and not ch.isalpha()) else 1
+    return (halves + 1) // 2
+
+
+def _fits(text: str, most: int, n: int) -> None:
+    if (wide := width(text)) > most:
+        raise CardProblem("card_too_long", {"card": n, "n": wide, "max": most})
+
+
 def _text(value: Any, most: int, n: int, *, lines: int = 1) -> str:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         value = str(value)
@@ -88,8 +107,7 @@ def _text(value: Any, most: int, n: int, *, lines: int = 1) -> str:
         parts = [" ".join(parts)]
     if len(parts) > lines:
         raise CardProblem("card_invalid", {"card": n})
-    if sum(map(len, parts)) > most:
-        raise CardProblem("card_too_long", {"card": n})
+    _fits("".join(parts), most, n)
     return "\n".join(parts)
 
 
@@ -130,8 +148,7 @@ def clean(card: Any, n: int) -> dict:
     if not isinstance(kind, str) or kind not in SPEC:
         raise CardProblem("card_invalid", {"card": n})
     out = {"type": kind, **_fields(SPEC[kind], card, n)}
-    if sum(map(len, out.get("paras", ()))) > PARAS_TOGETHER:
-        raise CardProblem("card_too_long", {"card": n})
+    _fits("".join(out.get("paras", ())), PARAS_TOGETHER, n)
     return out
 
 

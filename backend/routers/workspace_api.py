@@ -795,8 +795,11 @@ def write_actor(http: Request, *targets: Path) -> str:
     not write what its own sandbox may not (``caller_policy.refuse_job_path``). Returns
     ``user`` for the person, else the caller's label."""
     from core.caller_policy import refuse_job_path
+    from core.social.store import holds_social
     caller = caller_identity.of_request(http)
     for target in targets:
+        if holds_social(target):
+            caller_identity.require_person(caller, "changing the publishing Bot")
         if _holds_context_file(target):
             caller_identity.require_person(caller, "editing a context file read into every prompt")
         refuse_job_path(caller, target)

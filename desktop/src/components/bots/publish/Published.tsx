@@ -9,7 +9,8 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Act, Chevron, Go, Section } from '../../look';
 import { pictureUrl, socialService, type NoteRow } from '../../../services/social';
-import { StopLine, useArrive } from '../kit';
+import { clockTime } from '../../inbox/parts';
+import { StopLine, useArrive, useBots } from '../kit';
 import { usePublish } from './api';
 import { newestRead, numberText, UNKNOWN } from './model';
 import { dateTime, dayText, formText, lineName, windowErrorText } from './words';
@@ -35,6 +36,7 @@ export function Totals() {
 export function Published() {
   const { t, i18n } = useTranslation();
   const { platform, page, run, busy } = usePublish();
+  const { notify } = useBots();
   const [more, setMore] = useState(false);
   const notes = page.notes.filter((n) => n.state === 'published').sort((a, b) => Date.parse(b.published_at ?? '') - Date.parse(a.published_at ?? ''));
   if (!notes.length) return null;
@@ -42,11 +44,16 @@ export function Published() {
   const unread = page.window?.error?.code === 'page_changed' ? page.window.error : null;
   return (
     <section className="bt-part" data-testid="publish-published">
-      <Section title={t('ui.Publish.published')} icon="bar_chart" hue={4} count={notes.length}>
+      <Section title={t('ui.Publish.published')} icon="campaign" hue={4} count={notes.length}>
         <span className="lk-gap" />
         <span className="text-small text-[var(--color-text-muted)]">{read ? t('ui.Publish.readAt', { day: dayText(read, t, i18n.language) }) : t('ui.Publish.neverRead')}</span>
         <Act small icon="refresh" disabled={!!busy || !page.here || page.notes.some((n) => n.state === 'uploading')} title={t('ui.Publish.updateHint')} data-testid="publish-update"
-          onClick={() => { void run('read', () => socialService.window(platform, 'read')); }}>{t('ui.Publish.update')}</Act>
+          onClick={() => { void run('read', async () => {
+            const w = await socialService.window(platform, 'read');
+            // read a few minutes ago: the backend opens nothing, and a press is never left without an answer
+            const begun = w.open && w.for === 'read' && w.steps.some((s) => s.state !== 'done');
+            if (!begun && !w.error) notify(t('ui.Publish.readLately', { time: clockTime(w.last_read_at) }));
+          }); }}>{t('ui.Publish.update')}</Act>
       </Section>
       {unread && <StopLine testid="publish-unread">{windowErrorText(unread, t)}</StopLine>}
       <div className="lk-card">

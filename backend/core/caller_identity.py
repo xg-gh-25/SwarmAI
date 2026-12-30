@@ -46,7 +46,7 @@ Public: ``Caller``, ``HEADER``, ``ENV``, ``NONE``, ``SYSTEM``, ``HIVE``, ``PERSO
 ``registry``, ``start_person``, ``person_key``, ``agent_key``, ``rebind_agent``,
 ``revoke_agent``, ``issue_job``, ``revoke``, ``resolve``, ``client_headers``,
 ``CallerRefused``, ``NotThePerson``, ``speaks_for_person``, ``is_person_here``,
-``is_script_job``, ``require_person``, ``of_request``, ``journal_actor``.
+``is_script_job``, ``is_person_or_chat``, ``require_person``, ``of_request``, ``journal_actor``.
 """
 from __future__ import annotations
 
@@ -324,6 +324,15 @@ def is_script_job(caller: "Caller") -> bool:
     if not isinstance(caller, Caller):
         raise TypeError(f"a Caller is required, not {type(caller).__name__}")
     return caller.kind == "job" and caller.script and bool(caller.id)
+
+
+def is_person_or_chat(caller: "Caller", what: str) -> bool:
+    """Whether *caller* is the person; False for an owner's chat session, which may too. Raises
+    :class:`NotThePerson` for anyone else."""
+    if caller.kind == "agent" and caller.id and not caller.restricted:
+        return False
+    require_person(caller, what)
+    return True
 
 
 def require_person(caller: "Caller", what: str) -> None:

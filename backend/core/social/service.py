@@ -3,8 +3,7 @@
 and the message after a run, and what the platform's own pages told.
 
 It runs where ``start`` was called (``main.py``, by the rule of ``core.inbox.runner``): one
-backend, never a Hive. Elsewhere the reads and the edits of a text still answer; making and
-the window are ``not_here``.
+backend, never a Hive. Elsewhere only the reads answer: every change is ``not_here``.
 
 **The timer** looks every ``TICK_S``. At ``at`` (local time) it takes the day's one turn, also
 when the backend started later that day; a time that had passed when it was set is not made up.
@@ -15,7 +14,7 @@ nothing and says why. A model that cannot be reached is no turn and no failure: 
 Every change of one note goes through its lock (``_note_lock``), so an edit that draws pages,
 an upload and a click never cross. File work runs on the ``io`` pool.
 
-Public: ``start``, ``stop``, ``here``, ``tick``, ``make_now``, ``after_run``, ``on_payloads``,
+Public: ``start``, ``stop``, ``here``, ``need_here``, ``media_key``, ``tick``, ``make_now``, ``after_run``, ``on_payloads``,
 ``overview``, ``standing``, ``note_view``, ``topic_view``, ``edit_note``,
 ``add_film``, ``set_note_state``, ``start_upload``, ``window``, ``read_pictures``,
 ``add_numbers``, ``add_topic``, ``patch_topic``, ``patch_comment``, ``comment_topic``,
@@ -24,8 +23,10 @@ Public: ``start``, ``stop``, ``here``, ``tick``, ``make_now``, ``after_run``, ``
 from __future__ import annotations
 
 import asyncio
+import hmac
 import io
 import logging
+import secrets
 import shutil
 import time
 import weakref
@@ -45,7 +46,7 @@ RETRY_S = 600.0             # a run the model gate did not explain is not repeat
 WAITING_NOTES = 3
 TOTAL_DAYS = 30
 
-CLOSED_WINDOW = {"open": False, "for": None, "note_id": None, "steps": [], "filled": False,
+CLOSED_WINDOW = {"open": False, "busy": False, "for": None, "note_id": None, "steps": [], "filled": False,
                  "last_read_at": None, "error": None}
 
 _timers: dict[str, asyncio.Task] = {}
@@ -66,7 +67,16 @@ def here(store: Store) -> bool:
     return store.platform.id in _here
 
 
-def _need_here(store: Store) -> None:
+def _starts(store: Store) -> bool:
+    """It runs here, and still tidies what the last backend left."""
+    return store.platform.id in _timers and not here(store)
+
+
+def need_here(store: Store) -> None:
+    """``Refused`` where the Bot does not run: a second backend on the same files would write
+    over what the first one does."""
+    if _starts(store):
+        raise Refused("busy", "the publishing Bot is starting")
     if not here(store):
         raise Refused("not_here", "the publishing Bot does not run on this backend")
 
@@ -77,6 +87,12 @@ def _note_lock(store: Store, note_id: str) -> asyncio.Lock:
     if lock is None:
         lock = _note_locks[key] = asyncio.Lock()
     return lock
+
+
+def _learns(store: Store) -> bool:
+    """Whether what just came in is still being read and judged (``_learn``)."""
+    lock = _note_locks.get(f"{store.root}/learning")
+    return lock is not None and lock.locked()
 
 
 def _spawn(work: Awaitable[None]) -> None:
@@ -212,7 +228,7 @@ def _shown_run(store: Store) -> Optional[dict]:
 
 async def make_now(store: Store, *, by: str, topic_id: Optional[str] = None) -> dict:
     """Start making a note in a task of its own; the run as it stands."""
-    _need_here(store)
+    need_here(store)
     pid = store.platform.id
     if pid in _making:
         raise Refused("busy", "a note is being written")
@@ -235,7 +251,7 @@ async def make_now(store: Store, *, by: str, topic_id: Optional[str] = None) -> 
 
     try:
         going = await _io(begin)
-        _need_here(store)       # stopped meanwhile
+        need_here(store)       # stopped meanwhile
     except BaseException:
         _making.pop(pid, None)
         raise
@@ -348,9 +364,19 @@ def _can_notify() -> bool:
         return False
 
 
-def _short(note: dict) -> dict:
+_MEDIA = secrets.token_bytes(32)
+
+
+def media_key(store: Store, note_id: str) -> str:
+    """Opens the pictures and the film of one note until this backend ends. A picture on the page
+    is loaded by the browser, which sends no caller key, so its address carries this one; only
+    who may read the note is given it."""
+    return hmac.new(_MEDIA, f"{store.platform.id}/{note_id}".encode(), "sha256").hexdigest()[:32]
+
+
+def _short(store: Store, note: dict) -> dict:
     return {**{k: v for k, v in note.items() if k not in ("body", "cards", "reads")},
-            "last_read": note["reads"][-1] if note["reads"] else None}
+            "last_read": next(reversed(learning.by_day(note["reads"])), None), "media": media_key(store, note["id"])}
 
 
 def _with_question(topic: dict, texts: dict[str, str]) -> dict:
@@ -364,23 +390,26 @@ def topic_view(store: Store, topic: dict) -> dict:
 
 
 def note_view(store: Store, note_id: str) -> dict:
-    return {**store.note(note_id), "comments": [c for c in store.comments() if c["note_id"] == note_id]}
+    return {**store.note(note_id), "comments": [c for c in store.comments() if c["note_id"] == note_id],
+            "media": media_key(store, note_id)}
 
 
 def overview(store: Store) -> dict:
     """Everything the page shows. Blocking."""
     settings, on = store.settings(), here(store)
-    notes, comments = store.notes(), store.comments()
-    texts = {c["id"]: c["text"] for c in comments}
-    window_state = CLOSED_WINDOW
+    # what goes on by itself is read before what it leaves behind: of two moments the page then
+    # shows at worst "still going", and looks again in seconds
+    window_state, run, learns = CLOSED_WINDOW, _shown_run(store), _learns(store)
     if settings and on:
         from core.social import window as window_part
         window_state = window_part.of(store).state()
+    notes, comments = store.notes(), store.comments()
+    texts = {c["id"]: c["text"] for c in comments}
     return {
-        "set_up": bool(settings), "here": on,
+        "set_up": bool(settings), "here": on or _starts(store),
         "platform": {"id": store.platform.id, "limits": store.platform.limits()},
-        "settings": settings or None, "can_notify": _can_notify(), "run": _shown_run(store),
-        "window": window_state, "notes": [_short(n) for n in notes],
+        "settings": settings or None, "can_notify": _can_notify(), "run": run,
+        "learning": learns, "window": window_state, "notes": [_short(store, n) for n in notes],
         "topics": [_with_question(t, texts) for t in store.topics()],
         "comments": [c for c in comments if c["state"] == "open"],
         "findings": store.findings(), "totals": _totals(notes), "set_aside": store.set_aside()}
@@ -396,11 +425,11 @@ def standing(store: Store) -> Optional[dict]:
     asked = sum(map(comment_rules.worth_answering, store.comments()))
     if store.platform.id in _making:
         today = "writing"
-    elif _has_note(notes, day):
+    elif _has_note([n for n in notes if n["state"] != "dropped"], day):
         today = "done"
-    else:
+    else:       # also when the day's note was put away: nothing goes out
         ended = run and run["result"] not in (None, "waiting") and _day(run["ended_at"]) == day
-        today = "none" if ended else "open"
+        today = "none" if ended or _has_note(notes, day) else "open"
     return {"enabled": settings["enabled"], "waiting": ready + asked,
             "last_wake_at": (run["ended_at"] or run["started_at"]) if run else None,
             "params": {"ready": ready, "uploading": sum(n["state"] == "uploading" for n in notes),
@@ -408,8 +437,6 @@ def standing(store: Store) -> Optional[dict]:
 
 
 # ── what the person and a chat change ────────────────────────────────────────
-
-
 
 async def edit_note(store: Store, note_id: str, changes: dict, *, edited_at: Optional[str], by_person: bool) -> dict:
     """Change the words of a note; new ``cards`` are drawn and taken with their pages. What the
@@ -502,7 +529,7 @@ def _problems_now(store: Store, note: dict) -> list[dict]:
     return checks.problems(store, note, by_person=True) + left
 
 
-async def set_note_state(store: Store, note_id: str, to: str) -> dict:
+async def set_note_state(store: Store, note_id: str, to: str, *, seen: Optional[str] = None) -> dict:
     """The person's click. Taking back a rejected note draws its pages first, and so does a
     dropped one whose pages went."""
     from core.social import checks, making
@@ -510,6 +537,9 @@ async def set_note_state(store: Store, note_id: str, to: str) -> dict:
         note = await _io(store.note, note_id)
         if note["state"] == to:
             return await _io(note_view, store, note_id)
+        # a window that closed meanwhile made it ready again, which changes nothing of the wish
+        if seen and note["state"] != seen and (seen, note["state"]) != ("uploading", "ready"):
+            raise Refused("state", f"the note is {note['state']}", state=note["state"])
         changes: dict[str, Any] = {}
         if to == "ready" and note["state"] in ("rejected", "dropped"):
             missing = await _io(store.page, note_id, 1) is None
@@ -522,20 +552,25 @@ async def set_note_state(store: Store, note_id: str, to: str) -> dict:
             changes["problems"] = await _io(lambda: (
                 checks.problems(store, store.note(note_id), by_person=True) if note["state"] == "rejected"
                 else _problems_now(store, store.note(note_id))))
-        # the window may close while the person says "I published it"
-        expect = ("uploading", "ready") if to == "published" else note["state"]
+        # the window may close while the person decides
+        uploading = note["state"] == "uploading"
+        expect = ("uploading", "ready") if uploading or to == "published" else note["state"]
 
         def move() -> dict:
             store.update_note(note_id, expect_state=expect, state=to, **changes)
             return note_view(store, note_id)
-        return await _io(move)
+        moved = await _io(move)
+        if uploading and here(store):   # nothing more is filled into a page that is theirs again
+            from core.social import window as window_part
+            await window_part.of(store).leave(note_id)
+        return moved
 
 
 async def window(store: Store, for_: str, note_id: Optional[str] = None) -> dict:
     """Open the window for the creator page (``home``), the numbers (``read``) or an upload;
     ``front`` brings the open one forward. The window's state."""
     from core.social import window as window_part
-    _need_here(store)
+    need_here(store)
     if not await _io(store.is_set_up):
         raise Refused("not_set_up", "the Bot is not set up")
     mine = window_part.of(store)
@@ -546,7 +581,7 @@ async def window(store: Store, for_: str, note_id: Optional[str] = None) -> dict
 
 
 async def start_upload(store: Store, note_id: str) -> dict:
-    _need_here(store)
+    need_here(store)
     async with _note_lock(store, note_id):
         note = await _io(store.note, note_id)
         if note["state"] != "ready":
@@ -557,7 +592,10 @@ async def start_upload(store: Store, note_id: str) -> dict:
             await _io(lambda: store.update_note(note_id, expect_state="ready", problems=problems))
         if problems:
             raise Refused("problems", "the note cannot be uploaded as it is", problems=problems)
-        return await window(store, "upload", note_id)
+        try:
+            return await window(store, "upload", note_id)
+        except FileNotFoundError:
+            raise Refused("files_gone", "the note's pictures or film are not in its folder") from None
 
 
 # ── numbers and comments ─────────────────────────────────────────────────────
@@ -583,7 +621,14 @@ async def read_pictures(store: Store, note_id: str, pictures: list[bytes]) -> di
         raise Refused("state", "the note is not published", state=note["state"])
     if model_gate.blocked():
         raise Refused("model_unreachable", "the model cannot be reached now")
-    got = await screenshot.from_pictures(store.platform, note, pictures)
+    try:
+        got = await screenshot.from_pictures(store.platform, note, pictures)
+    except screenshot.NotAPicture as exc:
+        raise Invalid("invalid", str(exc), field="pictures") from None
+    except Exception as exc:  # noqa: BLE001: whatever the call failed with, the person can type the numbers
+        logger.warning("social: pictures could not be read (%s)", type(exc).__name__)
+        raise Refused("model_unreachable" if model_gate.blocked() else "not_read",
+                      "the pictures could not be read now") from None
     return {**got, "found": {k: _known(k, (got.get("found") or {}).get(k)) for k in METRICS}}
 
 
@@ -622,7 +667,7 @@ async def on_payloads(store: Store, payloads: list[dict]) -> dict:
         found = read.notes_from_payloads(store.platform, payloads)
         wrote = read.comments_from_payloads(store.platform, payloads)
         if not found and not wrote:
-            return (-1 if published else 0), []
+            return (-1 if published and not read.lists_nothing(payloads) else 0), []
         touched: list[str] = []
         for note_id, row in read.match(published, found) if found else []:
             numbers = {k: _known(k, row.get(k)) for k in METRICS}

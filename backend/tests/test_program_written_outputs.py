@@ -687,6 +687,7 @@ async def test_an_answer_that_mentions_another_chats_file_claims_nothing(ws, mon
     for call in a.unit.open_commands.recent():
         call.started_at -= 60
         call.ended_at -= 60
+    await asyncio.sleep(0.05)       # a file's time is a clock tick behind: past the entry made for A
     _write(ws, f"{FILM}/page.html")
     await _answer(monkeypatch, "chat-b", f"Rewrote `{FILM}/page.html`.", hour)
     assert await _artifacts(ws, "chat-b") == [f"{FILM}/page.html"]

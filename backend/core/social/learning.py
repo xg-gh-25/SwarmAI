@@ -1,7 +1,7 @@
 """What the notes' numbers teach (docs/design/2026-12-29-publishing-bot.md, "What is learned").
 
 - ``refresh`` compares, in code only. The rate of a note is taken from its latest read at day
-  ``MATURE_DAY`` or later; a group's rate is the mean of its notes' rates, so one widely shown
+  ``MATURE_DAY`` or later that knows its numbers; a group's rate is the mean of its notes' rates, so one widely shown
   note weighs as much as any other. A difference holds when both sides have ``MIN_NOTES`` such
   notes, one rate is at least ``FACTOR`` times the other, and that stays so without any single
   note. What holds is ``applied``; a group with too few notes is ``waiting``.
@@ -13,7 +13,7 @@
 A finding goes by itself once it no longer holds. One the person withdrew or declined stays in
 the file, so it does not come back for the same group and rate.
 
-Public: ``refresh``, ``judge``, ``mature``, ``rate``, ``MIN_NOTES``, ``FACTOR``, ``MATURE_DAY``.
+Public: ``refresh``, ``judge``, ``mature``, ``by_day``, ``rate``, ``MIN_NOTES``, ``FACTOR``, ``MATURE_DAY``.
 """
 from __future__ import annotations
 
@@ -41,10 +41,23 @@ CHANGE_CHARS = 200
 FEATURE = "social.judge"
 
 
+def by_day(reads: list[dict]) -> list[dict]:
+    """One read a day, in their order. The platform's page gives only some of the numbers and a
+    screenshot the others: of one day the newer number holds, and one it did not say stays."""
+    days: dict[Any, dict] = {}
+    for r in reads:
+        earlier = days.get(r.get("day"), {})
+        days[r.get("day")] = {**r, **{k: v for k, v in earlier.items() if r.get(k) is None}}
+    return list(days.values())
+
+
+def _mature(note: dict) -> list[dict]:
+    return [r for r in by_day(note["reads"]) if (r.get("day") or 0) >= MATURE_DAY] if note["state"] == "published" else []
+
+
 def mature(note: dict) -> Optional[dict]:
     """The note's latest read at day ``MATURE_DAY`` or later."""
-    reads = [r for r in note["reads"] if (r.get("day") or 0) >= MATURE_DAY]
-    return reads[-1] if note["state"] == "published" and reads else None
+    return next(reversed(_mature(note)), None)
 
 
 def rate(read: dict, metric: str) -> Optional[float]:
@@ -54,6 +67,11 @@ def rate(read: dict, metric: str) -> Optional[float]:
     if value is None or (per and not views):
         return None
     return value * per / views if per else float(value)
+
+
+def _newest_rate(note: dict, metric: str) -> Optional[float]:
+    """The rate of the latest mature read that can say it: a later one may not know its number."""
+    return next((v for r in reversed(_mature(note)) if (v := rate(r, metric)) is not None), None)
 
 
 def _groups(note: dict) -> dict[str, Any]:
@@ -81,19 +99,19 @@ def _holds(mine: list[float], rest: list[float]) -> int:
 
 
 def _compare(notes: list[dict]) -> list[dict]:
-    reads = [(n, r) for n in notes if (r := mature(n))]
+    read = [n for n in notes if mature(n)]
     out = []
     for about in ("line", "kind", "cover", "title"):
-        groups = {g for n, _ in reads if (g := _groups(n)[about])}
+        groups = {g for n in read if (g := _groups(n)[about])}
         for group in sorted(groups):
-            of = [_groups(n)[about] == group for n, _ in reads]
+            of = [_groups(n)[about] == group for n in read]
             if sum(of) < MIN_NOTES:
                 out.append({"about": about, "code": "not_enough", "state": "waiting", "evidence": [],
                             "params": {"group": group, "have": sum(of), "need": MIN_NOTES}})
                 continue
             for metric in RATES:
-                known = [(n["id"], v, mine) for (n, r), mine in zip(reads, of)
-                         if (v := rate(r, metric)) is not None]
+                known = [(n["id"], v, mine) for n, mine in zip(read, of)
+                         if (v := _newest_rate(n, metric)) is not None]
                 mine, rest = [v for _, v, m in known if m], [v for _, v, m in known if not m]
                 side = _holds(mine, rest)
                 if side:

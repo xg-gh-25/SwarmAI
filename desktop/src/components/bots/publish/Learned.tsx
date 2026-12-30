@@ -27,7 +27,7 @@ export function Learned() {
   if (!all.length) return null;
   return (
     <section className="bt-part" data-testid="publish-learned">
-      <Section title={t('ui.Publish.learned')} icon="insights" hue={4} count={all.length} />
+      <Section title={t('ui.Publish.learned')} icon="lightbulb" hue={4} count={all.length} />
       <p className="bt-note">{t('ui.Publish.learnedNote')}</p>
       <div className="pb-cards">{(more ? all : all.slice(0, CARDS)).map((f) => <Card key={f.id} finding={f} />)}</div>
       {all.length > CARDS && <div className="mt-2"><Go down={!more} aria-expanded={more} onClick={() => setMore(!more)} data-testid="publish-findings-more">{more ? t('ui.Publish.fewer') : t('ui.Publish.moreComments', { count: all.length - CARDS })}</Go></div>}

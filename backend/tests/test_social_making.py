@@ -406,6 +406,20 @@ async def test_whatever_breaks_a_proposal_a_topic_goes_on_but_not_without_a_mode
     ended(await making.make(store, by="person"), "waiting")
 
 
+async def test_a_topic_put_away_while_others_are_looked_for_is_not_written(store, sessions, monkeypatch):
+    first, second, *_ = ids(store)
+    store.update_topic(second, state="dropped")        # four are open: a session proposes first
+    real = making._propose
+
+    async def put_away_meanwhile(*args):
+        await real(*args)
+        store.update_topic(first, state="dropped")
+    monkeypatch.setattr(making, "_propose", put_away_meanwhile)
+    run = await making.make(store, by="person", topic_id=first)
+    ended(run, "nothing", "no_topic")
+    assert store.topic(first)["state"] == "dropped" and store.notes() == []
+
+
 async def test_a_topic_nobody_knows_and_folders_without_a_text(store, sessions):
     ended(await making.make(store, by="person", topic_id="../../x"), "nothing", "no_topic")
     write(store, "a.md", "")

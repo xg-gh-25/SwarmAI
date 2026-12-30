@@ -16,6 +16,12 @@ Routes:
   calls included. A script step with ``refuse_after: true`` turns it on once its reply is
   sent, so the turn's next request is the one refused.
 
+A session the app starts by itself carries no marker: its script says by which words of the prompt
+it is known (``when``). A structured call of the backend (``converse`` with a tool) is answered
+with ``input`` of ``<scripts>/tool-<the tool's name>.yaml``, when there is one. A script's ``take``
+({name: regex}) picks what only the run knows (an id, a path) out of the prompt and the tool
+outputs, the first match's group; ``{name}`` in its steps stands for it.
+
 Which reply: a request that carries ``tools`` (the CLI's main loop) and a user message with a
 marker ``[fm:<name>]`` gets step N of ``<scripts>/<name>.yaml``, N = the number of assistant
 turns after that message. Only user messages without a ``tool_result`` count (a tool's output
@@ -184,6 +190,39 @@ def choose(doc: dict) -> tuple[str | None, int, str]:
     return name, step, (_tool_output(results[-1]).strip() if results else "")
 
 
+def by_words(scripts: Path, doc: dict) -> tuple[str | None, int, str]:
+    """``choose`` for a session without a marker: the script whose ``when`` is in its first message."""
+    messages = [m for m in doc.get("messages") or [] if isinstance(m, dict)]
+    if not doc.get("tools") or not messages:
+        return None, 0, ""
+    said = _texts(messages[0])
+    for path in sorted(scripts.glob("*.yaml")):
+        text = path.read_text(encoding="utf-8")
+        if "\nwhen:" in f"\n{text}" and str(yaml.safe_load(text)["when"]) in said:
+            return path.stem, sum(1 for m in messages if m.get("role") == "assistant"), ""
+    return None, 0, ""
+
+
+def filled(value: Any, scripts: Path, name: str, doc: dict) -> Any:
+    """*value*, a step of the script *name*, with what the script takes from the request."""
+    take = (yaml.safe_load((scripts / f"{name}.yaml").read_text(encoding="utf-8")) or {}).get("take") or {}
+    if not take:
+        return value
+    seen = "\n".join(_tool_output(b) if b.get("type") == "tool_result" else str(b.get("text", ""))
+                     for m in doc.get("messages") or [] for b in _blocks(m))
+    found = {k: hit.group(1) for k, rx in take.items() if (hit := re.search(rx, seen))}
+
+    def fill(v: Any) -> Any:
+        if isinstance(v, dict):
+            return {k: fill(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [fill(x) for x in v]
+        for k, x in found.items() if isinstance(v, str) else ():
+            v = v.replace("{" + k + "}", x)
+        return v
+    return fill(value)
+
+
 def load_step(scripts: Path, name: str | None, index: int) -> tuple[dict, str]:
     """``(step, what was chosen)``; the default reply when there is none."""
     if name is None:
@@ -260,6 +299,18 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"message": REGION_REFUSAL}, {"x-amzn-ErrorType": "ValidationException"})
             return
         if action == "converse":
+            tools = (doc.get("toolConfig") or {}).get("tools") or []
+            tool = tools[0]["toolSpec"]["name"] if tools else ""
+            if tool and (self.scripts / f"tool-{tool}.yaml").is_file():
+                script = yaml.safe_load((self.scripts / f"tool-{tool}.yaml").read_text(encoding="utf-8"))
+                self._log(status=200, model=model, chosen=f"tool-{tool}", bytes=len(raw))
+                self._json(200, {"output": {"message": {"role": "assistant", "content": [{"toolUse": {
+                    "toolUseId": _new_id("tooluse"), "name": tool,
+                    "input": filled(script["input"], self.scripts, f"tool-{tool}", doc)}}]}},
+                                 "stopReason": "tool_use",
+                                 "usage": {"inputTokens": 10, "outputTokens": 2, "totalTokens": 12},
+                                 "metrics": {"latencyMs": 1}})
+                return
             self._log(status=200, model=model, chosen="converse", bytes=len(raw))
             self._json(200, {"output": {"message": {"role": "assistant",
                                                     "content": [{"text": DEFAULT_TEXT}]}},
@@ -275,7 +326,11 @@ class Handler(BaseHTTPRequestHandler):
                              "usage": {"input_tokens": 10, "output_tokens": 2}})
             return
         name, index, tool_output = choose(doc)
+        if name is None:
+            name, index, tool_output = by_words(self.scripts, doc)
         step, chosen = load_step(self.scripts, name, index)
+        if chosen == f"{name}:{index}":
+            step = filled(step, self.scripts, name, doc)
         if "error" in step:
             err = step["error"] or {}
             status = int(err.get("status") or 400)

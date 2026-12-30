@@ -18,8 +18,10 @@ const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? St
 const plain = (params: Coded['params']) => Object.fromEntries(Object.entries(params ?? {}).map(([k, v]) => [k, str(v)]));
 
 export function problemText(p: Coded, t: TFunction): string {
-  const where = str(p.params?.where);
-  return t(`ui.Publish.problem_${p.code}`, { ...plain(p.params), where: t(`ui.Publish.where_${where}`, { defaultValue: t('ui.Publish.where_body') }),
+  const { where, card, n } = plain(p.params) as Record<string, string | undefined>;
+  // one text over its own limit is said with both counts; else the page as a whole is too full
+  const code = p.code === 'card_too_long' && n ? 'card_too_long_by' : p.code;
+  return t(`ui.Publish.problem_${code}`, { ...plain(p.params), where: t(`ui.Publish.where_${where}`, { card, defaultValue: t('ui.Publish.where_body') }),
     defaultValue: t('ui.Publish.problem_other') });
 }
 
@@ -76,13 +78,16 @@ export function refusalOf(e: unknown): { code: string; field: string; params?: C
   const detail = isApiError(e) ? (e.response.data as { detail?: unknown } | undefined)?.detail : undefined;
   const d = typeof detail === 'string' ? { code: detail } : detail && !Array.isArray(detail) ? detail as Record<string, unknown> : {};
   const { field, params } = d as Record<string, unknown>;
-  return { code: str(d.code), field: str(field), params: params as Coded['params'] };
+  // a body of another shape never came to the Bot: from this page only by its length
+  const shape = isApiError(e) && e.code === 'VALIDATION_FAILED' ? 'too_long' : '';
+  return { code: str(d.code) || shape, field: str(field), params: params as Coded['params'] };
 }
 /** The setting a refusal is about: of `lines[0].name` it is `lines`. */
 export const fieldOf = (e: unknown) => refusalOf(e).field.split('[')[0];
 /** Said by its field, its code, or as what stops a note or a drawing; else in the backend's words. */
 export function refusalText(e: unknown, t: TFunction): string {
   const { code, params } = refusalOf(e);
+  if (code === 'card_too_long') return problemText({ code, params }, t);
   return t([`ui.Publish.refusedAt_${fieldOf(e)}`, `ui.Publish.refused_${code}`, `ui.Publish.problem_${code}`, `ui.Publish.reason_${code}`],
     { ...plain(params), defaultValue: `${t('ui.Publish.notDone')} ${reasonOf(e)}`.trim() });
 }

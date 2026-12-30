@@ -14,7 +14,8 @@ import { overlayQuery } from '../../layout/overlayQueries';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { Act, Icon, Tag } from '../../look';
 import { filmUrl, pictureUrl, socialService, type Note, type NoteRow } from '../../../services/social';
-import { useArrive, useBots } from '../kit';
+import { webUrl } from '../../inbox/parts';
+import { OpenLink, useArrive, useBots } from '../kit';
 import { isEnter, useNote, useNoteEdit, usePublish, type NoteEditing } from './api';
 import { measure, problemsNow, type Field } from './model';
 import { noteChatPrompt } from './prompts';
@@ -117,11 +118,11 @@ function Words({ note }: { note: Note }) {
   });
   const published = () => run('published', async () => {
     if (!await edit.save()) return;
-    await socialService.setState(platform, note.id, 'published');
+    await socialService.setState(platform, note.id, 'published', note.state);
     notify(t('ui.Publish.markedPublished'));
   });
-  const drop = () => putAway({ ids: [note.id], bot: platform, write: () => socialService.setState(platform, note.id, 'dropped'), said: t('ui.Publish.droppedNote') });
-  const field = (f: Field) => <Box f={f} edit={edit} m={measure(f, edit.text(f), page.platform.limits)} held={busy === 'upload' || busy === 'published'} onType={() => setReworded(reworded || f !== 'tags')} />;
+  const drop = () => putAway({ ids: [note.id], bot: platform, at: { zone: 'ready', id: note.id }, write: () => socialService.setState(platform, note.id, 'dropped', note.state), said: t('ui.Publish.droppedNote') });
+  const field = (f: Field) => <Box f={f} edit={edit} m={measure(f, edit.text(f), page.platform.limits)} held={busy === 'upload' || busy === 'published' || !page.here} onType={() => setReworded(reworded || f !== 'tags')} />;
   const { changes } = note.review;
   const [shown, setShown] = useState<'sources' | 'review' | null>(null);
   const show = (what: 'sources' | 'review', icon: string, text: string) => (
@@ -131,19 +132,20 @@ function Words({ note }: { note: Note }) {
       <div className="pb-kicker">
         <h3 ref={head} tabIndex={-1}><span className="sr-only">{note.title}</span>{lineName(page, note.line) && <Tag hue={4}>{lineName(page, note.line)}</Tag>}<Tag>{formText(note, t)}</Tag></h3>
         <div className="pb-right">
-        {note.sources.length > 0 && show('sources', 'menu_book', t('ui.Publish.sources', { count: note.sources.length }))}
-        {changes.length > 0 && show('review', 'fact_check', t('ui.Publish.reviewed', { count: changes.length }))}
+        {note.sources.length > 0 && show('sources', 'fact_check', t('ui.Publish.sources', { count: note.sources.length }))}
+        {changes.length > 0 && show('review', 'rate_review', t('ui.Publish.reviewed', { count: changes.length }))}
         </div>
       </div>
       {shown && (
         <ul className="pb-review" data-testid={`publish-${shown}`}>
-          {shown === 'sources' ? note.sources.map((x) => <li key={x.ref}>{x.title || x.ref}</li>)
+          {shown === 'sources' ? note.sources.map((x) => {
+            const url = x.ref.startsWith('signal:') ? webUrl(x.ref.slice(7)) : null;
+            return <li key={x.ref}><b>{x.title || x.ref}</b>{url ? <OpenLink small url={url} label={new URL(url).host} /> : <span className="font-mono">{x.ref.slice(x.ref.indexOf(':') + 1)}</span>}</li>;
+          })
             : changes.map((c, i) => <li key={i}><b>{c.what}</b>{c.why && <span>{c.why}</span>}</li>)}
         </ul>
       )}
-      {field('title')}
-      {field('body')}
-      {field('tags')}
+      <div className="bt-paper pb-paper">{field('title')}{field('body')}{field('tags')}</div>
       {reworded && note.kind === 'pages' && <p className="bt-note" role="status" data-testid="publish-pages-old">{t('ui.Publish.pagesKeepWords')}</p>}
       {clash && (
         <div className="pb-clash" role="alert" data-testid="publish-conflict">
@@ -171,7 +173,7 @@ function Words({ note }: { note: Note }) {
         {/* the next note stands here at once: the second click of a double click is not for it */}
         <Act icon="close" disabled={!!busy} onClick={(e) => { if (e.detail < 2) drop(); }} data-testid="publish-drop">{t('ui.Publish.drop')}</Act>
         <div className="pb-right">
-        <Act icon="forum" onClick={() => { void edit.save(); toChat(noteChatPrompt(note, 'change', t)); }} data-testid="publish-chat">{t('ui.Publish.changeInChat')}</Act>
+        <Act icon="forum" disabled={!page.here} onClick={() => { void edit.save(); toChat(noteChatPrompt(note, 'change', t)); }} data-testid="publish-chat">{t('ui.Publish.changeInChat')}</Act>
         <Act small icon="check" disabled={!!busy || clash} title={t('ui.Publish.iPublishedHint')} data-testid="publish-done" onClick={() => { void published(); }}>{t('ui.Publish.iPublished')}</Act>
         </div>
       </div>
@@ -185,27 +187,25 @@ function Box({ f, edit, m, held, onType }: { f: Field; edit: NoteEditing; m: Ret
   const { t } = useTranslation();
   const box = useRef<HTMLTextAreaElement>(null);
   const text = edit.text(f);
-  // all of it is in sight: as high as its text (`field-sizing` is not in every web view)
+  // one line and more as it needs (`field-sizing` is not in every web view); the text takes the
+  // room beside the pages and scrolls
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el) return;
+    if (!el || f === 'body') return;
     el.style.height = 'auto';
     if (el.scrollHeight) el.style.height = `${el.scrollHeight}px`;
-  }, [text]);
+  }, [text, f]);
   const id = useId();
   return (
-    <div className="bt-paper pb-field" data-field={f}>
-      <div className="bt-paper-head">
-        <label htmlFor={id}>{t(`ui.Publish.field_${f}`)}</label>
-        <span className="lk-gap" />
-        <span className="pb-count" data-over={!m.ok || undefined} data-testid={`publish-count-${f}`}>{m.n}/{m.max}</span>
-      </div>
+    <div className="pb-part" data-field={f}>
+      <label className="sr-only" htmlFor={id}>{t(`ui.Publish.field_${f}`)}</label>
       <textarea id={id} ref={box} className="bt-draft" rows={f === 'body' ? 6 : 1} value={text} data-testid={`publish-${f}`}
         // a title and the topics are one line
         readOnly={held}
         onChange={(e) => { edit.set(f, f === 'body' ? e.target.value : e.target.value.replace(/\n/g, ' ')); onType(); }}
         onKeyDown={(e) => { if (isEnter(e) && f !== 'body') { e.preventDefault(); e.currentTarget.blur(); } }}
         onBlur={() => { void edit.save(); }} />
+      <span className="pb-count" data-over={!m.ok || undefined} data-testid={`publish-count-${f}`}>{m.n}/{m.max}</span>
     </div>
   );
 }

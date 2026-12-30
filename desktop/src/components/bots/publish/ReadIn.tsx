@@ -26,7 +26,7 @@ const valueOf = (k: NumberName, text: string) => (k === 'cover_rate' ? parsePerc
 /** `said`: when the numbers above were read. */
 export function ReadIn({ note, said }: { note: NoteRow; said?: ReactNode }) {
   const { t } = useTranslation();
-  const { platform, run, busy } = usePublish();
+  const { platform, page, run, busy } = usePublish();
   const pick = useRef<HTMLInputElement>(null);
   const id = useId();
   const [reading, setReading] = useState(false);
@@ -62,8 +62,8 @@ export function ReadIn({ note, said }: { note: NoteRow; said?: ReactNode }) {
  <>
         {said && <p className="bt-note mt-0 mb-2" data-testid="publish-last-read">{said}</p>}
         <div className="lk-acts">
-          <Act small icon="add_photo_alternate" disabled={reading} onClick={() => pick.current?.click()} data-testid="publish-screenshot">{t(reading ? 'ui.Publish.readingPictures' : 'ui.Publish.fromScreenshot')}</Act>
-          <Act small icon="edit" disabled={reading} onClick={() => setRead({ how: 'person', boxes: boxesOf({}), comments: [] })} data-testid="publish-type-in">{t('ui.Publish.typeIn')}</Act>
+          <Act small icon="add_photo_alternate" disabled={reading || !page.here} onClick={() => pick.current?.click()} data-testid="publish-screenshot">{t(reading ? 'ui.Publish.readingPictures' : 'ui.Publish.fromScreenshot')}</Act>
+          <Act small icon="edit" disabled={reading || !page.here} onClick={() => setRead({ how: 'person', boxes: boxesOf({}), comments: [] })} data-testid="publish-type-in">{t('ui.Publish.typeIn')}</Act>
           <span className="bt-note mt-0">{t('ui.Publish.screenshotNote', { max: MAX_PICTURES })}</span>
         </div>
         </>

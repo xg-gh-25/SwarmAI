@@ -7,6 +7,7 @@ import os
 import socket
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -274,6 +275,9 @@ def test_state_dir_expands_in_argv_env_ready_and_setup(tmp_path):
         sb.setup(fmap, target, "a")
         state = sb.dir / "state" / "a"
         assert sb.expand("{state_dir}") == str(state)
+        assert sb.expand("a{runtime}b") == "ab", "no walk of it runs in a browser"
+        sb.runtime = "/the/runtime"
+        assert sb.env(replace(target, env={"R": "{runtime}/x"}))["R"] == "/the/runtime/x"
         seen = json.loads((state / "svc.json").read_text())
         assert seen["argv"][2:] == [str(state / "svc.json"), str(state)], "service argv"
         assert seen["env"]["DATA"] == f"{state}/data", "target env"

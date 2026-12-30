@@ -1,19 +1,19 @@
 ---
 title: The publishing Bot, first for Xiaohongshu
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 status: active
 ---
 # The publishing Bot, first for Xiaohongshu
 
-Status: accepted, being built. Code: `backend/core/social/`, `backend/routers/social.py`,
+Status: in force. Code: `backend/core/social/`, `backend/routers/social.py`,
 `desktop/src/components/bots/publish/PublishPage.tsx` and what it imports.
 
 A Bot in the group External that writes one post a day from the person's own published
 material, lets the person pick topics and edit, fills the platform's publish page in a visible
 Chrome window, reads how each post did, and uses that for the next one. The approved mockup is
-`deliverables/2026-12-29-xiaohongshu-bot-mockup/index.html` in the SwarmAI Brain: its texts and
-layout are the acceptance of the page.
+`3-gates/publishing-bot-mockup/index.html` in the SwarmAI Brain: its texts and layout are the
+acceptance of the page ("Where the page differs from the mockup", below).
 
 ## What must hold
 
@@ -71,7 +71,16 @@ work/<run id>/                what one writing session may read; removed when th
 `<app data>/<platform>-chrome/` is the Chrome profile. The path is fixed by the platform's
 declaration (`xiaohongshu-chrome`). `<app data>/state/social/<platform>/` holds the window's
 state and the last page read (`last-read.json`, replaced each time, for finding out why a read
-found nothing).
+found nothing). The page also loads answers about the account itself (a phone number, a real name):
+of every answer the address and the names of its fields are kept, and of one with notes or comments in
+it those, written new from what was read, never the answer itself (`read.only_known`). `on_payloads` is
+handed the same, and nothing of an answer without any.
+
+The app's routes for any file of the workspace change this folder for the person only
+(`store.holds_social`), and a job's sandbox may not write it (`core/protected_paths.py`), since the
+settings are read as the person's words. They show it as they show every file of the workspace: a
+program that can ask them can open the files themselves, and the person looks at a picture and hands a
+file to a chat through them.
 
 The folder is private: `Services/social/` is ignored by the workspace's git (the template in
 `core/swarm_workspace_manager.py` and its additions for existing workspaces) and is one of the
@@ -141,12 +150,12 @@ sessions may cite from the feeds has the ref `signal:<its https address>`.
  "reason": {"code": "…", "params": {}}, "note_ids": []}
 
 // window
-{"open": true, "for": "upload|read|home", "note_id": "…",
+{"open": true, "busy": true, "for": "upload|read|home", "note_id": "…",
  "steps": [{"id": "sign_in|choose|upload|fill|publish", "state": "todo|now|done|person", "what": "…"}],   // a film has no `choose`; read and home only `sign_in`; [] when closed
  "filled": false, "last_read_at": null, "error": null}   // error: {"code", "params"}; state "person": a control left to them, "what" names it
 ```
 
-`what` holds the platform page's own labels, joined by `、`, so the person finds them there. Before
+`busy`: a step of the window runs. `what` holds the platform page's own labels, joined by `、`, so the person finds them there. Before
 the first use `for` and `note_id` are null; after a close they name what the window was last for.
 
 `day` of a read is the whole days since publishing, starting at 1; `cover_rate` is a fraction
@@ -158,7 +167,11 @@ finding's `root` (`asked`: the comment the others are like), `timer_day` in `run
 timer last took its turn). A `rejected` note is stored without the refs that are no source; its
 `problems` name them. A run stores its note `rejected` with `no_pages` and makes it `ready` once its pages are in. The film of a note put away stays: only drawn pages go.
 
-**Cards** (limits in characters; every text is plain, `title` may hold one line break):
+**Cards** (limits in characters as wide as they are high; what is drawn narrow, a Latin letter, a
+digit, a space and their punctuation, counts as half of one: `cards.width`, the one count of the
+checks, of the brief, which says the rule to the sessions, and of the page's message; the drawing
+still refuses what does not fit; the platform's own limits of title and text count every character
+as one; every text is plain, `title` may hold one line break):
 
 | type | fields |
 |---|---|
@@ -171,11 +184,11 @@ timer last took its turn). A `rejected` note is stored without the refs that are
 The limits of one page do not all fit at once: `cards.ROOM` says what surely does beside the longest
 title, the sessions read it in their brief, and a page that is too full is `card_too_long`.
 
-**Codes** (closed lists in `core/social/codes.py`, W1; the page has a sentence for each):
+**Codes** (closed lists in `core/social/codes.py`; the page has a sentence for each):
 
 | list | codes (params) |
 |---|---|
-| problems | `title_length`, `body_length` (n, min, max) · `tags_count` (n, max) · `banned` (word, where: `title`, `body`, `tags` or `card`, then also card) · `link` · `contact` · `number_unsourced` (number) · `bad_source` (ref) · `no_source` · `card_invalid`, `card_too_long` (card) · `glyph_missing` (card) · `too_many_pages` (n, max) · `claim_used` (title) · `no_pages` |
+| problems | `title_length`, `body_length` (n, min, max) · `tags_count` (n, max) · `banned` (word, where: `title`, `body`, `tags` or `card`, then also card) · `link` · `contact` · `number_unsourced` (number) · `bad_source` (ref) · `no_source` · `card_invalid` (card) · `card_too_long` (card; also n, max when one text is over its own limit, not the page as a whole) · `glyph_missing` (card) · `too_many_pages` (n, max) · `claim_used` (title) · `no_pages` |
 | run reasons | `score_low` (score, min, why) · `check_failed` (problems) · `no_material` · `no_topic` · `sources_dont_carry` (why) · `bad_answer` (step) · `session_failed` (step, detail) · `draw_failed` (detail) · `runtime_missing` (detail) · `interrupted` · `has_note_today` · `three_waiting` |
 | window errors | `no_chrome` · `runtime_missing` (detail) · `start_failed` (detail) · `profile_in_use` · `crashed` · `page_changed` · `closed_early` · `not_here` |
 | findings | `better`, `worse` (group, metric, rate, rest, n, n_rest) · `not_enough` (group, have, need) · `asked` (question, n) · `next_note` |
@@ -204,20 +217,27 @@ again" starts from it); `nothing` with `sources_dont_carry` → `dropped` with t
 A change answers with what it changed: the settings, the note (whole, with its comments), the topic,
 the comment, the finding, the run, the window's state. A refusal's `detail` is `{code, message,
 params}`, with `field` for a value that cannot be taken: 404 `not_found`; 422 `invalid`, `bad_source` or the
-code of a card that cannot be drawn; 400 `VALIDATION_FAILED` for a body of another shape; 409 `state`, `uploading`, `edited`, `problems` (params: the problems), `has_reads`,
+code of a card that cannot be drawn; 400 `VALIDATION_FAILED` for a body of another shape; 409 `state`, `uploading`, `edited`,
+`files_gone` (a note whose pictures or film are not there), `not_read` (the pictures could not be read this time), `problems` (params: the problems), `has_reads`,
 `no_pages`, `claim_used`, `too_many_topics`, `busy`, `not_here`, `set_up`, `not_set_up`, `model_unreachable`, `draw_failed`, `runtime_missing`.
 
-Reads answer any caller; every change needs the person, except those marked **chat**, which an
-owner's chat session may also make (a caller key of an owner session).
+Drafts, settings and readers' comments are the person's: a read answers the person and an owner's
+chat session (a caller key of an owner session) and 403 for anyone else; the roster row, which says
+no word of them, answers any caller. A browser loads a picture and the film without a caller key,
+so their address carries the note's own `media` (query `k`), which only those two are given and which
+opens this one note's pictures until the backend ends. Every change needs the person, except those
+marked **chat**, which an owner's chat session may also make. Where the service does not run every
+change is 409 `not_here`: a second backend would write over what the first one does, and the page
+only shows. All codes stand in `core/social/codes.py`; a test compares them with the page's texts.
 
 | route | does |
 |---|---|
-| `GET ""` | everything the page shows: `{set_up, here, platform: {id, limits: {title_min, title_max, body_min, body_max, tags_max, page_max}}, settings, run, window, notes: [the note without `body`, `cards` and `reads`, with `last_read`: its newest read or null], topics, comments: [open], findings, totals: {days: 30, notes, views, likes, collects, comments, follows}, can_notify, set_aside: [file names]}`. A topic made from comments has `question` here, what the reader wrote; `can_notify`: a Slack is connected; `set_aside`: files that were no JSON |
+| `GET ""` | everything the page shows: `{set_up, here, platform: {id, limits: {title_min, title_max, body_min, body_max, tags_max, page_max}}, settings, run, window, notes: [the note without `body`, `cards` and `reads`, with `media` and `last_read`: its newest read or null, a number it does not know from an earlier one of that day], learning: whether what just came in is still being read and judged, topics, comments: [open], findings, totals: {days: 30, notes, views, likes, collects, comments, follows}, can_notify, set_aside: [file names]}`. A topic made from comments has `question` here, what the reader wrote; `can_notify`: a Slack is connected; `set_aside`: files that were no JSON |
 | `POST /setup`, `PUT /settings` | the settings, checked whole; 422 names the field |
 | `GET /notes/{id}` · `GET /notes/{id}/pages/{n}` · `GET /notes/{id}/film` | one note whole with its comments; a picture (`ETag`, private cache; of a film, page 1 is its cover); the film (ranges) |
 | `PUT /notes/{id}` **chat** | `{title?, body?, tags?, cards?, edited_at}`; new `cards` are drawn again; 409 when `edited_at` is not the stored one |
 | `POST /notes` **chat** | `{kind: "film", file, cover, line, title, body, tags}`: a finished film (mp4, at most 1 GB, copied) becomes a `ready` note |
-| `POST /notes/{id}/state` | `{to: "ready"\|"dropped"\|"published"}`; `rejected → ready` draws its pages first |
+| `POST /notes/{id}/state` | `{to: "ready"\|"dropped"\|"published", seen?: <the state the page showed>}`: 409 `state` when it is another by now, so that "not now" on a page a moment old takes no published post back; `rejected → ready` draws its pages first |
 | `POST /notes/{id}/upload` · `POST /window/open` · `POST /window/front` · `POST /window/read` | the window; 409 `busy` only while a step of it runs; `ready` again is `POST /notes/{id}/state` |
 | `POST /notes/{id}/reads/screenshot` | up to 4 pictures (multipart, field `pictures`) → `{found: {…numbers}, comments: […]}`, saved by nothing |
 | `POST /notes/{id}/reads` | the numbers the person confirmed, in the same shape: `{found: {…numbers}, comments: […], how?: "screenshot"\|"person"}` |
@@ -311,7 +331,8 @@ only when a published note is there. A payload is `{"url": <address without its 
 
 ## What is learned (`core/social/learning.py`)
 
-- **Comparison**, code only. The rate is collects per 100 views, follows per 1000 views and the
+- **Comparison**, code only. Of one day the newer number holds, and one it does not know stays from an
+  earlier read of that day; a rate is taken from the latest read that knows both its numbers. The rate is collects per 100 views, follows per 1000 views and the
   cover's click rate, from each note's latest read at day 3 or later. A group (a line, a format, a
   cover, a form of title) is compared with the rest only when both have at least four such notes,
   its rate (the mean of its notes' rates) is at least 1.3 times the other or at most 1/1.3, and that stays so when any one note is
@@ -343,6 +364,8 @@ one sign-in. Texts in English and Chinese. Nothing is shown with example data.
 
 What the page decides by itself:
 
+- **One post a day.** Once today's is out, another finished one waits under "Not now" until it is asked
+  for, or was written after it. The post being read stays when another one is finished meanwhile.
 - **The next topic** is the one marked `next`, or the first open one when none is marked; the page
   marks that one. Going up over the marked one marks it instead.
 - **The ids of the lines** are made by the page (`line-<hex>`) and never used twice: old notes and
@@ -355,30 +378,45 @@ What the page decides by itself:
   a minute of its `last_read_at`; else it is named after its `how`.
 - **Comments worth answering** are the open questions and objections, as the roster counts them; all
   others, also those nobody read yet, are on their post's own page.
-- **An unknown number** is a dash, never 0.
+- **An unknown number** is a dash, never 0. What the numbers page does not give is named under the
+  table, with the way to it.
+- **A post that was asked for and did not come** is said also beside another card.
+- **A second "Update the numbers" within ten minutes** opens nothing, and says when they were read.
+
+Where the page differs from the mockup, and why: a finished post stands before the numbers of the
+last 30 days, since what to publish today is the first question; a day that is done has its own card
+with the way back ("It is not out yet"); each text shows its length against the platform's limit;
+"I published it" is always there; the window's card offers the words to copy, for a control left to
+the person; what is empty is not listed under "Not now"; the settings have the width of every Bot's
+and also hold what the mockup's one person did not need (reader, voice, language); sources are
+"documents", not "public articles", listed with their path (a feed's as a link) and not opened from
+here; numbers can also be typed in, and the page of a post ends with
+the post itself.
 
 ## Limits
 
-- Whether the creator pages hold comments, and the names of the fields, is only known from a
-  signed-in account. Until it was seen, `read.py` is tested on made-up payloads and the screenshot
-  way is the one that surely works.
+- The numbers page was read on a signed-in account on 2026-12-30: `data.note_infos[]` with views,
+  likes, saves, comment counts and shares. It gives no impressions, no cover click rate, no new
+  followers and no comments: these stay unknown, the page says so, and a screenshot gives them.
+- "Published" is seen by an address nobody has seen on the real page yet; "I published it" always works.
+- A folder that is not there now (a drive that is not connected) stops no other change of the
+  settings; a run that finds nothing in the folders says so.
 - Tried only on macOS. On Windows and Linux the same Chrome and Playwright are used, unverified.
 - One account per platform. Films are added finished; the Bot does not make them.
 
-## Parts, and what waits for what
+## Parts
 
-| part | files | waits for |
-|---|---|---|
-| W1 store, routes, roster, learning, CLI | `core/social/{platforms,codes,store,learning,topics,comments,service}.py`, `routers/social.py`, `scripts/social.py`, `core/bots/{roster,definition}.py`, `routers/bots.py` (the roster), `main.py`, `core/{swarm_workspace_manager,store_backup}.py` | nothing |
-| W2 making and drawing | `core/social/{making,sources,checks,cards}.py`, `core/social/cards_driver.mjs`, `templates/social/` | nothing |
-| W3 window and reading | `core/social/{window,read,screenshot}.py`, `core/social/driver/`; the data files of `desktop/scripts/build-backend.sh` for both `.mjs` places (only `.py` is packed by itself) | nothing |
-| W4 the page | `desktop/src/components/bots/publish/`, `desktop/src/services/social.ts`, the touched Bots files, locales | nothing |
-| W5 joined, walked, reviewed | walks in `.swarmai/features/`, docs, fixes across the parts | W1–W4 |
+| part | files |
+|---|---|
+| store, routes, roster, learning, CLI | `core/social/{platforms,codes,store,learning,topics,comments,service}.py`, `routers/social.py`, `scripts/social.py`, `core/bots/{roster,definition}.py`, `routers/bots.py` (the roster), `main.py`, `core/{swarm_workspace_manager,store_backup}.py` |
+| making and drawing | `core/social/{making,sources,checks,cards}.py`, `core/social/cards_driver.mjs`, `templates/social/` |
+| window and reading | `core/social/{window,read,screenshot}.py`, `core/social/driver/`; the data files of `desktop/scripts/build-backend.sh` for both `.mjs` places (only `.py` is packed by itself) |
+| the page | `desktop/src/components/bots/publish/`, `desktop/src/services/social.ts`, the touched Bots files, locales |
 
 What the parts call of each other, so that each is written and tested alone (a stub in the tests):
 
 ```python
-# store.py (W1) — used by W2, W3
+# store.py
 class Store:                       # Store(platform_id, workspace=None)
     def settings(self) -> dict; def topics(self) -> list[dict]; def notes(self) -> list[dict]
     def note(self, note_id) -> dict; def note_dir(self, note_id) -> Path
@@ -391,30 +429,31 @@ class Store:                       # Store(platform_id, workspace=None)
     def run(self) -> dict | None; def set_run(self, **changes) -> dict   # a `result` ends the run; after that `by` or a step begins a new one, its id and start issued here
     platform: Platform; platform_id: str; workspace: Path; root: Path; work_dir: Path     # a run's folder is work_dir / run["id"]
 # StoreError(code, params): NotFound, Refused (the state it is in), Invalid (a value; params["field"])
-# platforms.py (W1): Platform(id, title_max, title_min, body_min, body_max, tags_max, page_px, page_max, profile, hosts, publish_url, data_url, home_url, driver, names (by language), tags_min, ai_label); PLATFORMS; get(id)
+# platforms.py: Platform(id, title_max, title_min, body_min, body_max, tags_max, page_px, page_max, profile, hosts, publish_url, data_url, home_url, driver, names (by language), tags_min, ai_label); PLATFORMS; get(id)
 #   profile: the folder's name; hosts: names without scheme or port, their subdomains count; driver: the file's name in driver/, e.g. "xiaohongshu"
-# making.py (W2)
+# making.py
 async def make(store: Store, *, by: str, topic_id: str | None = None) -> dict      # the ended run; what it raises, `service` ends as failed
 async def redraw(store: Store, note_id: str, cards: list[dict]) -> dict            # drawn, then swapped in; raises cards.CardProblem(code, params) with these as attributes, or cards.DrawFailed (`draw_failed`, `runtime_missing`; params: detail) when the machine cannot draw
 def problems(store: Store, note: dict, *, by_person: bool) -> list[dict]           # in checks.py
-# window.py (W3)
+# window.py
 class Window:                      # one per platform: window.of(store)
     def state(self) -> dict
     async def open(self, for_: str, note_id: str | None = None) -> dict; async def front(self) -> None
     # open("upload", id) moves the note to "uploading" itself; a refusal is an exception with `code` ("busy")
     async def leave(self, note_id: str) -> None    # after the store has the new state of a note that was `uploading`; the window stays
 # open answers at once; what fails later is in state()["error"]. It raises window.Busy (409), and for a note that cannot be uploaded what the store raises, or FileNotFoundError without its files
-# read.py / screenshot.py (W3)
+# read.py / screenshot.py
 def notes_from_payloads(platform, payloads: list[dict]) -> list[dict]   # [{title, published_at, platform_id, numbers…}]; `page_changed` when this and the comments are both empty
+def only_known(platform, payload: dict) -> dict   # {"url", "fields": [names]}, and "body" with the notes and comments found in it
 def comments_from_payloads(platform, payloads: list[dict]) -> list[dict]   # [{platform_id, title, text, at}], one of the first two may be None; [] when there are none
 def match(notes: list[dict], found: list[dict]) -> list[tuple[str, dict]]     # (note id, the found one with its `day`); only published notes
 def day_of(published_at: str, now=None) -> int | None; def number(raw) -> int | None; def rate(raw) -> float | None
 async def from_pictures(platform, note: dict, pictures: list[bytes]) -> dict   # {"found": {shown, cover_rate, views, likes, collects, comments, shares, follows}, "comments": ["…"]}; screenshot.NotAPicture (a ValueError) for a file that is none
-# service.py (W1): the one place that joins the parts
+# service.py: the one place that joins the parts
 def start(store) -> None; async def stop() -> None                      # timer, tidying at start; from main.py only
 async def make_now(store, *, by, topic_id=None) -> dict                 # starts making.make in a task, then after_run
 async def after_run(store, run: dict) -> None                           # topic state (what it was before, from the topic's `was`), message to the person
 async def on_payloads(store, payloads: list[dict]) -> dict              # match, add_read, add_comments, read_new, refresh, judge -> {"notes": n} or {"error": code}
-# learning.py (W1): def refresh(store) -> None; async def judge(store, note_id) -> None
-# comments.py (W1): async def read_new(store, note_id) -> None        # kind, same_as, draft
+# learning.py: def refresh(store) -> None; async def judge(store, note_id) -> None
+# comments.py: async def read_new(store, note_id) -> None        # kind, same_as, draft
 ```

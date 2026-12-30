@@ -52,8 +52,9 @@ def _call(method: str, path: str, body: Optional[dict] = None) -> Any:
 
 
 def _ours(answer: dict) -> dict:
-    """A note or topic without what readers wrote: strangers' text is no part of a chat."""
-    return {k: v for k, v in answer.items() if k not in ("comments", "question")}
+    """A note or topic without what readers wrote (strangers' text is no part of a chat) and
+    without the key of its pictures."""
+    return {k: v for k, v in answer.items() if k not in ("comments", "question", "media")}
 
 
 def _json(file: str) -> dict:

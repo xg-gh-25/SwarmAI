@@ -4,7 +4,8 @@
  *
  * `null` in a shape is "not known": it is shown as no data yet, never as 0. Nothing here
  * publishes: `upload` fills the platform's page in a visible window, the person presses publish.
- * An address of a picture or a film is made from ids the backend issued.
+ * An address of a picture or a film is made from ids the backend issued. What the Bot holds is
+ * the person's: each read carries their caller key, and a picture's address the note's own (`media`).
  *
  * @exports socialService, pictureUrl, filmUrl, PUBLISH_PLATFORMS, isPublisher, and the shapes
  */
@@ -41,6 +42,8 @@ export interface Topic {
   state: 'open' | 'next' | 'writing' | 'written' | 'dropped'; created_at: string;
   /** what the reader wrote, on one made from comments */
   question?: string | null;
+  /** why it was put away, when a run did */
+  reason?: Coded | null;
 }
 
 export const NUMBERS = ['shown', 'cover_rate', 'views', 'likes', 'collects', 'comments', 'shares', 'follows'] as const;
@@ -60,6 +63,8 @@ export interface NoteRow {
   problems: Coded[];
   made_at: string; published_at: string | null; published_by: 'seen' | 'person' | null;
   judgment: string | null; edited_at: string | null; last_read: NoteRead | null;
+  /** opens its pictures and film, until the backend starts again */
+  media: string;
 }
 export interface Note extends Omit<NoteRow, 'last_read'> { body: string; reads: NoteRead[]; comments: SocialComment[] }
 
@@ -79,6 +84,8 @@ export interface SocialRun {
   id: string; by: 'timer' | 'person'; topic_id: string | null; step: typeof RUN_STEPS[number] | 'done';
   started_at: string; ended_at: string | null;
   result: 'ready' | 'rejected' | 'nothing' | 'failed' | 'waiting' | null; reason: Coded | null; note_ids: string[];
+  /** what draws the pages is being installed: minutes, once */
+  installing?: boolean;
 }
 
 /** `what`: what is left to the person, in the words of the platform's page, joined by "、". */
@@ -86,6 +93,8 @@ export interface WindowStep { id: 'sign_in' | 'choose' | 'upload' | 'fill' | 'pu
 export interface SocialWindow {
   open: boolean; for: 'upload' | 'read' | 'home' | null; note_id: string | null; steps: WindowStep[];
   filled: boolean; last_read_at: string | null; error: Coded | null;
+  /** a step of it runs */
+  busy?: boolean;
 }
 
 export interface Limits { title_min: number; title_max: number; body_min: number; body_max: number; tags_max: number; page_max: number }
@@ -93,6 +102,8 @@ export interface SocialPage {
   set_up: boolean;
   /** false where the service does not run (a Hive, a second backend) */
   here: boolean;
+  /** what just came in is still being read and judged: a comment's kind, a post's judgment */
+  learning?: boolean;
   /** false: no message can reach the person (no Slack connected) */
   can_notify?: boolean;
   /** files that could not be read and were renamed */
@@ -113,24 +124,25 @@ export interface Found { found: Partial<Numbers>; comments: string[] }
 export interface NoteEdit { title?: string; body?: string; tags?: string[]; edited_at: string | null }
 
 const at = (platform: string, ...parts: Array<string | number>) => ['/social', platform, ...parts].map((x, i) => (i ? encodeURIComponent(x) : x)).join('/');
-type Row = Pick<NoteRow, 'id' | 'edited_at' | 'made_at'>;
+type Row = Pick<NoteRow, 'id' | 'edited_at' | 'made_at' | 'media'>;
 /** The stamp makes a picture drawn again a new address: the web view keeps what it loaded. */
 const media = (platform: string, note: Row, ...what: Array<string | number>) =>
-  `${getApiBaseUrl()}/api${at(platform, 'notes', note.id, ...what)}?v=${encodeURIComponent(note.edited_at ?? note.made_at)}`;
+  `${getApiBaseUrl()}/api${at(platform, 'notes', note.id, ...what)}?k=${encodeURIComponent(note.media)}&v=${encodeURIComponent(note.edited_at ?? note.made_at)}`;
 /** Page `n` from 1; of a film, page 1 is its cover. */
 export const pictureUrl = (platform: string, note: Row, n: number) => media(platform, note, 'pages', n);
 export const filmUrl = (platform: string, note: Row) => media(platform, note, 'film');
 
 export const socialService = {
-  page: async (p: string) => (await api.get<SocialPage>(at(p))).data,
-  note: async (p: string, id: string) => (await api.get<Note>(at(p, 'notes', id))).data,
+  page: async (p: string) => (await api.get<SocialPage>(at(p), { callerKeyOnRead: true })).data,
+  note: async (p: string, id: string) => (await api.get<Note>(at(p, 'notes', id), { callerKeyOnRead: true })).data,
   setUp: async (p: string, settings: SocialSettings) => { await api.post(at(p, 'setup'), settings); },
   saveSettings: async (p: string, settings: SocialSettings) => { await api.put(at(p, 'settings'), settings); },
   /** Refused with 409 when the note was changed since `edited_at`. */
   edit: async (p: string, id: string, edit: NoteEdit) => { await api.put(at(p, 'notes', id), edit); },
-  setState: async (p: string, id: string, to: 'ready' | 'dropped' | 'published') => { await api.post(at(p, 'notes', id, 'state'), { to }); },
+  /** `seen`: the state the page showed, so that a click on an old page undoes nothing newer. */
+  setState: async (p: string, id: string, to: 'ready' | 'dropped' | 'published', seen: NoteState) => { await api.post(at(p, 'notes', id, 'state'), { to, seen }); },
   upload: async (p: string, id: string) => { await api.post(at(p, 'notes', id, 'upload')); },
-  window: async (p: string, what: 'open' | 'front' | 'read') => { await api.post(at(p, 'window', what)); },
+  window: async (p: string, what: 'open' | 'front' | 'read') => (await api.post<SocialWindow>(at(p, 'window', what))).data,
   readPictures: async (p: string, id: string, pictures: File[]) => {
     const form = new FormData();
     pictures.forEach((f) => form.append('pictures', f));
@@ -138,7 +150,8 @@ export const socialService = {
   },
   saveRead: async (p: string, id: string, read: Found & { how: 'screenshot' | 'person' }) => { await api.post(at(p, 'notes', id, 'reads'), read); },
   topic: async (p: string, id: string, change: { state?: Topic['state']; before?: string | null }) => { await api.patch(at(p, 'topics', id), change); },
-  make: async (p: string, topic?: string) => { await api.post(at(p, 'make'), topic ? { topic_id: topic } : {}); },
+  /** The run as it stands: one the model cannot be reached for is `waiting` at once. */
+  make: async (p: string, topic?: string) => (await api.post<SocialRun>(at(p, 'make'), topic ? { topic_id: topic } : {})).data,
   comment: async (p: string, id: string, change: { state?: 'answered' | 'ignored'; draft?: string }) => { await api.patch(at(p, 'comments', id), change); },
   commentTopic: async (p: string, id: string) => (await api.post<Topic>(at(p, 'comments', id, 'topic'))).data,
   finding: async (p: string, id: string, state: 'applied' | 'withdrawn' | 'declined') => { await api.patch(at(p, 'findings', id), { state }); },

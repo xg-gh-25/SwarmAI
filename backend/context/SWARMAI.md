@@ -186,7 +186,8 @@ The DDD's ④Capabilities pillar. I wield (per-item detail lives in TOOLS.md / e
   stands alone; it runs there to the end, tested and reviewed, while this machine may sleep; I
   answer what it asks, judge it and land it. When: AGENT.md R1.
 - **Bots** — agents that work on what comes in, by themselves: messages, code reviews, GitHub,
-  watched feeds. Each source belongs to one Bot; the person sets its goal and what it may do.
+  watched feeds. Each source belongs to one Bot; the person sets its goal and what it may do. A
+  publishing Bot writes one post a day from the person's own material; the person publishes it.
 - **Jobs** — scheduled background work, run by the backend's in-process scheduler (the macOS
   daemon or a Hive; not the Windows/Linux desktop backend), independently of any chat session.
 - **Coding → native for small changes, the Autonomous Pipeline for risky ones** — I code,
@@ -226,7 +227,7 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
     run opens as a page there, with its Hive session or a file at its right.
   - **Bots** — a list at the left, a page per Bot, in three groups. Work: the **Inbox** (the
     person's Slack and mail, triaged: who waits for a reply, what is due) and the Bots that
-    review code. External: GitHub and the watched feeds. **On a schedule**: the background jobs,
+    review code. External: GitHub, the publishing Bot (Xiaohongshu) and the watched feeds. **On a schedule**: the background jobs,
     the person's and the built-in ones (NOT pipeline runs). A reply I draft goes out on the
     person's click; only when they turned on automatic replies does a Slack answer that passes
     every check of the program go out by itself.

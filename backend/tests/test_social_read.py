@@ -4,7 +4,8 @@ What is tested: numbers in every form the platform writes them, what is missing 
 notes are found at any depth and under either spelling of a field, a list that is no list of
 notes gives nothing, and a found note goes to the right one of two with the same title.
 
-Method: made-up payloads; no page was seen signed in. No browser, no file.
+Method: ``DATA_PAGE`` has the shape the signed-in page answered with on 2026-12-30, with made-up
+values; the other payloads are made up. No browser, no file.
 """
 from __future__ import annotations
 
@@ -37,6 +38,52 @@ def test_a_number_is_read_as_written_and_nothing_is_guessed(raw, want):
     ("12.3%", 0.123), ("12.3", 0.123), (12.3, 0.123), ("0.5%", 0.005), ("", None), ("120%", None), (None, None)])
 def test_a_rate_is_a_share_of_one(raw, want):
     assert read.rate(raw) == want
+
+
+DATA_PAGE = {"code": 0, "success": True, "msg": "ok", "data": {"total": 2, "note_infos": [
+    {"id": "6aa1", "title": "One claim", "type": 1, "cover_url": "https://pictures.example/1", "audit_status": 1,
+     "post_time": 1798345200000, "update_time": 1798431600000, "read_count": 640, "like_count": 31, "fav_count": 58,
+     "comment_count": 6, "share_count": 2},
+    {"id": "6aa2", "title": "Another", "type": 2, "cover_url": "https://pictures.example/2", "audit_status": 1,
+     "post_time": 1798258800000, "update_time": 1798258800000, "read_count": 0, "like_count": 0, "fav_count": 0,
+     "comment_count": 0, "share_count": 0}]}}
+
+
+def test_the_page_as_it_answers_gives_both_notes_and_not_what_it_does_not_say():
+    one, two = read.notes_from_payloads(None, pay(DATA_PAGE))
+    assert one == {"title": "One claim", "platform_id": "6aa1", "published_at": "2026-12-27T12:20:00+08:00",
+                   "views": 640, "likes": 31, "collects": 58, "comments": 6, "shares": 2,
+                   "shown": None, "cover_rate": None, "follows": None}
+    assert two["views"] == two["likes"] == 0 and two["shown"] is None, "0 is known, what is not there is not"
+    assert read.comments_from_payloads(None, pay(DATA_PAGE)) == []
+    ours = [mine("a", "One claim", "2026-12-27T12:24:00+08:00"), mine("b", "Another", "2026-12-26T12:22:00+08:00")]
+    assert sorted(ids(read.match(ours, [one, two], NOW))) == [("a", 640), ("b", 0)]
+
+
+def test_of_an_answer_without_a_note_only_the_names_of_its_fields_are_left():
+    (whole,), (account,) = pay(DATA_PAGE), pay(
+        {"data": {"phone": "+86 13800000000", "realName": {"state": 1, "name": "Somebody"}, "13800000000": 1,
+                  "list": [{"red_id": "42"}]}}, "https://creator.example/api/user/info")
+    kept = read.only_known(None, whole)
+    assert read.notes_from_payloads(None, [kept]) == read.notes_from_payloads(None, [whole])
+    assert "pictures.example" not in str(kept["body"]), "only what is read here"
+    # an answer that mixes them keeps the note, and nothing of whose it is
+    mixed = {"url": "u", "body": {"user": {"phone": "13800000000", "real_name": "X", "id": "u99", "title": "Real Name", "content": "My words"}, **DATA_PAGE["data"]}}
+    talk = {"url": "u", "body": {"note_id": "n", "comments": [{"content": "Why?", "nickname": "Someone", "ip_location": "Here", "user_info": {"id": "u42", "title": "Reader"}}]}}
+    for one, gone in ((mixed, ("13800000000", "'X'", "u99", "Real Name", "My words")), (talk, ("Someone", "Here", "u42", "Reader"))):
+        got = read.only_known(None, one)
+        assert "body" in got and not [g for g in gone if g in str(got["body"])]
+    assert read.comments_from_payloads(None, [read.only_known(None, talk)]) == read.comments_from_payloads(None, [talk])
+    assert read.only_known(None, account) == {
+        "url": "https://creator.example/api/user/info",
+        "fields": ["data", "list", "name", "phone", "realName", "red_id", "state"]}
+    assert read.only_known(None, {"url": "u", "body": "text"}) == {"url": "u", "fields": []}
+
+
+def test_a_list_without_a_note_yet_is_no_page_nobody_knows():
+    none = read.only_known(None, {"url": "u", "body": {"code": 0, "data": {"note_infos": [], "total": 0}}})
+    assert read.lists_nothing([none]) and read.notes_from_payloads(None, [none]) == []
+    assert not read.lists_nothing([read.only_known(None, {"url": "u", "body": {"data": {"list": []}}})])
 
 
 ANALYZE = {"code": 0, "data": {"note_infos": [

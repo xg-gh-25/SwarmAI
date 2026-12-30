@@ -344,6 +344,7 @@ _SOURCE_SCAN_SUITES = (
     "backend/tests/test_reflect_report_bound.py",
     "backend/tests/test_router_async_blocking.py",
     "backend/tests/test_silent_except_baseline.py",
+    "backend/tests/test_social_codes.py",
     "backend/tests/test_swarm_out_single_entry.py",
     "backend/tests/test_swarmws_resolver.py",
     "backend/tests/test_transcript_event_schema.py",

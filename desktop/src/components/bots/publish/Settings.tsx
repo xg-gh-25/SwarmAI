@@ -9,22 +9,24 @@
  * @exports PublishSettings
  */
 import './publish.css';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { overlayQuery } from '../../layout/overlayQueries';
 import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { socialService, type SocialLine, type SocialPage, type SocialSettings } from '../../../services/social';
 import { Act, Icon, Section, Switch } from '../../look';
-import { PageHead, StopLine } from '../kit';
+import { PageHead, StopLine, useBots } from '../kit';
 import { useDo, useHeld } from './api';
 import { Banned, Bar, Box, HourBox, Language, Sources } from './fields';
 import { newLineId } from './model';
 import { useSettings } from './settingsStore';
 
 const MAX_LINES = 8;
+/** Where the Bot does not run its settings are only looked at. */
+const Fixed = createContext(false);
 /** How the numbers of one note come into the next, in five steps. */
-const LOOP = [['publish', 'send'], ['read', 'bar_chart'], ['comments', 'chat'], ['learn', 'insights'], ['write', 'edit_note']] as const;
+const LOOP = [['publish', 'campaign'], ['read', 'monitoring'], ['comments', 'forum'], ['learn', 'lightbulb'], ['write', 'edit_note']] as const;
 
 export function PublishSettings({ platform }: { platform: string }) {
   const { t } = useTranslation();
@@ -36,7 +38,7 @@ export function PublishSettings({ platform }: { platform: string }) {
 function Rows({ platform, page, stored }: { platform: string; page: SocialPage; stored: SocialSettings }) {
   const { t } = useTranslation();
   const { run, busy } = useDo();
-  const { settings: s, refused, save, retry } = useSettings(platform, stored);
+  const { settings: s, now, refused, save, retry } = useSettings(platform, stored);
   const name = t(`ui.Bots.name_${platform}`);
   const id = useId();
   // new lines without a name yet: kept, and stored once they have one
@@ -51,7 +53,12 @@ function Rows({ platform, page, stored }: { platform: string; page: SocialPage; 
     );
   });
   const elsewhere = Object.entries(refused).find(([k]) => !(k in s));
-  const lines = [...s.lines, ...added];
+  const { gone, putAway } = useBots();
+  const lines = [...s.lines, ...added].filter((l) => !gone.has(l.id));
+  // with a way back: old posts and topics belong to a subject by its id, which is never used again.
+  // It is written later, maybe with this page closed: out of the subjects as they are then
+  const remove = (l: SocialLine) => putAway({ ids: [l.id], bot: platform, said: t('ui.Publish.lineRemoved', { name: l.name }),
+    write: () => save({ lines: now().lines.filter((x) => x.id !== l.id) }) });
   const change = (line: SocialLine, what: Partial<SocialLine>) => {
     const next = { ...line, ...what };
     if (s.lines.some((l) => l.id === line.id)) {
@@ -65,10 +72,12 @@ function Rows({ platform, page, stored }: { platform: string; page: SocialPage; 
   const flag = (field: 'enabled' | 'notify' | 'use_signals', text: string) => (
     <div className="pb-flag"><Switch on={s[field]} aria-labelledby={`${id}-${field}`} onClick={() => save({ [field]: !s[field] })} data-testid={`publish-set-${field}`} /><span id={`${id}-${field}`}>{text}</span></div>);
   return (
+    <Fixed value={!page.here}>
     <div className="pb-settings" data-testid="publish-settings">
       <PageHead title={t('ui.Publish.settingsOf', { name })} sub={t('ui.Publish.settingsNote')} />
+      {!page.here && <StopLine testid="publish-not-here">{t('ui.Publish.window_not_here')}</StopLine>}
       {elsewhere && <StopLine tone="error" testid="publish-refused">{elsewhere[1]}</StopLine>}
-      <Section title={t('ui.Publish.setAbout')} icon="lightbulb" hue={4} />
+      <Section title={t('ui.Publish.setAbout')} icon="route" hue={4} />
       <div className="lk-card lk-settings">
         {lines.map((l) => (
           <Row key={l.id} id={`line-${l.id}`} name={l.name || t('ui.Publish.newLine')} now={l.about} start={added.includes(l)} said={added.includes(l) && <p className="bt-note" data-testid="publish-needs-name">{t('ui.Publish.needsName')}</p>}>
@@ -76,12 +85,12 @@ function Rows({ platform, page, stored }: { platform: string; page: SocialPage; 
               <Box value={l.name} label={t('ui.Publish.lineName')} placeholder={t('ui.Publish.lineNameHint')} testid="publish-line-name" onDone={(v) => change(l, { name: v })} />
               <Box value={l.about} label={t('ui.Publish.lineAbout')} placeholder={t('ui.Publish.lineAboutHint')} testid="publish-line-about" onDone={(v) => change(l, { about: v })} />
               {(lines.length > 1) && <Act small icon="close" aria-label={t('ui.Publish.removeLine', { name: l.name })} title={t('ui.Publish.remove')} data-testid="publish-remove-line"
-                onClick={() => { if (added.includes(l)) setAdded(added.filter((x) => x !== l)); else save({ lines: s.lines.filter((x) => x.id !== l.id) }); }} />}
+                onClick={() => { if (added.includes(l)) setAdded(added.filter((x) => x !== l)); else remove(l); }} />}
             </div>
           </Row>
         ))}
         <div className="pb-add-line">{said('lines')}
-          {lines.length < MAX_LINES && <Act small icon="add" onClick={() => setAdded([...added, { id: newLineId(), name: '', about: '' }])} data-testid="publish-add-line">{t('ui.Publish.addLine')}</Act>}</div>
+          {lines.length < MAX_LINES && page.here && <Act small icon="add" onClick={() => setAdded([...added, { id: newLineId(), name: '', about: '' }])} data-testid="publish-add-line">{t('ui.Publish.addLine')}</Act>}</div>
         <Row id="reader" name={t('ui.Publish.reader')} now={s.reader || t('ui.Publish.notSaid')} said={said('reader')}>
           <Box long value={s.reader} label={t('ui.Publish.reader')} placeholder={t('ui.Publish.readerHint')} testid="publish-set-reader" onDone={(reader) => save({ reader })} /></Row>
         <Row id="voice" name={t('ui.Publish.voice')} now={s.voice || t('ui.Publish.notSaid')} said={said('voice')}>
@@ -94,11 +103,11 @@ function Rows({ platform, page, stored }: { platform: string; page: SocialPage; 
           {flag('use_signals', t('ui.Publish.useSignals'))}
         </Row>
       </div>
-      <Section title={t('ui.Publish.setLoop')} icon="autorenew" hue={4} />
+      <Section title={t('ui.Publish.setLoop')} icon="sync" hue={4} />
       <ol className="pb-loop" data-testid="publish-loop">
         {LOOP.map(([k, icon]) => <li key={k} className="lk-card" data-hue={4}><b><Icon n={icon} size="xs" />{t(`ui.Publish.loop_${k}`)}</b><span>{t(`ui.Publish.loopNote_${k}`)}</span></li>)}
       </ol>
-      <Section title={t('ui.Publish.setNever')} icon="block" hue={4} />
+      <Section title={t('ui.Publish.setNever')} icon="fact_check" hue={4} />
       <div className="lk-card lk-settings">
         <Row id="banned" name={t('ui.Publish.banned')} now={s.banned.join(t('ui.Bots.listSep')) || t('ui.Publish.noWords')} said={said('banned')}>
           <Banned of={s.banned} onChange={(banned) => save({ banned })} /></Row>
@@ -113,12 +122,13 @@ function Rows({ platform, page, stored }: { platform: string; page: SocialPage; 
           {flag('notify', t('ui.Publish.notify'))}
         </Row>
         <Row id="account" name={t('ui.Publish.account', { name })} now={`${s.account ? t('ui.Publish.accountNow', { account: s.account }) : t('ui.Publish.accountNone')} · ${t('ui.Publish.signInKept')}`} said={said('account')}
-          also={<Act small icon="open_in_new" disabled={!!busy || !page.here} onClick={() => { void run('open', () => socialService.window(platform, 'open')); }} data-testid="publish-open-home">{t('ui.Publish.openStudio')}</Act>}>
+          also={<Act small icon="open_in_browser" disabled={!!busy || !page.here} onClick={() => { void run('open', () => socialService.window(platform, 'open')); }} data-testid="publish-open-home">{t('ui.Publish.openStudio')}</Act>}>
           <Box value={s.account} label={t('ui.Publish.accountName')} placeholder={t('ui.Publish.accountHint')} testid="publish-set-account" onDone={(account) => save({ account })} /></Row>
         <Row id="read" name={t('ui.Publish.howRead')} now={t('ui.Publish.howReadNote')} />
         <Row id="who" name={t('ui.Publish.whoPublishes')} now={t('ui.Publish.whoPublishesNote', { name })} />
       </div>
     </div>
+    </Fixed>
   );
 }
 
@@ -130,6 +140,7 @@ function Row({ id, name, now, said, also, start = false, children }: {
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(start);
+  const fixed = useContext(Fixed);
   const field = useRef<HTMLDivElement>(null);
   // to what is typed or chosen, never to a button that takes something away
   useEffect(() => { if (open) field.current?.querySelector<HTMLElement>('input, textarea, select, [aria-pressed="true"]')?.focus(); }, [open]);
@@ -139,7 +150,7 @@ function Row({ id, name, now, said, also, start = false, children }: {
       <div className="pb-now">{now}</div>
       <div className="lk-acts">
         {also}
-        {children && <Act small icon={open ? 'check' : 'edit'} aria-expanded={open} aria-label={`${t(open ? 'ui.Publish.done' : 'ui.Publish.change')}${t('ui.Bots.colon')}${name}`} onClick={() => setOpen(!open)} data-testid={`publish-change-${id}`}>{t(open ? 'ui.Publish.done' : 'ui.Publish.change')}</Act>}
+        {children && !fixed && <Act small icon={open ? 'check' : 'edit'} aria-expanded={open} aria-label={`${t(open ? 'ui.Publish.done' : 'ui.Publish.change')}${t('ui.Bots.colon')}${name}`} onClick={() => setOpen(!open)} data-testid={`publish-change-${id}`}>{t(open ? 'ui.Publish.done' : 'ui.Publish.change')}</Act>}
       </div>
       {(open || said) && <div className="pb-edit" ref={field}>{open && children}{said}</div>}
     </div>

@@ -13,7 +13,7 @@ import { Act, Go, Section, Tag } from '../../look';
 import { webUrl } from '../../inbox/parts';
 import { socialService, type Topic } from '../../../services/social';
 import { OpenLink, useBots } from '../kit';
-import { usePublish } from './api';
+import { useMake, usePublish } from './api';
 import { isRunning, nextWhen, openTopics } from './model';
 import { topicChatPrompt } from './prompts';
 import { lineName } from './words';
@@ -46,7 +46,7 @@ export function Topics() {
             ))}
           </div>
         )}
-        <Act small icon="add_comment" onClick={() => toChat(topicChatPrompt(t))} data-testid="publish-own-topic">{t('ui.Publish.ownTopic')}</Act>
+        <Act small icon="add" disabled={!page.here} onClick={() => toChat(topicChatPrompt(t))} data-testid="publish-own-topic">{t('ui.Publish.ownTopic')}</Act>
       </Section>
       <p className="bt-note">{t(all.length ? 'ui.Publish.topicsNote' : 'ui.Publish.noTopics')}</p>
       {all.length > 0 && (
@@ -64,6 +64,7 @@ function TopicRow({ topic: x, above, next }: { topic: Topic; above?: Topic; next
   const { t } = useTranslation();
   const { platform, page, run, busy } = usePublish();
   const { putAway } = useBots();
+  const make = useMake();
   const when = nextWhen(page);
   const at = page.settings?.at ?? '';
   // the one that is next goes to the first place, which may be out of sight: said
@@ -81,10 +82,10 @@ function TopicRow({ topic: x, above, next }: { topic: Topic; above?: Topic; next
       </div>
       {writing ? <Tag hue="run" icon="edit_note">{t('ui.Publish.beingWritten')}</Tag> : (
         <div className="pb-topic-acts">
-          {next ? <Tag hue={4} icon="event" data-testid="publish-topic-is-next">{t(`ui.Publish.next_${when}`, { at })}</Tag>
+          {next ? <Tag hue={4} icon="schedule" data-testid="publish-topic-is-next">{t(`ui.Publish.next_${when}`, { at })}</Tag>
             : <Act small icon="event" disabled={!!busy} onClick={() => change('next', { state: 'next' })} data-testid="publish-topic-next">{t(`ui.Publish.write_${when}`)}</Act>}
           <Act small icon="edit_note" disabled={!!busy || !page.here || isRunning(page.run)} data-testid="publish-topic-now"
-            onClick={() => { void run('make', () => socialService.make(platform, x.id), t('ui.Publish.startedWriting')); }}>{t('ui.Publish.writeNow')}</Act>
+            onClick={() => make(x.id)}>{t('ui.Publish.writeNow')}</Act>
           <Act small icon="close" disabled={!!busy} data-testid="publish-topic-drop" aria-label={t('ui.Publish.putAway', { title: x.title })} title={t('ui.Publish.topicDropped')}
             // the row below stands here at once: the second click of a double click is not for it
             onClick={(e) => { if (e.detail < 2) putAway({ ids: [x.id], bot: platform, write: () => socialService.topic(platform, x.id, { state: 'dropped' }), said: t('ui.Publish.topicDropped') }); }} />

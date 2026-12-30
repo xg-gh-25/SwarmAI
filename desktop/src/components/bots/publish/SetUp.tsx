@@ -32,6 +32,8 @@ function PublisherCard({ platform, onAdded }: { platform: string; onAdded: () =>
   latest.current = form;
   const [refused, setRefused] = useState<Refused>({});
   const [saved, setSaved] = useState(false);
+  // closed, not thrown away: what was filled in is there again
+  const [shut, setShut] = useState(false);
   const name = t(`ui.Bots.name_${platform}`);
   const [icon, hue] = markOf(platform, {});
   // the backend may not have it (an older one): then there is nothing to offer
@@ -59,16 +61,16 @@ function PublisherCard({ platform, onAdded }: { platform: string; onAdded: () =>
         </div>
         {saved ? null : q.data.set_up ? <><Tag icon="check" hue="good">{t('ui.BotDrafts.added')}</Tag><Act small icon="arrow_forward" onClick={onAdded}>{t('ui.Bots.goTo', { name })}</Act></>
           : !q.data.here ? <span className="bt-note">{t('ui.Publish.window_not_here')}</span>
-            : !form && <Act small main icon="add" onClick={() => setForm(emptySettings(i18n.language))} data-testid="publish-set-up">{t('ui.Publish.setUp')}</Act>}
+            : (!form || shut) && <Act small main icon="add" onClick={() => { setShut(false); if (!form) setForm(emptySettings(i18n.language)); }} data-testid="publish-set-up">{t('ui.Publish.setUp')}</Act>}
       </div>
-      {form && (
+      {form && !shut && (
         <div data-testid="publish-set-up-form">
           {/* what is typed while it is being sent would not be in it */}
           <fieldset className="min-w-0" disabled={busy === 'setup'}><Form value={form} set={(change) => { if (latest.current) setForm(latest.current = { ...latest.current, ...change }); }} refused={refused} /></fieldset>
           {elsewhere && <p className="bt-note" data-tone="error" role="alert" data-testid="publish-refused">{elsewhere[1]}</p>}
           <div className="lk-acts mt-4">
             <Act main icon="check" disabled={!!busy || !!missing?.length} onClick={() => { void submit(); }} data-testid="publish-set-up-save">{t('ui.Publish.setUpSave')}</Act>
-            <Act icon="close" onClick={() => { setForm(null); setRefused({}); }}>{t('ui.Publish.cancel')}</Act>
+            <Act icon="close" onClick={() => setShut(true)} data-testid="publish-set-up-close">{t('ui.Publish.cancel')}</Act>
             {missing?.length ? <span className="bt-note mt-0" data-testid="publish-missing">{missing.map((k) => t(k)).join(t('ui.Bots.comma'))}</span> : null}
           </div>
         </div>
@@ -78,7 +80,7 @@ function PublisherCard({ platform, onAdded }: { platform: string; onAdded: () =>
           <h3 className="bt-ask">{t('ui.Publish.signInOnce', { name })}</h3>
           <p className="pb-claim">{t('ui.Publish.signInOnceNote', { name })}</p>
           <div className="lk-acts mt-4">
-            <Act main icon="open_in_new" disabled={!!busy} onClick={() => { void signIn(); }} data-testid="publish-sign-in-open">{t('ui.Publish.signInOpen')}</Act>
+            <Act main icon="open_in_browser" disabled={!!busy} onClick={() => { void signIn(); }} data-testid="publish-sign-in-open">{t('ui.Publish.signInOpen')}</Act>
             <Act icon="schedule" onClick={onAdded} data-testid="publish-sign-in-later">{t('ui.Publish.signInLater')}</Act>
           </div>
         </article>
@@ -93,7 +95,7 @@ function Form({ value: s, set, refused }: { value: SocialSettings; set: (change:
   const said = (field: keyof SocialSettings) => refused[field] && <p className="bt-note" data-tone="error" role="alert" data-testid="publish-refused">{refused[field]}</p>;
   return (
     <Live value>
-      <Section title={t('ui.Publish.setAbout')} icon="lightbulb" hue={4} />
+      <Section title={t('ui.Publish.setAbout')} icon="route" hue={4} />
       <div className="lk-card lk-settings">
         <Setting name={t('ui.Publish.lines')} note={t('ui.Publish.linesNote')} below={<><Lines of={s.lines} onChange={(lines) => set({ lines })} />{said('lines')}</>} />
         <Setting name={t('ui.Publish.reader')} below={<><Box long value={s.reader} label={t('ui.Publish.reader')} placeholder={t('ui.Publish.readerHint')} testid="publish-set-reader" onDone={(reader) => set({ reader })} />{said('reader')}</>} />
@@ -103,7 +105,7 @@ function Form({ value: s, set, refused }: { value: SocialSettings; set: (change:
           <Switch on={s.use_signals} aria-label={t('ui.Publish.useSignals')} onClick={() => set({ use_signals: !s.use_signals })} data-testid="publish-set-use_signals" /></Setting>
         <Setting name={t('ui.Publish.language')} below={said('language')}><Language of={s.language} onChange={(language) => set({ language })} /></Setting>
       </div>
-      <Section title={t('ui.Publish.setNever')} icon="block" hue={4} />
+      <Section title={t('ui.Publish.setNever')} icon="fact_check" hue={4} />
       <div className="lk-card lk-settings">
         <Setting name={t('ui.Publish.banned')} below={<><Banned of={s.banned} onChange={(banned) => set({ banned })} />{said('banned')}</>} />
         <Setting name={t('ui.Publish.bar')} note={t('ui.Publish.barNow', { n: s.min_score })} below={said('min_score')}><Bar of={s.min_score} onChange={(min_score) => set({ min_score })} /></Setting>

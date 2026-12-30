@@ -2,24 +2,31 @@
 "Codes"): each code with the names of its params. The page has a sentence for each; the
 message to the person takes its sentence from ``say``.
 
-Public: ``PROBLEMS``, ``PERSON_PROBLEMS``, ``RUN_REASONS``, ``WINDOW_ERRORS``, ``FINDINGS``,
+Public: ``PROBLEMS``, ``PERSON_PROBLEMS``, ``REFUSALS``, ``RUN_REASONS``, ``WINDOW_ERRORS``, ``FINDINGS``,
 ``say``.
 """
 from __future__ import annotations
 
 from collections import defaultdict
 
-#: what stops an upload
+#: what stops an upload. ``card_too_long`` has ``n`` and ``max`` only when one text is over its own
+#: limit, not when the page as a whole is too full
 PROBLEMS: dict[str, tuple[str, ...]] = {
     "title_length": ("n", "min", "max"), "body_length": ("n", "min", "max"), "tags_count": ("n", "max"),
     "banned": ("word", "where", "card"), "link": (), "contact": (), "number_unsourced": ("number",),
-    "bad_source": ("ref",), "no_source": (), "card_invalid": ("card",), "card_too_long": ("card",),
+    "bad_source": ("ref",), "no_source": (), "card_invalid": ("card",), "card_too_long": ("card", "n", "max"),
     "glyph_missing": ("card",), "too_many_pages": ("n", "max"), "claim_used": ("title",), "no_pages": (),
 }
 #: the ones that also hold for a text the person typed: the platform's limits, what cannot
 #: be drawn, and the banned words. The others are only asked of what a model wrote
 PERSON_PROBLEMS = frozenset(PROBLEMS) - {
     "link", "contact", "number_unsourced", "bad_source", "no_source", "claim_used"}
+
+#: what a route refuses a change with, beside the codes of a card that cannot be drawn
+REFUSALS = (
+    "not_found", "invalid", "bad_source", "state", "uploading", "edited", "problems", "has_reads", "no_pages",
+    "claim_used", "too_many_topics", "busy", "not_here", "set_up", "not_set_up", "model_unreachable", "not_read",
+    "files_gone", "draw_failed", "runtime_missing")
 
 RUN_REASONS: dict[str, tuple[str, ...]] = {
     "score_low": ("score", "min", "why"), "check_failed": ("problems",), "no_material": (), "no_topic": (),

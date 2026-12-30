@@ -381,6 +381,7 @@ def _target(fmap: FeatureMap, target, features: list[Feature], sb: Sandbox,
     walks. An environment failure is a not_run result, never raised."""
     web = [f for f in features if f.spec]
     commands = [f for f in features if f.run]
+    sb.runtime = str(rt.folder) if rt is not None else ""
     try:
         sb.prepare(fmap, target)
     except SandboxError as exc:

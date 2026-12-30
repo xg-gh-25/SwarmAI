@@ -118,7 +118,10 @@ async def _run(store: Any, work: Path, *, topic_id: Optional[str],
     feed = await sources.signals(store, settings)
     topic, line = await _topic(store, work, settings, docs, feed, topic_id)
     await _io(store.set_run, topic_id=topic["id"])
-    await _io(store.update_topic, topic["id"], state="writing")
+    try:        # the person may have put it away while new topics were looked for
+        await _io(store.update_topic, topic["id"], unless=None if topic["state"] == "dropped" else "dropped", state="writing")
+    except Refused as exc:
+        raise _End("nothing", "no_topic") from exc
     given = await _folders("material", _material, store, work, lambda: sources.for_topic(store, docs, topic, line), topic, feed)
 
     await _io(store.set_run, step="writing")

@@ -243,6 +243,7 @@ def brief(store: Any, *, topic: Optional[dict], given: "list[dict]", feed: "list
         "learned": [s for f in store.findings() if f["state"] == "applied" and (s := _learned(f, names))],
         "limits": store.platform.limits(),
         "card_types": cards.SPEC,
+        "a_character": cards.COUNTED,
         "a_page_holds": cards.ROOM,
         "from_others": fence.preamble(),
         "signals": fenced(feed),

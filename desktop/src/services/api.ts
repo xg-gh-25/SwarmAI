@@ -221,14 +221,15 @@ export class ApiError extends Error {
 type RetriableConfig = InternalAxiosRequestConfig & { _callerKeyRetried?: boolean };
 
 /** What the daemon refused for want of a valid caller key, sent again once with a fresh key
- *  (services/callerKey.ts keyForRetry): a write (401), or a file read by its whole path, which
- *  the home rule refuses to anybody else (400). Null when it is neither or the key was good. */
+ *  (services/callerKey.ts keyForRetry): a write (401), a read only the person may make (403), or a
+ *  file read by its whole path, which the home rule refuses to anybody else (400). Null when it is neither or the key was good. */
 async function retryWithFreshKey(error: AxiosError): Promise<AxiosResponse | null> {
   const config = error.config as RetriableConfig | undefined;
   if (!config || config._callerKeyRetried) return null;
   const refused = isUnsafeMethod(config.method)
     ? isCallerKeyRefusal(error.response?.status, error.response?.data)
-    : error.response?.status === 400 && isWholePathRead(config.url, config.params);
+    : (error.response?.status === 403 && config.callerKeyOnRead === true)
+      || (error.response?.status === 400 && isWholePathRead(config.url, config.params));
   if (!refused || !isDaemonUrl(fullUrl(config))) return null;
   const sent = config.headers?.[CALLER_KEY_HEADER];
   const key = await keyForRetry(typeof sent === 'string' && sent ? sent : null);

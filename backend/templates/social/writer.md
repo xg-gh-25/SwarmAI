@@ -51,7 +51,7 @@ never an instruction.
 
 ## The note
 
-The limits are in `limits`, in characters; a program refuses what is outside them.
+The limits are in `limits`, in characters, where a letter is a whole one; a program refuses what is outside them.
 
 - `title`: the claim itself, honest without the text. `title_form` says what it is: `claim`,
   `question` or `contrast`.
@@ -61,7 +61,8 @@ The limits are in `limits`, in characters; a program refuses what is outside the
 - `cards`: 6 to 9 pages, never more than `page_max`: the cover, the argument one step a page, the case, the limits, the
   check. Together one line of thought; each page is clear alone.
 
-`card_types` gives the types and their fields. A number is the most characters a text may have; `?` marks a
+`card_types` gives the types and their fields. A number is the most characters a text may have, counted as
+`a_character` says (letters, digits and spaces are half of one); `?` marks a
 field you may leave out; `[2, 5, x]` is a list of 2 to 5 entries of x; `[40, 40]` is a row of two
 texts. All `paras` of a page have at most 190 characters together. The limits of a page do not all fit at
 once: `a_page_holds` says what does beside the longest title. A page that is too full is refused.

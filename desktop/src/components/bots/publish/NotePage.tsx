@@ -35,6 +35,7 @@ export function NotePage({ note: row, onBack }: { note: NoteRow; onBack: () => v
   const lang = i18n.language;
   const reads = readsOf([...(q.data?.reads ?? []), ...(row.last_read ? [row.last_read] : [])]);
   const last = reads[reads.length - 1];
+  const unsaid = last?.how === 'page' ? COLUMNS.filter((c) => last[c] == null) : [];
   const how = last && (readAtUpload(last, page.window) ? 'upload' : last.how);
   const next = page.findings.find((f) => f.about === 'note' && f.evidence.some((e) => e.note_id === row.id) && ['suggested', 'applied'].includes(f.state) && !gone.has(f.id));
   const comments = commentGroups((q.data?.comments ?? []).filter((c) => !gone.has(c.id)));
@@ -50,7 +51,7 @@ export function NotePage({ note: row, onBack }: { note: NoteRow; onBack: () => v
       <div className="pb-two">
         <div className="min-w-0">
           <section data-testid="publish-numbers">
-            <Section title={t('ui.Publish.numbers')} icon="bar_chart" hue={4} />
+            <Section title={t('ui.Publish.numbers')} icon="monitoring" hue={4} />
             <div className="lk-card">
               {last ? (
                 <div className="pb-scroll">
@@ -66,9 +67,10 @@ export function NotePage({ note: row, onBack }: { note: NoteRow; onBack: () => v
                   <b>{t('ui.Publish.notRead')}</b>
                   <p className="bt-note">{t('ui.Publish.noDataWhy')}</p>
                   {q.data && <div className="bt-acts"><Act small icon="undo" disabled={!!busy} data-testid="publish-take-back"
-                    onClick={() => { void run('back', () => socialService.setState(platform, row.id, 'ready')).then((ok) => { if (ok) hold('published', null); }); }}>{t('ui.Publish.takeBack')}</Act></div>}
+                    onClick={() => { void run('back', () => socialService.setState(platform, row.id, 'ready', row.state)).then((ok) => { if (ok) hold('published', null); }); }}>{t('ui.Publish.takeBack')}</Act></div>}
                 </div>
               )}
+              {unsaid.length > 0 && <p className="bt-note pb-unsaid" data-testid="publish-unsaid">{t('ui.Publish.unsaid', { names: unsaid.map((c) => t(`ui.Publish.n_${c}`)).join(t('ui.Bots.listSep')) })}</p>}
               <ReadIn note={row} said={last && (
                 <>
                   {t('ui.Publish.lastRead', { day: dayText(last.at, t, lang), time: clockTime(last.at) })}{t(`ui.Publish.readHow_${how}`)}
@@ -78,7 +80,7 @@ export function NotePage({ note: row, onBack }: { note: NoteRow; onBack: () => v
             </div>
           </section>
           <section className="bt-part" data-testid="publish-judgment">
-            <Section title={t('ui.Publish.judgment')} icon="psychology" hue={4} />
+            <Section title={t('ui.Publish.judgment')} icon="lightbulb" hue={4} />
             <div className="lk-card pb-next">
               <p>{row.judgment || t('ui.Publish.noJudgment')}</p>
               {next && <p data-testid="publish-next-change"><b>{t('ui.Publish.nextChange')}</b>{next.text}{next.state === 'applied' && <> <Tag hue="good" icon="check">{t('ui.Publish.finding_is_applied')}</Tag></>}</p>}
@@ -90,7 +92,7 @@ export function NotePage({ note: row, onBack }: { note: NoteRow; onBack: () => v
           </section>
         </div>
         <section data-testid="publish-note-comments">
-          <Section title={t('ui.Publish.itsComments')} icon="chat" hue={4} count={q.data ? comments.length : undefined} />
+          <Section title={t('ui.Publish.itsComments')} icon="forum" hue={4} count={q.data ? comments.length : undefined} />
           {comments.length > 0 ? <CommentRows zone={`comments-${row.id}`} groups={comments} ofNote /> : <p className="bt-note">{t('ui.Publish.noComments')}</p>}
         </section>
       </div>

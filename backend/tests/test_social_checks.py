@@ -52,7 +52,7 @@ def test_a_good_note_has_no_problem(store, note):
     ({"body": "太短"}, ("body_length", {"n": 2, "min": 120, "max": 1000})),
     ({"tags": list("abcdefghi")}, ("tags_count", {"n": 9, "max": 8})),
     ({"cards": []}, ("no_pages", {})),
-    ({"cards": [{**PAGE, "title": "长" * 27}]}, ("card_too_long", {"card": 1})),
+    ({"cards": [{**PAGE, "title": "长" * 27}]}, ("card_too_long", {"card": 1, "n": 27, "max": 26})),
     ({"cards": [COVER] * 19}, ("too_many_pages", {"n": 19, "max": 18}))])
 def test_the_platforms_limits_hold_for_everybody(store, note, change, expected):
     assert codes(store, {**note, **change}, by_person=True) == [expected]

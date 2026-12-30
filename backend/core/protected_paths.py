@@ -288,6 +288,8 @@ def runs_later_rules() -> list[str]:
     ws = _workspace()
     return [
         _dir(ws / "Services" / "swarm-jobs"),
+        # the publishing Bot: its settings are the person's words to every later writing session
+        _dir(ws / "Services" / "social"),
         _dir(ws / ".claude"),
         rule_path(ws / "Projects") + "/*/4-capabilities/**",
         rule_path(ws) + "/**/.git/**",

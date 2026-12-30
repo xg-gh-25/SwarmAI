@@ -121,7 +121,9 @@ replay them: run it once before you report the work done.
 
 Every command is an argv list, never a shell string. Placeholders: `{port.<service>}`,
 `{sandbox}`, `{checkout}`, `{state_dir}` (the current start state's own folder,
-`<sandbox>/state/<state>`; it expands in service argv, `env`, `ready` URLs and setup).
+`<sandbox>/state/<state>`; it expands in service argv, `env`, `ready` URLs and setup),
+`{runtime}` (the pinned Node, Playwright and Chromium the walks run on, for an app that drives a
+browser itself and cannot download one in a replay; empty where no spec runs).
 
 ### Start states
 

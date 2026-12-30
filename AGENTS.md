@@ -113,6 +113,8 @@ backend/
 │   ├── first_look.py          # A page's pictures looked at by a model that knows nothing else; kept by content.
 │   │                          #   turn_look (a chat turn's end), feature_map/look (after a replay), look_facts (what is shown)
 │   ├── canvas_page.py         # The scripts the Canvas adds to an HTML page (templates/canvas/)
+│   ├── social/                # The publishing Bot: notes and topics (store), writing (making), pages (cards),
+│   │                          #   the platform's window (window, driver/), numbers (read, screenshot), learning
 │   └── ...                    # code_intel, embedding, knowledge, memory, cultivation, evolution
 ├── database/sqlite.py         # SQLite + WAL + FTS5 + migrations
 ├── utils/file_lock.py         # Cross-platform flock (fcntl/msvcrt) — USE THIS, not raw fcntl

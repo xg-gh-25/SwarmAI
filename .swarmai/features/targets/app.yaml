@@ -34,8 +34,11 @@ services:
   - id: api
     # subprocess mode: no channel gateway, no scheduled jobs; NO_CLI_SWEEP: a throwaway
     # instance never sweeps the machine's claude processes (the new-user smoke test's settings)
-    argv: [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -m, uvicorn,
-           main:app, --host, 127.0.0.1, --port, "{port.api}"]
+    # serve.py is `uvicorn main:app` with the publishing Bot's platform and browser stood in for,
+    # so that no walk can open the real ones
+    argv: [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+           "{checkout}/.swarmai/features/fixtures/publish_bot/serve.py", --port, "{port.api}",
+           --platform, "http://127.0.0.1:{port.platform}"]
     ready: "http://127.0.0.1:{port.api}/health"
   - id: ui
     argv: [npx, vite, preview, --port, "{port.ui}", --strictPort, --host, 127.0.0.1]
@@ -49,6 +52,12 @@ services:
            "{checkout}/.swarmai/features/fixtures/busy_app/relay.py", --port, "{port.busy}",
            --to, "http://127.0.0.1:{port.api}"]
     ready: "http://127.0.0.1:{port.busy}/health"
+  # the platform the publishing Bot's window opens, and the person's hands in it
+  - id: platform
+    argv: [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+           "{checkout}/.swarmai/features/fixtures/publish_bot/stand_in.py", --port, "{port.platform}",
+           --profile, "{state_dir}/data/xiaohongshu-chrome"]
+    ready: "http://127.0.0.1:{port.platform}/new/home"
 base_url: "http://127.0.0.1:{port.ui}/"
 ready_timeout_s: 240
 env:
@@ -60,6 +69,10 @@ env:
   # read by the UI build and by specs that reset backend state
   VITE_API_URL: "http://127.0.0.1:{port.api}"
   BUSY_APP_URL: "http://127.0.0.1:{port.busy}"
+  PLATFORM_URL: "http://127.0.0.1:{port.platform}"
+  PUBLISH_MATERIAL: "{state_dir}/material"
+  # the app draws pages and opens its window with the walks' own browser: it can download none here
+  SWARM_FEATURE_MAP_RUNTIME: "{runtime}"
   # the model: every Bedrock call of the CLI and of the backend goes to the stand-in
   # (it is reached only in API-key mode, the `chat` state; elsewhere there is no key)
   ANTHROPIC_BEDROCK_BASE_URL: "http://127.0.0.1:{port.model}"
@@ -152,3 +165,26 @@ start_states:
       - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
          "{checkout}/.swarmai/features/fixtures/long_unit/seed.py"]
+  # signed in as in `chat`, with a folder of notes for the publishing Bot, which is not set up yet
+  # (fixtures/publish_bot/seed.py)
+  publish-new:
+    setup:
+      - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
+      - [curl, -sf, -X, POST, -H, "content-type: application/json", -d, '{"bearer_token": "fm-fake-token"}',
+         "http://127.0.0.1:{port.api}/api/system/bedrock-api-key"]
+      - [curl, -sf, -X, POST, -H, "content-type: application/json", -d, '{"method": "bedrock_api_key"}',
+         "http://127.0.0.1:{port.api}/api/system/auth-method"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/publish_bot/seed.py", "{state_dir}/material"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c, "import time; time.sleep(11)"]
+  # the same some days on: a post is out, one is finished, three topics wait
+  publish-later:
+    setup:
+      - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
+      - [curl, -sf, -X, POST, -H, "content-type: application/json", -d, '{"bearer_token": "fm-fake-token"}',
+         "http://127.0.0.1:{port.api}/api/system/bedrock-api-key"]
+      - [curl, -sf, -X, POST, -H, "content-type: application/json", -d, '{"method": "bedrock_api_key"}',
+         "http://127.0.0.1:{port.api}/api/system/auth-method"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/publish_bot/seed.py", "{state_dir}/material", --later]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c, "import time; time.sleep(11)"]

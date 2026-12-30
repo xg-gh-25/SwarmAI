@@ -3,11 +3,12 @@
  * when the next note is written, what stops an upload while the person types, which comments
  * say the same, how a number is written (docs/design/2026-12-29-publishing-bot.md).
  *
- * @exports mainOf, nextWhen, isRunning, needsWatching, textOf, tagsOf, problemsNow, commentGroups, openComments,
+ * @exports today, mainOf, nextWhen, isRunning, needsWatching, textOf, tagsOf, problemsNow, commentGroups, openComments,
  *   openTopics, numberText, rateText, readAtUpload, newestRead, readsOf, parseCount, parsePercent, newLineId,
  *   emptySettings, FIELDS
  */
 import { dayKey } from '../../inbox/parts';
+import { NUMBERS } from '../../../services/social';
 import type { Coded, Limits, Note, NoteRead, NoteRow, SocialComment, SocialPage, SocialRun, SocialSettings, Topic } from '../../../services/social';
 
 /** From this many finished notes on the timer writes no more (design, "How a note is made"). */
@@ -18,11 +19,11 @@ export type Main =
   | { kind: 'writing'; run: SocialRun }
   | { kind: 'nothing'; run: SocialRun | null };
 
-const today = (iso: string | null | undefined, now: Date) => !!iso && dayKey(iso) === dayKey(now.toISOString());
+export const today = (iso: string | null | undefined, now = new Date()) => !!iso && dayKey(iso) === dayKey(now.toISOString());
 const newest = (a: NoteRow, b: NoteRow) => Date.parse(b.made_at) - Date.parse(a.made_at);
 export const isRunning = (run: SocialRun | null): boolean => !!run && !run.ended_at && !run.result;
 /** It changes by itself: read again every few seconds. */
-export const needsWatching = (page: SocialPage | undefined) => !!page && (isRunning(page.run) || !!page.window?.open);
+export const needsWatching = (page: SocialPage | undefined) => !!page && (isRunning(page.run) || !!page.learning || !!page.window?.open || page.notes.some((n) => n.state === 'uploading'));
 
 /** The one card the page begins with: what the person has to do now, else what happened today.
  *  `picked`: a finished note they asked to see. */
@@ -30,12 +31,13 @@ export function mainOf(page: Pick<SocialPage, 'notes' | 'run'>, picked: string |
   const up = page.notes.find((n) => n.state === 'uploading');
   if (up) return { kind: 'window', note: up };
   const ready = page.notes.filter((n) => n.state === 'ready').sort(newest);
-  const note = ready.find((n) => n.id === picked) ?? ready[0];
+  const out = page.notes.find((n) => n.state === 'published' && today(n.published_at, now));
+  // one a day: once today's is out, another one waits until it is asked for or newly written
+  const note = ready.find((n) => n.id === picked) ?? ready.find((n) => !out || Date.parse(n.made_at) > Date.parse(out.published_at ?? ''));
   if (note) return { kind: 'note', note };
   if (page.run && isRunning(page.run)) return { kind: 'writing', run: page.run };
-  const out = page.notes.find((n) => n.state === 'published' && today(n.published_at, now));
   if (out) return { kind: 'published', note: out };
-  return { kind: 'nothing', run: today(page.run?.started_at, now) || page.run?.result === 'waiting' ? page.run : null };
+  return { kind: 'nothing', run: today(page.run?.started_at, now) ? page.run : null };
 }
 
 /** Whether today's hour ("12:00", the person's own clock) is still to come. */
@@ -132,10 +134,14 @@ export const readAtUpload = (r: NoteRead, w: SocialPage['window']) => {
 export const newestRead = (page: Pick<SocialPage, 'notes' | 'window'>): string | null =>
   [page.window?.last_read_at, ...page.notes.map((n) => n.last_read?.at)].reduce<string | null>((a, b) => (b && (!a || Date.parse(b) > Date.parse(a)) ? b : a), null);
 
-/** One read a day, the last one of it, in the order of the days. */
+/** One read a day, in the order of the days: the last one, and what it does not know from an earlier
+ *  one of that day (the numbers page gives some, a screenshot the others). */
 export function readsOf(reads: NoteRead[]): NoteRead[] {
   const byDay = new Map<number, NoteRead>();
-  for (const r of [...reads].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) byDay.set(r.day, r);
+  for (const r of [...reads].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+    const was = byDay.get(r.day);
+    byDay.set(r.day, was ? { ...r, ...Object.fromEntries(NUMBERS.filter((k) => r[k] == null).map((k) => [k, was[k]])) } : r);
+  }
   return [...byDay.values()].sort((a, b) => a.day - b.day);
 }
 

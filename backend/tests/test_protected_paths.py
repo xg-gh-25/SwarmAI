@@ -43,6 +43,7 @@ def test_runs_later_cover_job_definitions_skills_and_capabilities():
     ws = Path(get_swarmws())
     rules = pp.runs_later_rules()
     assert pp.rule_path(ws / "Services" / "swarm-jobs") + "/**" in rules
+    assert pp.rule_path(ws / "Services" / "social") + "/**" in rules, "the person's words to later writing sessions"
     assert pp.rule_path(ws / ".claude") + "/**" in rules
     assert pp.rule_path(ws / "Projects") + "/*/4-capabilities/**" in rules
 

@@ -892,3 +892,28 @@ features:
       - desktop/src/components/file-viewer/utils/rawFileUrl.ts
       - desktop/src/utils/uiCommands.ts
     spec: specs/canvas-file-elsewhere-u7cb.spec.ts
+  - id: bots-publish-first-post-k4rt
+    title: A publishing Bot is added, writes a post, and the person publishes it
+    reach: Click Bots in the left nav, then Add a Bot; set up Xiaohongshu with a subject and a folder of notes; press Write one now; change the title; put the post away and take it back; press Upload, choose the picture tab in the window, publish there and press It is published
+    expect: The post stands on the page with its drawn pages; a title that is too long stops the upload and says so; the window is filled in up to the press that is the person's, and closing it before loses nothing; the post is out only once the person says so; its numbers are read from the platform's own page, and what that page does not give is named
+    target: app
+    owns:
+      - backend/core/social/
+      - backend/routers/social.py
+      - backend/templates/social/
+      - desktop/src/components/bots/publish/
+      - desktop/src/services/social.ts
+      - .swarmai/features/fixtures/publish_bot/
+    spec: specs/bots-publish-first-post-k4rt.spec.ts
+  - id: bots-publish-days-on-v7mw
+    title: The person chooses what is written next, and numbers and comments come back into it
+    reach: Click Bots in the left nav, then Xiaohongshu some days after a post went out; choose another topic as the next, move one up, put one away and take it back; open the post, read its numbers from a screenshot, correct one and save; make a topic of a reader's question
+    expect: The chosen topic is first; the numbers stand with the day after publishing only once they were confirmed, and one that is not on the picture stays unknown; the question has a drafted reply and becomes the next topic
+    target: app
+    owns:
+      - backend/core/social/
+      - backend/routers/social.py
+      - desktop/src/components/bots/publish/
+      - desktop/src/services/social.ts
+      - .swarmai/features/fixtures/publish_bot/
+    spec: specs/bots-publish-days-on-v7mw.spec.ts

@@ -163,6 +163,12 @@ def test_a_source_keeps_its_id_only_with_its_folder(tmp_path):
     same = store.save_settings(settings(tmp_path / "material", sources=[source]))["sources"]
     moved = store.save_settings(settings(tmp_path / "material", sources=[{**source, "path": str(other)}]))["sources"]
     assert same == [source] and moved[0]["id"] != source["id"]
+    # its drive is not connected now: every other setting can still be changed, a new folder has to be there
+    (kept,) = store.settings()["sources"]
+    other.rmdir()
+    assert store.save_settings({**store.settings(), "at": "13:00"})["sources"] == [kept]
+    with pytest.raises(Invalid):
+        store.save_settings({**store.settings(), "sources": [{"path": str(other)}]})
 
 
 def test_pages_and_cards_change_together_also_over_a_crash(tmp_path, monkeypatch):

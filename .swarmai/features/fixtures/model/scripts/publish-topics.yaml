@@ -1,0 +1,11 @@
+# The publishing Bot's session that proposes topics: it reads its brief, then names two.
+when: "```topics-json"
+take: {brief: 'Read (/\S+/brief\.json) first', line: '"id": "(line-[0-9a-f]+)"', ref: '"ref": "([0-9a-f]+:soil\.md)"'}
+steps:
+  - tool_use: {name: Read, input: {file_path: "{brief}"}}
+  - text: |
+      Two topics.
+      ```topics-json
+      [{"line": "{line}", "title": "How much soil to change", "claim": "A third of it is enough.", "sources": ["{ref}"]},
+       {"line": "{line}", "title": "Why water runs past the roots", "claim": "Old soil packs down.", "sources": ["{ref}"]}]
+      ```

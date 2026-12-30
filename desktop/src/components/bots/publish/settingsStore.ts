@@ -35,6 +35,9 @@ export function useSettings(platform: string, stored: SocialSettings) {
   const { values, refused } = held ?? NONE;
   const settings: SocialSettings = { ...stored, ...values };
   const { queryKey } = overlayQuery.socialPage(platform);
+  const inForce = () => qc.getQueryData<SocialPage>(queryKey)?.settings ?? stored;
+  /** The settings at this moment, also for a write that comes after the page was left. */
+  const now = (): SocialSettings => ({ ...inForce(), ...heldNow()?.values });
   const update = (to: (now: Unsaved) => Unsaved) => {
     const next = to(heldNow() ?? NONE);
     // a refusal goes once nothing waits for it any more
@@ -46,8 +49,8 @@ export function useSettings(platform: string, stored: SocialSettings) {
     waiting.current += 1;
     line.current = line.current.then(async () => {
       // a field that was refused is not sent along: it would have this change refused too
-      const now = heldNow() ?? NONE;
-      const send: SocialSettings = { ...(qc.getQueryData<SocialPage>(queryKey)?.settings ?? stored), ...omit(now.values, Object.keys(now.refused)) };
+      const unsaved = heldNow() ?? NONE;
+      const send: SocialSettings = { ...inForce(), ...omit(unsaved.values, Object.keys(unsaved.refused)) };
       /** The fields that are still as they were sent; one changed since has a save of its own. */
       const same = (v: Unsaved, of: string[]) => of.filter((k) => JSON.stringify(v.values[k as Key]) === JSON.stringify(send[k as Key]));
       try {
@@ -66,7 +69,8 @@ export function useSettings(platform: string, stored: SocialSettings) {
       waiting.current -= 1;
       if (!waiting.current) await invalidateOverlay(qc, 'bots');
     });
+    return line.current;
   };
   const retry = (field: string) => (field in values ? () => save({ [field]: values[field as Key] }) : undefined);
-  return { settings, refused, save, retry };
+  return { settings, now, refused, save, retry };
 }

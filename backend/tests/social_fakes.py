@@ -102,6 +102,10 @@ class CardProblem(Exception):
         self.code, self.params = code, params
 
 
+class NotAPicture(ValueError):
+    pass
+
+
 class Parts:
     """The fakes, and what was asked of them."""
 
@@ -109,6 +113,7 @@ class Parts:
         self.made: list[tuple] = []
         self.drawn: list[list] = []
         self.opened: list[tuple] = []
+        self.left: list[tuple] = []
         self.checked: list[bool] = []
         self.result: dict = {"result": "ready"}
         self.problems: list[dict] = []
@@ -148,7 +153,10 @@ class Parts:
 
         async def front():
             self.opened.append(("front", None))
-        return SimpleNamespace(open=open_, front=front, state=lambda: {"open": False, "for": None})
+
+        async def leave(note_id):
+            self.left.append((note_id, store.note(note_id)["state"]))
+        return SimpleNamespace(open=open_, front=front, leave=leave, state=lambda: {"open": False, "for": None})
 
     async def from_pictures(self, platform, note, pictures):
         return {"found": {"views": len(pictures)}, "comments": []}
@@ -160,10 +168,11 @@ def install(monkeypatch) -> Parts:
         "making": SimpleNamespace(make=parts.make, redraw=parts.redraw),
         "checks": SimpleNamespace(problems=parts.check),
         "window": SimpleNamespace(of=parts.window_of),
-        "screenshot": SimpleNamespace(from_pictures=parts.from_pictures),
+        "screenshot": SimpleNamespace(from_pictures=parts.from_pictures, NotAPicture=NotAPicture),
         "read": SimpleNamespace(
             notes_from_payloads=lambda platform, payloads: parts.found,
             comments_from_payloads=lambda platform, payloads: parts.found_comments,
+            lists_nothing=lambda payloads: False,
             match=lambda notes, found: [(n["id"], f) for f in found for n in notes if n["title"] == f["title"]]),
     }.items():
         monkeypatch.setitem(sys.modules, f"core.social.{name}", fake)

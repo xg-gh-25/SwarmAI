@@ -133,7 +133,7 @@ describe('the one card, by state', () => {
     fireEvent.click(byId('publish-read-it'));
     await waitFor(() => expect(row.textContent).toContain('a third is enough'));
     fireEvent.click(byId('publish-still'));
-    await waitFor(() => expect(api.setState).toHaveBeenCalledWith('xiaohongshu', 'rej-1', 'ready'));
+    await waitFor(() => expect(api.setState).toHaveBeenCalledWith('xiaohongshu', 'rej-1', 'ready', 'rejected'));
     await waitFor(() => expect(byId('publish-make')).toBeEnabled());
     fireEvent.click(byId('publish-make'));      // "write it again" starts from its topic
     await waitFor(() => expect(api.make).toHaveBeenCalledWith('xiaohongshu', 'topic-9'));
@@ -188,10 +188,10 @@ describe('the one card, by state', () => {
   it('only the person says it is published, or not now', async () => {
     open({ ...only(uploading), window: window_('publish') });
     fireEvent.click(await screen.findByTestId('publish-later'));
-    await waitFor(() => expect(api.setState).toHaveBeenCalledWith('xiaohongshu', 'n-1', 'ready'));
+    await waitFor(() => expect(api.setState).toHaveBeenCalledWith('xiaohongshu', 'n-1', 'ready', 'uploading'));
     await waitFor(() => expect(byId('publish-done')).toBeEnabled());
     fireEvent.click(byId('publish-done'));
-    await waitFor(() => expect(api.setState).toHaveBeenLastCalledWith('xiaohongshu', 'n-1', 'published'));
+    await waitFor(() => expect(api.setState).toHaveBeenLastCalledWith('xiaohongshu', 'n-1', 'published', 'uploading'));
   });
 
   it.each([['closed_early', 'nothing is lost'], ['no_chrome', 'Install it']])('window error %s stands over the note', async (code, words) => {
@@ -206,6 +206,29 @@ describe('the one card, by state', () => {
     none('publish-window-error');
   });
 
+  it('that the window went away is said without a post when it held none, and not once the post is out', async () => {
+    open({ ...full(), window: window_(null, { for: 'read', note_id: null, error: { code: 'closed_early' } }) });
+    expect((await screen.findByTestId('publish-window-error')).textContent).toContain('before the numbers were read');
+    cleanup();
+    open({ ...only(note('n-1', { state: 'published', published_at: ago(0) })), window: window_(null, { error: { code: 'crashed' } }) });
+    await screen.findByTestId('publish-published');
+    none('publish-window-error');
+  });
+
+  it('while the numbers are read the page says so', async () => {
+    open(full({ window: window_('sign_in', { for: 'read', note_id: null, busy: true, steps: [{ id: 'sign_in', state: 'done' }] }) }));
+    expect((await screen.findByTestId('publish-window-busy')).textContent).toContain('Reading your numbers page');
+  });
+
+  it('the post being read stays when another one is finished', async () => {
+    const { qc } = open(only(note('n-1')));
+    expect(await screen.findByTestId('publish-note')).toHaveAttribute('data-item-id', 'n-1');
+    state = { ...state, notes: [note('n-2', { made_at: new Date(Date.now() + 1000).toISOString() }), ...state.notes] };
+    await act(async () => { await qc.invalidateQueries({ queryKey: overlayQuery.socialPage('xiaohongshu').queryKey }); });
+    expect(await screen.findByTestId('bot-rest-ready')).toBeTruthy();
+    expect(byId('publish-note')).toHaveAttribute('data-item-id', 'n-1');
+  });
+
   it('a page of numbers nobody can read offers the screenshot', async () => {
     open(full({ window: window_(null, { for: 'read', error: { code: 'page_changed' } }) }));
     expect((await screen.findByTestId('publish-unread')).textContent).toContain('no number was saved');
@@ -213,10 +236,58 @@ describe('the one card, by state', () => {
     expect(await screen.findByTestId('publish-screenshot')).toBeTruthy();
   });
 
-  it('where the service does not run, nothing can be started', async () => {
-    open({ ...only(note('n-1')), here: false });
+  it('where the service does not run, all of it is there to read and nothing can be changed', async () => {
+    open({ ...full(), here: false });
     expect(await screen.findByTestId('publish-not-here')).toBeTruthy();
-    expect(await screen.findByTestId('publish-upload')).toBeDisabled();
+    expect(await screen.findByTestId('publish-title')).toHaveAttribute('readonly');
+    for (const id of ['publish-upload', 'publish-drop', 'publish-done', 'publish-chat', 'publish-own-topic', 'publish-update', 'publish-comment-ignore', 'publish-comment-topic']) expect(byId(id), id).toBeDisabled();
+    for (const id of ['publish-topic-next', 'publish-topic-now', 'publish-topic-drop', 'publish-withdraw', 'publish-finding-yes']) screen.getAllByTestId(id).forEach((x) => expect(x, id).toBeDisabled());
+    expect(screen.queryByText('Working')).toBeNull();
+    cleanup();
+    open({ ...page(), here: false }, 'settings');
+    expect((await screen.findByTestId('publish-settings')).querySelectorAll('[data-testid^="publish-change-"], [data-testid="publish-add-line"]')).toHaveLength(0);
+    expect(byId('publish-not-here')).toBeTruthy();
+  });
+
+  it('a page\'s words that stop the upload are said with their page, and by how much one is too long', async () => {
+    open(only(note('n-1', { problems: [{ code: 'banned', params: { word: 'miracle', where: 'card', card: 3 } },
+      { code: 'card_too_long', params: { card: 2, n: 27, max: 26 } }, { code: 'card_too_long', params: { card: 4 } }] })));
+    expect([...(await screen.findByTestId('publish-problems')).querySelectorAll('li')].map((x) => said(x))).toEqual([
+      'A word you do not allow is in page 3: miracle', 'A text on page 2 is 27 long; 26 fit. A letter, a digit or a space counts as half', 'Page 4 has too many words to fit']);
+  });
+
+  it('a post that was asked for and did not come is said, also while another one is ready', async () => {
+    const asked = (over: object) => open({ ...only(note('n-1')), run: run({ by: 'person', result: 'nothing', reason: { code: 'no_material', params: {} }, ...over }) });
+    asked({});
+    expect((await screen.findByTestId('publish-run-failed')).textContent).toContain('No material to write from');
+    cleanup();
+    for (const over of [{ by: 'timer', reason: { code: 'three_waiting' } }, { result: 'failed', reason: { code: 'interrupted' }, started_at: ago(1), ended_at: ago(1) }]) {
+      asked(over);
+      await screen.findByTestId('publish-note');
+      none('publish-run-failed');
+      cleanup();
+    }
+    // tried again, it is the same topic; without the AI nothing "has started"
+    asked({ result: 'failed', topic_id: 'topic-7', reason: { code: 'interrupted' } });
+    api.make.mockResolvedValue({ ...run({ result: 'waiting' }) });
+    fireEvent.click(await screen.findByTestId('publish-run-failed-action'));
+    await waitFor(() => expect(api.make).toHaveBeenCalledWith('xiaohongshu', 'topic-7'));
+    expect((await screen.findByTestId('bots-toast')).textContent).toContain('Waiting for the AI service');
+    cleanup();
+    open(page({ run: run({ by: 'person', result: 'failed', topic_id: 'topic-7', reason: { code: 'interrupted' } }) }));
+    fireEvent.click(await screen.findByTestId('publish-make'));
+    await waitFor(() => expect(api.make).toHaveBeenCalledTimes(2));
+    expect(api.make.mock.calls[1][1]).toBe('topic-7');
+  });
+
+  it('the first run says that it installs what draws the pages', async () => {
+    open(page({ run: run({ step: 'material', ended_at: null, result: null, installing: true }) }));
+    expect((await screen.findByTestId('publish-installing')).textContent).toContain('some minutes, once');
+  });
+
+  it('a picture is asked for with the key of its note', async () => {
+    open(only(note('n-1')));
+    expect((await screen.findByTestId('publish-page')).getAttribute('src')).toMatch(/\/notes\/n-1\/pages\/1\?k=key-of-n-1&v=/);
   });
 
   it('a film plays in place of the pages', async () => {
@@ -255,6 +326,14 @@ describe('changing a note in place', () => {
     type('publish-title', 'Another title here');
     fireEvent.click(byId('publish-upload'));
     await waitFor(() => expect(order).toEqual(['edit', 'upload']));
+  });
+
+  it('a text too long to be sent says so', async () => {
+    open(only(note('n-1')));
+    api.edit.mockRejectedValue(new ApiError({ code: 'VALIDATION_FAILED', message: 'Invalid input data' } as never, 400));
+    await screen.findByTestId('publish-title');
+    change('publish-title', 'x'.repeat(300));
+    expect((await screen.findByTestId('publish-unsaved')).textContent).toContain('It is too long to be saved. Shorten it.');
   });
 
   it('what could not be saved is not uploaded, and stays', async () => {
@@ -392,6 +471,17 @@ describe('changing a note in place', () => {
     expect(api.upload).not.toHaveBeenCalled();
   });
 
+  it('put away for good, it stands at the end of the page and can be brought back', async () => {
+    open({ ...only(note('n-1')), run: run({ result: 'ready', note_ids: ['n-1'] }) });
+    api.setState.mockImplementation(async (_p: string, id: string, to: 'dropped') => { state = { ...state, notes: state.notes.map((n) => (n.id === id ? { ...n, state: to } : n)) }; });
+    fireEvent.click(await screen.findByTestId('publish-drop'));
+    await writeNow();
+    fireEvent.click(await screen.findByTestId('bot-rest-dropped'));
+    fireEvent.click(byId('bot-rest-list-dropped').querySelector('button')!);
+    expect(await screen.findByTestId('publish-bring-back')).toBeTruthy();
+    expect(byId('publish-nothing').textContent).toContain('You said no to today\'s post');
+  });
+
   it('put away can be taken back, and is written only when that is over', async () => {
     open(only(note('n-1')));
     fireEvent.click(await screen.findByTestId('publish-drop'));
@@ -402,7 +492,18 @@ describe('changing a note in place', () => {
     expect(api.setState).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByTestId('publish-drop'));
     await writeNow();
-    expect(api.setState).toHaveBeenCalledWith('xiaohongshu', 'n-1', 'dropped');
+    expect(api.setState).toHaveBeenCalledWith('xiaohongshu', 'n-1', 'dropped', 'ready');
+  });
+});
+
+describe('two posts are ready', () => {
+  it('the one that was put away comes back to the card, not under it', async () => {
+    open(only(note('n-1'), note('n-2', { made_at: new Date(Date.now() - 3600_000).toISOString() })));
+    expect(await screen.findByTestId('publish-note')).toHaveAttribute('data-item-id', 'n-1');
+    fireEvent.click(await screen.findByTestId('publish-drop'));
+    await waitFor(() => expect(byId('publish-note')).toHaveAttribute('data-item-id', 'n-2'));
+    fireEvent.click(byId('bots-undo'));
+    await waitFor(() => expect(byId('publish-note')).toHaveAttribute('data-item-id', 'n-1'));
   });
 });
 
@@ -494,6 +595,13 @@ describe('topics', () => {
     await waitFor(() => expect(rowOf('t-a').getByTestId('publish-topic-now')).toBeEnabled());
     fireEvent.click(rowOf('t-a').getByTestId('publish-topic-now'));
     await waitFor(() => expect(api.make).toHaveBeenCalledWith('xiaohongshu', 't-a'));
+  });
+
+  it('one a run put away says why', async () => {
+    open(page({ topics: [topic('t-1', { state: 'dropped', reason: { code: 'sources_dont_carry', params: { why: 'Only one trial.' } } })] }));
+    fireEvent.click(await screen.findByTestId('bot-rest-topics'));
+    fireEvent.click(screen.getByText('Topic t-1'));
+    expect((await screen.findByTestId('publish-topic-why')).textContent).toBe('The sources do not carry the point. Only one trial.');
   });
 
   it('put away with a way back', async () => {
@@ -648,6 +756,17 @@ describe('numbers', () => {
     none('publish-take-back');
   });
 
+  it('a comment read while its page is open gets its kind and draft', async () => {
+    const { qc } = open(full({ learning: true }));
+    notes['pub-1'] = { comments: [comment('c-9', { kind: null, draft: '' })] };
+    fireEvent.click(await rowOf('pub-1'));
+    await waitFor(() => expect(said(screen.getByTestId('publish-comment'))).toBe('Comment c-9Not answered'));
+    notes['pub-1'] = { comments: [comment('c-9')] };
+    state = { ...state, learning: false };
+    await act(async () => { await qc.invalidateQueries({ queryKey: overlayQuery.socialPage('xiaohongshu').queryKey }); });
+    await waitFor(() => expect(said(screen.getByTestId('publish-comment'))).toBe('Comment c-9QuestionNot answered'));
+  });
+
   it('numbers read from a picture are still there after Escape', async () => {
     open(full());
     fireEvent.click(await rowOf('pub-0'));
@@ -656,6 +775,31 @@ describe('numbers', () => {
     fireEvent.keyDown(byId('publish-n-views'), { key: 'Escape' });
     fireEvent.click(await rowOf('pub-0'));
     expect(byId('publish-n-views')).toHaveValue('77');
+  });
+
+  it('what the numbers page does not give is said, with the way to it', async () => {
+    const s = full();
+    open({ ...s, notes: s.notes.map((n) => (n.id === 'pub-1' ? { ...n, last_read: { ...n.last_read!, how: 'page', shown: null, cover_rate: null, follows: null } } : n)) });
+    fireEvent.click(await rowOf('pub-1'));
+    expect((await screen.findByTestId('publish-unsaid')).textContent).toContain('does not give Impressions, Cover click rate, New followers. A screenshot does');
+    cleanup();
+    open(full());
+    fireEvent.click(await rowOf('pub-1'));
+    await screen.findByTestId('publish-by-day');
+    none('publish-unsaid');
+  });
+
+  it('a second ask within minutes opens nothing, and says so', async () => {
+    open(full());
+    const read = (over: object) => ({ ...window_('sign_in', { for: 'read', last_read_at: ago(0, 3), steps: [{ id: 'sign_in', state: 'todo' }] }), ...over });
+    api.window.mockResolvedValueOnce(read({}));
+    await act(async () => { fireEvent.click(await screen.findByTestId('publish-update')); });
+    expect(screen.queryByText(/only minutes ago/)).toBeNull();
+    for (const over of [{ open: false, steps: [] }, { steps: [{ id: 'sign_in', state: 'done' }] }]) {
+      api.window.mockResolvedValueOnce(read(over));
+      await act(async () => { fireEvent.click(byId('publish-update')); });
+      expect(await screen.findByText(/only minutes ago/)).toBeTruthy();
+    }
   });
 
   it('totals nobody read are not shown', async () => {
@@ -745,7 +889,7 @@ describe('what is not for now', () => {
     await waitFor(() => expect(api.make).toHaveBeenCalledWith('xiaohongshu', 'topic-9'));
     await waitFor(() => expect(byId('publish-still')).toBeEnabled());
     fireEvent.click(byId('publish-still'));
-    await waitFor(() => expect(api.setState).toHaveBeenCalledWith('xiaohongshu', 'rej-1', 'ready'));
+    await waitFor(() => expect(api.setState).toHaveBeenCalledWith('xiaohongshu', 'rej-1', 'ready', 'rejected'));
   });
 
   it('another finished note waits there and comes up when asked for', async () => {
@@ -803,6 +947,33 @@ describe('settings', () => {
     await waitFor(() => expect(row.querySelector('.pb-now')!.textContent).toBe('Every day at 12:00'));
     fireEvent.click(byId('publish-set-enabled'));
     await waitFor(() => expect(row.querySelector('.pb-now')!.textContent).toBe('Not by itself, only when you ask for it'));
+  });
+
+  it('a removed subject can be taken back, and is written only when that is over', async () => {
+    open(page(), 'settings');
+    fireEvent.click(await screen.findByTestId('publish-change-line-soil'));
+    fireEvent.click(byId('publish-remove-line'));
+    none('publish-change-line-soil');
+    fireEvent.click(byId('bots-undo'));
+    fireEvent.click(await screen.findByTestId('publish-change-line-soil'));
+    expect(api.saveSettings).not.toHaveBeenCalled();
+    fireEvent.click(byId('publish-remove-line'));
+    await writeNow();
+    await waitFor(() => expect(api.saveSettings.mock.calls[0][1].lines.map((l: { id: string }) => l.id)).toEqual(['veg', 'year']));
+  });
+
+  it('a subject removed before these settings were left undoes no change made after', async () => {
+    open(page(), 'settings');
+    fireEvent.click(await screen.findByTestId('publish-change-line-soil'));
+    fireEvent.click(byId('publish-remove-line'));
+    fireEvent.click(byId('bots-gear'));
+    fireEvent.click(byId('bots-gear'));
+    fireEvent.click(await screen.findByTestId('publish-change-line-veg'));
+    change('publish-line-name', 'Greens');
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(1));
+    await writeNow();
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(2));
+    expect(api.saveSettings.mock.calls[1][1].lines.map((l: { id: string; name: string }) => l.id === 'veg' ? l.name : l.id)).toEqual(['Greens', 'year']);
   });
 
   it('a new line is stored once it has a name, with what was said of it before', async () => {
@@ -989,7 +1160,10 @@ describe('setting it up', () => {
     expect(byId('publish-missing').textContent).toBe('at least one subject is needed');
     type('publish-line-name-0', 'Balcony');
     none('publish-missing');
-    // a look elsewhere loses none of it
+    // nor does closing it, or a look elsewhere
+    fireEvent.click(byId('publish-set-up-close'));
+    none('publish-set-up-form');
+    fireEvent.click(byId('publish-set-up'));
     fireEvent.click(byId('bots-item-home'));
     fireEvent.click(byId('bots-item-add'));
     expect(await screen.findByTestId('publish-line-name-0')).toHaveValue('Balcony');

@@ -97,10 +97,10 @@ export function WindowCard({ note }: { note: NoteRow }) {
         </div>
       )}
       <div className="lk-acts mt-4">
-        <Act main={!HANDS_OFF.has(askOf(steps))} icon="open_in_new" disabled={!!busy} onClick={() => { void run('front', () => socialService.window(platform, 'front')); }} data-testid="publish-front">{t('ui.Publish.toFront')}</Act>
-        <Act icon="check" disabled={!!busy} onClick={() => { void run('published', () => socialService.setState(platform, note.id, 'published'), t('ui.Publish.markedPublished')); }} data-testid="publish-done">{t('ui.Publish.alreadyOut')}</Act>
+        <Act main={!HANDS_OFF.has(askOf(steps))} icon="open_in_browser" disabled={!!busy} onClick={() => { void run('front', () => socialService.window(platform, 'front')); }} data-testid="publish-front">{t('ui.Publish.toFront')}</Act>
+        <Act icon="check" disabled={!!busy} onClick={() => { void run('published', () => socialService.setState(platform, note.id, 'published', note.state), t('ui.Publish.markedPublished')); }} data-testid="publish-done">{t('ui.Publish.alreadyOut')}</Act>
         <span className="lk-gap" />
-        <Act icon="schedule" disabled={!!busy} onClick={() => { void run('later', () => socialService.setState(platform, note.id, 'ready')); }} data-testid="publish-later">{t('ui.Publish.notNow')}</Act>
+        <Act icon="close" disabled={!!busy} onClick={() => { void run('later', () => socialService.setState(platform, note.id, 'ready', note.state)); }} data-testid="publish-later">{t('ui.Publish.notNow')}</Act>
       </div>
       <p className="bt-note">{t('ui.Publish.windowNote')}</p>
     </article>
@@ -116,6 +116,7 @@ export function WritingCard({ run }: { run: SocialRun }) {
     <article className="lk-focus" data-hue={4} data-testid="publish-writing">
       <h3 className="bt-ask">{topic ? t('ui.Publish.writingTopic', { title: topic.title }) : t('ui.Publish.writingNow')}</h3>
       <Steps steps={RUN_STEPS.map((id, i) => ({ id, label: t(`ui.Publish.run_${id}`), state: at < 0 || i < at ? 'done' : i === at ? 'now' : 'todo' }))} />
+      {run.installing && <p className="bt-note" data-testid="publish-installing">{t('ui.Publish.installing')}</p>}
       <p className="bt-note">{t('ui.Publish.writingSince', { time: clockTime(run.started_at) })}</p>
     </article>
   );

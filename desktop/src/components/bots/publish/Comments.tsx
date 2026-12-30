@@ -6,7 +6,7 @@
  *
  * @exports Comments, CommentRows
  */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { copyToClipboard } from '../../../utils/clipboard';
@@ -29,7 +29,7 @@ export function Comments() {
   const groups = openComments(page.comments, gone);
   return groups.length > 0 && (
     <section className="bt-part" data-testid="publish-comments">
-      <Section title={t('ui.Publish.comments')} icon="chat" hue={4} count={groups.length} />
+      <Section title={t('ui.Publish.comments')} icon="forum" hue={4} count={groups.length} />
       <CommentRows zone="comment" groups={groups} />
     </section>
   );
@@ -53,7 +53,7 @@ export function CommentRows({ zone, groups, ofNote }: { zone: string; groups: Co
             all.length > 1 && t('ui.Publish.alike', { count: all.length - 1 })].filter(Boolean).join(' · ');
           return (
             <Open key={c.id} open={open === c.id} onToggle={() => hold(zone, open === c.id ? null : c.id)} data-testid="publish-comment" data-item-id={c.id}
-              row={<><span className="lk-say"><span className={open === c.id ? 'whitespace-pre-line' : 'lk-cut2'}>{c.text}</span><small className="lk-cut">{under}</small></span>
+              row={<><span className="lk-say"><span className={`${open === c.id ? 'whitespace-pre-line' : 'lk-cut2'}${ofNote ? '' : ' font-semibold'}`}>{c.text}</span><small className="lk-cut">{under}</small></span>
                 {ofNote && <Tag hue={c.state === 'open' ? 'soon' : undefined}>{t(`ui.Publish.comment_is_${c.state}`)}</Tag>}</>}>
               <Answer group={g} />
             </Open>
@@ -82,13 +82,18 @@ function Answer({ group: { first: c, all } }: { group: CommentGroup }) {
     if (el.scrollHeight) el.style.height = `${el.scrollHeight}px`;
   }, [text]);
   // kept until it is stored; beside the page's one action at a time, so that the press which
-  // leaves the box is still taken
-  const save = async () => {
+  // leaves the box is still taken, and one save after the other, so that the last one stands
+  const line = useRef(Promise.resolve());
+  const stored = useRef(c.draft);
+  useEffect(() => { stored.current = c.draft; }, [c.draft]);
+  const save = () => { line.current = line.current.then(once); return line.current; };
+  const once = async () => {
     const now = typedNow();
     if (now === null) return;
-    if (now === c.draft) { hold(null); return; }
+    if (now === stored.current) { hold(null); return; }
     try {
       await socialService.comment(platform, c.id, { draft: now });
+      stored.current = now;
       await invalidateOverlay(qc, 'bots');
       if (typedNow() === now) hold(null);
     } catch (e) {
@@ -111,18 +116,18 @@ function Answer({ group: { first: c, all } }: { group: CommentGroup }) {
       {(c.state === 'open' || c.draft) && (
         <div className="bt-paper pb-field" data-hue={4}>
           <div className="bt-paper-head"><label htmlFor={`draft-${c.id}`}>{t('ui.Bots.draft')}</label><span className="lk-gap" /><span className="pb-count">{t('ui.Publish.youPost', { name })}</span></div>
-          <textarea id={`draft-${c.id}`} ref={box} className="bt-draft" rows={2} maxLength={DRAFT_CHARS} readOnly={c.state !== 'open'} value={text} onChange={(e) => hold(e.target.value)} onBlur={() => { void save(); }} data-testid="publish-comment-draft" />
+          <textarea id={`draft-${c.id}`} ref={box} className="bt-draft" rows={2} maxLength={DRAFT_CHARS} readOnly={c.state !== 'open' || !page.here} value={text} onChange={(e) => hold(e.target.value)} onBlur={() => { void save(); }} data-testid="publish-comment-draft" />
         </div>
       )}
       {c.state === 'open' && (
         <div className="bt-acts">
           <Act small main icon="content_copy" disabled={!text.trim()} onClick={() => { void copy(); }} data-testid="publish-comment-copy">{t('ui.Publish.copyReply')}</Act>
-          <Act small icon="lightbulb" disabled={!!busy} data-testid="publish-comment-topic"
+          <Act small icon="post_add" disabled={!!busy} data-testid="publish-comment-topic"
             onClick={() => makeNext(c.id)}>{t('ui.Publish.makeTopic')}</Act>
-          <Act small icon="close" disabled={!!busy} onClick={() => close('ignored')} data-testid="publish-comment-ignore">{t('ui.Publish.noAnswer')}</Act>
+          <Act small icon="check" disabled={!!busy} onClick={() => close('ignored')} data-testid="publish-comment-ignore">{t('ui.Publish.noAnswer')}</Act>
           {copied && <>
-            <Act small icon="check" disabled={!!busy} onClick={() => close('answered')} data-testid="publish-comment-answered">{t('ui.Publish.answered')}</Act>
-            <Act small icon="open_in_new" disabled={!!busy || !page.here} onClick={() => { void run('open', () => socialService.window(platform, 'open')); }} data-testid="publish-comment-open">{t('ui.Publish.openHome')}</Act>
+            <Act small icon="done_all" disabled={!!busy} onClick={() => close('answered')} data-testid="publish-comment-answered">{t('ui.Publish.answered')}</Act>
+            <Act small icon="open_in_browser" disabled={!!busy || !page.here} onClick={() => { void run('open', () => socialService.window(platform, 'open')); }} data-testid="publish-comment-open">{t('ui.Publish.openHome')}</Act>
           </>}
         </div>
       )}

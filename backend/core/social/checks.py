@@ -8,7 +8,7 @@ so there is nothing to hold its numbers against.
 
 It reads files: call it on a worker thread.
 
-Public: ``problems``, ``taken_by``.
+Public: ``problems``, ``taken_by``, ``invites``.
 """
 from __future__ import annotations
 
@@ -30,9 +30,23 @@ _CONTACT = re.compile(r"(?<![a-z0-9._+-])[a-z0-9._+-]{1,64}@[a-z0-9-]{1,63}\.[a-
                       r"|(?<!\d)1[3-9]\d[ -]?\d{4}[ -]?\d{4}(?!\d)|\+\d{1,3}[ -]?\d{8,}"
                       r"|(?:(?:微信|weixin|wechat|(?<![a-z])vx|v信|qq|telegram|whatsapp)(?:号|群|\s?id)?\s?:|(?:微信|qq)[号群])"
                       r"\s?(?=[a-z]{0,40}[\d_])[a-z0-9_]{6,40}(?![a-z0-9_-])", re.I)
+#: what a drafted reply may not have beside those: a messenger and a word in Latin letters right
+#: after it, whatever it reads like, a name after an at sign, seven digits in a row that are no date
+_ACCOUNT = re.compile(r"(?:微信|薇信|威信|[加+]薇|v信|(?<![a-z])(?:weixin|wechat|wx|vx|qq|telegram|whatsapp))"
+                      r"[^a-z0-9。！？!?\n]{0,6}[a-z0-9][a-z0-9_-]{4,}"
+                      r"|(?<![a-z0-9])@[a-z0-9_]{3,}|(?:\d[ -]?){7,}", re.I)
+_YEARS = re.compile(r"(?<!\d)(?:19|20)\d\d ?- ?(?:(?:19|20)\d\d|\d\d?(?:-\d\d?)?)(?!\d)")
 _NUMBER = re.compile(r"\d[\d.,]*\d")
 _GROUPED = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
 _DATE = re.compile(r"(?:19|20)\d\d\.\d{1,2}(?:\.\d{1,2})?")
+
+
+def invites(text: str) -> bool:
+    """A link, contact details or a messenger's account: a reply drafted from a stranger's comment
+    is not offered with one, since the comment could have asked for it. Stricter than ``_CONTACT``
+    is with a post: a draft too many left empty costs the person one line to write."""
+    shown = _shown(text)
+    return bool(_LINK.search(shown) or _CONTACT.search(shown) or _ACCOUNT.search(_YEARS.sub(" ", shown)))
 
 
 def _shown(text: str) -> str:

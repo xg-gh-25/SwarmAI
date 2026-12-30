@@ -1,0 +1,15 @@
+# The session that writes a note. Its tag is longer than 12 letters and fits: letters count as half.
+when: "```note-json"
+take: {brief: 'Read (/\S+/brief\.json) first', ref: '"ref": "([0-9a-f]+:soil\.md)"'}
+steps:
+  - tool_use: {name: Read, input: {file_path: "{brief}"}}
+  - delay_ms: 20
+    text: |
+      The claim: a third of the soil is enough.
+      ```note-json
+      {"title": "Change only a third", "title_form": "claim", "tags": ["balcony", "soil", "pots", "tomatoes"], "sources": ["{ref}"],
+       "body": "Change a third of the soil each spring, not all of it.\n\nAfter a year soil packs down. The water runs off along the wall of the pot, and the roots stay dry.\n\nHow long does water take through yours?",
+       "cards": [{"type": "big", "tag": "Balcony vegetables", "lines": ["Change only", "a third"], "note": "Of the soil in a pot, each spring."},
+                 {"type": "number", "tag": "One summer", "a_label": "none changed", "a_num": "9", "a_note": "tomatoes", "b_label": "a third changed", "b_num": "14", "b_note": "tomatoes"},
+                 {"type": "text", "title": "Water has to get through", "paras": ["After a year soil packs down, and water runs off along the wall of the pot."]}]}
+      ```

@@ -1,8 +1,7 @@
 /** The page's rules without a page: the first card, when the next note is written, numbers
- *  that are not known, every code has its sentence in both languages. */
+ *  that are not known. (That every code has its sentence: backend tests/test_social_codes.py.) */
 import { describe, expect, it } from 'vitest';
-import { en, zh } from '../../../../i18n/locales';
-import { mainOf, nextWhen, openComments, parseCount, parsePercent, rateText, readsOf } from '../model';
+import { mainOf, needsWatching, nextWhen, openComments, parseCount, parsePercent, rateText, readsOf } from '../model';
 import { ago, comment, note, page, readsOfPub1, run, settings } from './fixtures';
 
 const noon = new Date(2026, 5, 10, 12);
@@ -19,10 +18,25 @@ describe('the first card', () => {
     expect(mainOf({ notes: [out], run: going }, null, noon).kind).toBe('writing');
     expect(mainOf({ notes: [out], run: null }, null, noon).kind).toBe('published');
   });
+  it('once today\'s is out, an older one waits until it is asked for; a newer one was asked for', () => {
+    const out = note('out', { state: 'published', published_at: at(10, 9) });
+    const waits = note('waits', { made_at: at(9, 12) });
+    expect(mainOf({ notes: [waits, out], run: null }, null, noon)).toMatchObject({ kind: 'published' });
+    expect(mainOf({ notes: [waits, out], run: null }, 'waits', noon)).toMatchObject({ kind: 'note', note: { id: 'waits' } });
+    expect(mainOf({ notes: [note('new', { made_at: at(10, 11) }), out], run: null }, null, noon)).toMatchObject({ kind: 'note', note: { id: 'new' } });
+  });
+  it('a run that waited overnight is given up: nothing promises that it goes on', () => {
+    expect(mainOf({ notes: [], run: run({ started_at: at(9, 12), result: 'waiting' }) }, null, noon)).toEqual({ kind: 'nothing', run: null });
+  });
   it('yesterday\'s post and yesterday\'s reason are not today\'s', () => {
     const s = { notes: [note('out', { state: 'published', published_at: at(9, 9) })], run: run({ started_at: at(9, 12), result: 'rejected' }) };
     expect(mainOf(s, null, noon)).toEqual({ kind: 'nothing', run: null });
   });
+});
+
+it('it is looked at again soon while something of it changes by itself', () => {
+  expect([page(), page({ learning: true }), page({ run: run({ ended_at: null, result: null }) })].map(needsWatching)).toEqual([false, true, true]);
+  expect(needsWatching(page({ notes: [note('up', { state: 'uploading' })] }))).toBe(true);
 });
 
 describe('when the next one is written', () => {
@@ -68,21 +82,8 @@ describe('numbers', () => {
     const again = { ...readsOfPub1[1], at: ago(1, 600), views: 1200 };
     expect(readsOf([again, ...readsOfPub1]).map((r) => [r.day, r.views])).toEqual([[1, 210], [2, 1200], [3, 2140]]);
   });
-});
-
-describe('every code of the design has a sentence', () => {
-  const CODES = {
-    problem: 'title_length body_length tags_count banned link contact number_unsourced bad_source no_source card_invalid card_too_long glyph_missing too_many_pages claim_used no_pages',
-    reason: 'score_low check_failed no_material no_topic sources_dont_carry bad_answer session_failed draw_failed runtime_missing interrupted has_note_today three_waiting',
-    window: 'no_chrome runtime_missing start_failed profile_in_use crashed page_changed closed_early not_here',
-    finds: 'better worse not_enough asked',
-    finding: 'not_enough asked',
-    metric: 'collects follows cover_rate', compared: 'collects follows cover_rate', value: 'collects follows cover_rate',
-    refused: 'busy state edited problems has_reads no_pages too_many_topics model_unreachable not_here uploading',
-  };
-  it.each([['en', en], ['zh', zh]])('%s', (_lang, all) => {
-    const words = (all as unknown as { ui: { Publish: Record<string, string> } }).ui.Publish;
-    const missing = Object.entries(CODES).flatMap(([k, list]) => list.split(' ').map((c) => `${k}_${c}`)).filter((k) => !words[k]);
-    expect(missing).toEqual([]);
+  it('what the numbers page does not give stays from a screenshot of the same day', () => {
+    const page = { ...readsOfPub1[2], at: ago(0), how: 'page' as const, shown: null, cover_rate: null, follows: null, views: 2200, likes: 0 };
+    expect(readsOf([...readsOfPub1, page])[2]).toMatchObject({ day: 3, how: 'page', views: 2200, likes: 0, shown: 17800, cover_rate: 0.12, follows: 21 });
   });
 });

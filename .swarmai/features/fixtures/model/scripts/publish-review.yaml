@@ -1,0 +1,15 @@
+# The session that reviews it: another title, a score above the bar.
+when: "```review-json"
+take: {brief: 'Read (/\S+/brief\.json) first', ref: '"ref": "([0-9a-f]+:soil\.md)"'}
+steps:
+  - tool_use: {name: Read, input: {file_path: "{brief}"}}
+  - text: |
+      Checked against the source.
+      ```review-json
+      {"score": 9, "reason": "True, and of use.", "changes": [{"what": "A calmer title", "why": "The source tells of one summer"}],
+       "note": {"title": "A third is enough", "title_form": "claim", "tags": ["balcony", "soil", "pots", "tomatoes"], "sources": ["{ref}"],
+        "body": "Change a third of the soil each spring, not all of it.\n\nAfter a year soil packs down. The water runs off along the wall of the pot, and the roots stay dry.\n\nHow long does water take through yours?",
+        "cards": [{"type": "big", "tag": "Balcony vegetables", "lines": ["A third", "is enough"], "note": "Of the soil in a pot, each spring."},
+                  {"type": "number", "tag": "One summer", "a_label": "none changed", "a_num": "9", "a_note": "tomatoes", "b_label": "a third changed", "b_num": "14", "b_note": "tomatoes"},
+                  {"type": "text", "title": "Water has to get through", "paras": ["After a year soil packs down, and water runs off along the wall of the pot."]}]}}
+      ```

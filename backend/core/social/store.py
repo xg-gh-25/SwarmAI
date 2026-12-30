@@ -21,7 +21,7 @@ pages go 30 days later), a topic's ``was`` (its state before it was written) and
 a comment's ``kind`` null until it was read.
 
 Public: ``Store``, ``StoreError``, ``NotFound``, ``Refused``, ``Invalid``, ``METRICS``,
-``now``, ``social_root``.
+``now``, ``social_root``, ``holds_social``.
 """
 from __future__ import annotations
 
@@ -114,6 +114,15 @@ def social_root(workspace: Optional[Path] = None) -> Path:
     return Path(workspace or get_swarmws()) / "Services" / "social"
 
 
+def holds_social(path: Path) -> bool:
+    """*path* is in the publishing Bots' folder, or is a folder that holds it: what a route for
+    any file of the workspace asks before it changes one, since the settings are read as the
+    person's words. Blocking."""
+    from utils.disk_spelling import fold
+    root, target = (Path(fold(str(p.resolve()))) for p in (social_root(), Path(path)))
+    return target == root or root in target.parents or target in root.parents
+
+
 def _new_id() -> str:
     return secrets.token_hex(6)
 
@@ -197,6 +206,12 @@ def _source(raw: Any, field: str, known: dict[str, dict]) -> dict:
     if "/" in pattern or "\\" in pattern:
         raise _bad(f"{field}.pattern", "the pattern is one for file names, such as *.md")
     folder = Path(os.path.expanduser(_str(raw.get("path"), f"{field}.path", 1000, 1)))
+    # the id stays only with its folder: a topic's sources name a file inside that one
+    sid = raw.get("id")
+    same = known.get(sid) if isinstance(sid, str) else None
+    if same and same["path"] == str(folder):
+        # not looked for again: a drive that is not connected now stops no other change
+        return {"id": sid, "path": str(folder), "pattern": pattern}
     try:
         there = folder.is_absolute() and folder.is_dir()
         wide = there and folder.resolve() in (Path(folder.anchor), Path.home().resolve())
@@ -206,11 +221,7 @@ def _source(raw: Any, field: str, known: dict[str, dict]) -> dict:
         raise _bad(f"{field}.path", "there is no such folder")
     if wide:
         raise _bad(f"{field}.path", "choose the folder that holds the material, not a whole disk or home folder")
-    # the id stays only with its folder: a topic's sources name a file inside that one
-    sid = raw.get("id")
-    same = known.get(sid) if isinstance(sid, str) else None
-    return {"id": sid if same and same["path"] == str(folder) else _new_id(),
-            "path": str(folder), "pattern": pattern}
+    return {"id": _new_id(), "path": str(folder), "pattern": pattern}
 
 
 def check_settings(raw: Any, old: dict) -> dict:
@@ -389,11 +400,13 @@ class Store:
                 _write(self.root / "topics.json", topics + new)
             return new
 
-    def update_topic(self, topic_id: str, **changes: Any) -> dict:
-        """Change a topic; its ``state`` as ``topics.put`` does."""
+    def update_topic(self, topic_id: str, *, unless: Optional[str] = None, **changes: Any) -> dict:
+        """Change a topic; its ``state`` as ``topics.put`` does. ``Refused`` when it is *unless*."""
         with _lock:
             topics = self.topics()
             topic = _find(topics, topic_id, "topic")
+            if topic["state"] == unless:
+                raise Refused("state", f"the topic is {unless}")
             state = changes.pop("state", None)
             topic.update({k: v for k, v in changes.items() if k != "id"})
             if state is not None:

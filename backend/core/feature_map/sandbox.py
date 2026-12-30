@@ -495,6 +495,7 @@ class Sandbox:
         self.state_dir: Path | None = None      # the current start state's folder
         self.logs: dict[str, str] = {}          # service id -> its log's name under logs/
         self.features: Path | None = None       # the sandbox copy of the feature folder
+        self.runtime = ""                       # the folder of the runtime the walks run on
         self._logs_fd: int | None = None        # logs/, opened before the folder was given away
         self._log_fds: dict[str, int] = {}      # log name -> its file, opened once
         self.person_key: str | None = None      # one random key per sandbox (__enter__)
@@ -799,10 +800,10 @@ class Sandbox:
         proc.fm_kill = lambda: self.user.kill(tag)       # type: ignore[attr-defined]
         return proc
 
-    # placeholders: {port.<service>}, {sandbox}, {checkout}, {state_dir}
+    # placeholders: {port.<service>}, {sandbox}, {checkout}, {state_dir}, {runtime}
     def expand(self, text: str, ports: Mapping[str, int] | None = None) -> str:
         out = (text.replace("{state_dir}", str(self.state_dir)).replace("{sandbox}", str(self.dir))
-               .replace("{checkout}", str(self.checkout)))
+               .replace("{checkout}", str(self.checkout)).replace("{runtime}", self.runtime))
         for sid, port in (self.ports if ports is None else ports).items():
             out = out.replace("{port." + sid + "}", str(port))
         return out

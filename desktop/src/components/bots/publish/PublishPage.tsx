@@ -11,7 +11,7 @@
  * @exports PublishPage
  */
 import './publish.css';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
@@ -20,11 +20,11 @@ import { OverlayError, OverlayLoading } from '../../layout/OverlayState';
 import { clockTime } from '../../inbox/parts';
 import { Act, Open, Section } from '../../look';
 import { pictureUrl, socialService, type NoteRow, type SocialRun, type Topic } from '../../../services/social';
-import { LineRow, OpenLink, PageHead, Quote, Rest, StopLine, useBots, type RestGroup } from '../kit';
-import { PublishContext, useDo, usePublish, type PublishApi } from './api';
+import { LineRow, Mark, OpenLink, PageHead, Quote, Rest, StopLine, useBots, type RestGroup } from '../kit';
+import { ELSEWHERE, PublishContext, useDo, useMake, usePublish, type PublishApi } from './api';
 import { Comments } from './Comments';
 import { Learned } from './Learned';
-import { isRunning, mainOf, needsWatching, nextWhen, openComments, openTopics, type Main } from './model';
+import { isRunning, mainOf, needsWatching, nextWhen, openComments, openTopics, today, type Main } from './model';
 import { NoteCard } from './NoteCard';
 import { NotePage } from './NotePage';
 import { Published, Totals } from './Published';
@@ -44,7 +44,7 @@ export function PublishPage({ platform }: { platform: string }) {
   const { run, busy } = useDo();
   // what was just put away is in no list and on no card
   const page = useMemo(() => q.data && { ...q.data, notes: q.data.notes.filter((n) => !gone.has(n.id)) }, [q.data, gone]);
-  const api = useMemo<PublishApi | null>(() => (page ? { platform, name: t(`ui.Bots.name_${platform}`), page, run, busy, openNote: (id) => pick('published', id) } : null),
+  const api = useMemo<PublishApi | null>(() => (page ? { platform, name: t(`ui.Bots.name_${platform}`), page, run, busy: busy ?? (page.here ? null : ELSEWHERE), openNote: (id) => pick('published', id) } : null),
     [platform, t, page, run, busy, pick]);
   if (!page || !api) {
     return q.isError ? <OverlayError testid="publish-load-error" message={t('ui.Publish.loadError')} onRetry={() => { void q.refetch(); }} /> : <OverlayLoading />;
@@ -60,17 +60,28 @@ export function PublishPage({ platform }: { platform: string }) {
 function Overview() {
   const { t } = useTranslation();
   const { platform, page, run, busy } = usePublish();
-  const { picked } = useBots();
+  const { picked, hold } = useBots();
   const main = mainOf(page, picked.ready);
+  // the post being read stays, whatever is finished meanwhile, until the page is left
+  const read = main.kind === 'note' ? main.note.id : null;
+  useEffect(() => { if (read) hold('ready', read); }, [read, hold]);
+  useEffect(() => () => hold('ready', null), [hold]);
+  const make = useMake();
   const { title, sub } = useHead(main);
   const e = page.window?.error;
-  // a page of numbers nobody understands is said where the numbers are; a window closed too
-  // early only while its note still waits
-  const said = e && e.code !== 'page_changed' && (e.code !== 'closed_early' || page.notes.some((x) => x.id === page.window?.note_id && x.state === 'ready')) ? e : null;
+  // a page of numbers nobody understands is said where the numbers are; that a window went away
+  // only while its note still waits, or when it held none
+  const went = e?.code === 'closed_early' || e?.code === 'crashed';
+  const alone = went && !page.window?.note_id;
+  const said = e && e.code !== 'page_changed' && (!went || alone || page.notes.some((x) => x.id === page.window?.note_id && x.state === 'ready')) ? e : null;
+  const opening = page.window?.open && page.window.busy && (page.window.for === 'read' || page.window.for === 'home') ? page.window.for : null;
   const signIn = page.window?.open && page.window.for !== 'upload' && page.window.steps.some((s) => s.id === 'sign_in' && s.state === 'now');
   // what today's review sent back stands right under the reason there is no post
   const sentBack = main.kind === 'nothing' ? page.notes.filter((x) => x.state === 'rejected' && main.run?.note_ids.includes(x.id)) : [];
-  const failed = main.kind === 'note' && page.run?.result === 'failed' ? page.run : null;
+  // beside another card a run of today that gave no note is said too: always when it broke or
+  // waits, else when the person had asked for it
+  const last = main.kind === 'nothing' || !today(page.run?.started_at) ? null : page.run;
+  const failed = last && (last.result === 'waiting' || last.result === 'failed' || (last.by === 'person' && (last.result === 'nothing' || last.result === 'rejected'))) ? last : null;
   return (
     <>
       <PageHead title={title} sub={sub} />
@@ -78,11 +89,13 @@ function Overview() {
       {!!page.set_aside?.length && <StopLine testid="publish-set-aside">{t('ui.Publish.setAside', { count: page.set_aside.length, names: page.set_aside.join(t('ui.Bots.listSep')) })}</StopLine>}
       {said && said.code !== 'not_here' && (
         <div className="bt-stop" data-tone={said.code === 'closed_early' ? 'warning' : 'error'} role="status" data-testid="publish-window-error" data-code={said.code}>
-          <span>{windowErrorText(said, t)}</span>{said.code === 'no_chrome' && <OpenLink small url={CHROME} label={t('ui.Publish.getChrome')} testid="publish-get-chrome" />}
+          <span>{alone ? t(`ui.Publish.window_gone_${page.window?.for === 'read' ? 'read' : 'home'}`) : windowErrorText(said, t)}</span>{said.code === 'no_chrome' && <OpenLink small url={CHROME} label={t('ui.Publish.getChrome')} testid="publish-get-chrome" />}
         </div>
       )}
       {signIn && <StopLine testid="publish-sign-in" action={t('ui.Publish.toFront')} onAction={() => { void run('front', () => socialService.window(platform, 'front')); }}>{t('ui.Publish.signInWaits')}</StopLine>}
-      {failed && <StopLine testid="publish-run-failed">{reasonText(failed.reason, t)}</StopLine>}
+      {opening && !signIn && <p className="bt-note" role="status" data-testid="publish-window-busy">{t(`ui.Publish.window_busy_${opening}`)}</p>}
+      {failed && <StopLine testid="publish-run-failed" action={failed.result === 'failed' && !busy ? t('ui.Bots.tryAgain') : undefined} onAction={() => make(failed.topic_id ?? undefined)}>
+        {failed.result === 'waiting' ? t('ui.Publish.nothing_waiting') : reasonText(failed.reason, t)}</StopLine>}
       {main.kind === 'note' && isRunning(page.run) && <StopLine testid="publish-also-writing">{t('ui.Publish.alsoWriting')}</StopLine>}
       <MainCard main={main} />
       {sentBack.length > 0 && <SentBack notes={sentBack} />}
@@ -92,7 +105,7 @@ function Overview() {
       <Topics />
       <Published />
       <NotNow shown={['note' in main ? main.note.id : '', ...sentBack.map((x) => x.id)]} />
-      {busy && <span className="sr-only" role="status">{t('ui.Publish.working')}</span>}
+      {busy && page.here && <span className="sr-only" role="status">{t('ui.Publish.working')}</span>}
     </>
   );
 }
@@ -156,9 +169,9 @@ function JustPublished({ note }: { note: NoteRow }) {
         <p className="bt-note">{t('ui.Publish.numbersLater')}</p>
         <NextUp />
         <div className="lk-acts mt-4">
-          <Act icon="open_in_new" disabled={!!busy || !page.here} onClick={() => { void run('open', () => socialService.window(platform, 'open')); }} data-testid="publish-open-home">{t('ui.Publish.openHome')}</Act>
+          <Act icon="open_in_browser" disabled={!!busy || !page.here} onClick={() => { void run('open', () => socialService.window(platform, 'open')); }} data-testid="publish-open-home">{t('ui.Publish.openHome')}</Act>
           <Act icon="bar_chart" onClick={() => openNote(note.id)}>{t('ui.Publish.itsNumbers')}</Act>
-          {!note.last_read && <Act icon="undo" disabled={!!busy} onClick={() => { void run('back', () => socialService.setState(platform, note.id, 'ready')); }} data-testid="publish-take-back">{t('ui.Publish.takeBack')}</Act>}
+          {!note.last_read && <Act icon="undo" disabled={!!busy} onClick={() => { void run('back', () => socialService.setState(platform, note.id, 'ready', note.state)); }} data-testid="publish-take-back">{t('ui.Publish.takeBack')}</Act>}
         </div>
       </div>
     </article>
@@ -169,20 +182,24 @@ function JustPublished({ note }: { note: NoteRow }) {
  *  broke, or its hour has not come. */
 function NothingToday({ last }: { last: SocialRun | null }) {
   const { t } = useTranslation();
-  const { platform, page, run, busy } = usePublish();
+  const { page, busy } = usePublish();
+  const make = useMake();
   const rejected = last?.result === 'rejected' ? page.notes.find((n) => last.note_ids.includes(n.id) && n.state === 'rejected') : undefined;
   const failed = last?.result === 'failed';
   const topics = openTopics(page.topics).length > 0;
   const { at = '', enabled } = page.settings ?? {};
   return (
-    <article className="lk-focus" data-hue={failed ? 'error' : 4} data-testid="publish-nothing" data-why={last?.reason?.code}>
+    <article className="lk-focus pb-nothing" data-hue={failed ? 'error' : 4} data-testid="publish-nothing" data-why={last?.reason?.code}>
+      <Mark icon={failed ? 'error' : rejected ? 'rate_review' : 'edit_note'} hue={4} />
+      <div>
       <h3 className="bt-ask">{t(`ui.Publish.nothing_${last?.result ?? 'none'}`, { defaultValue: t('ui.Publish.nothing_none') })}</h3>
       {last?.reason && last.result !== 'rejected' && <p className="pb-claim" data-testid="publish-reason">{reasonText(last.reason, t)}</p>}
       <p className="pb-claim" data-testid="publish-next-up">{enabled ? t(`ui.Publish.again_${nextWhen(page)}`, { at }) : t('ui.Publish.timerOff')}{topics && t('ui.Publish.orPick')}</p>
-      <div className="lk-acts mt-4">
+      </div>
+      <div className="lk-acts">
         {topics && <Act main={!failed} icon="lightbulb" onClick={toTopics} data-testid="publish-pick-topic">{t('ui.Publish.pickTopic')}</Act>}
-        <Act main={failed || !topics} icon="edit_note" disabled={!!busy || !page.here} data-testid="publish-make"
-          onClick={() => { void run('make', () => socialService.make(platform, rejected?.topic_id ?? undefined), t('ui.Publish.startedWriting')); }}>
+        <Act main={failed || !topics} icon={failed || rejected ? 'refresh' : 'edit_note'} disabled={!!busy || !page.here} data-testid="publish-make"
+          onClick={() => make((failed ? last?.topic_id : rejected?.topic_id) ?? undefined)}>
           {t(failed ? 'ui.Bots.tryAgain' : rejected ? 'ui.Publish.writeAgain' : 'ui.Publish.writeOne')}</Act>
       </div>
     </article>
@@ -193,11 +210,12 @@ function NothingToday({ last }: { last: SocialRun | null }) {
 function SentBack({ notes }: { notes: NoteRow[] }) {
   const { t } = useTranslation();
   const { picked, hold } = useBots();
-  const { platform, page, run, busy } = usePublish();
+  const { page, busy } = usePublish();
+  const back = useBack();
   const [read, setRead] = useState<string | null>(null);
   return (
     <section className="bt-part" data-testid="publish-sent-back">
-      <Section title={t('ui.Publish.restRejected')} icon="rule" hue={4} count={notes.length} />
+      <Section title={t('ui.Publish.restRejected')} icon="undo" hue={4} count={notes.length} />
       <div className="lk-card"><div className="lk-rows">
         {notes.map((n) => (
           <Open key={n.id} open={picked['sent-back'] === n.id} onToggle={() => hold('sent-back', picked['sent-back'] === n.id ? null : n.id)} data-item-id={n.id} data-testid="publish-sent-back-note"
@@ -205,13 +223,20 @@ function SentBack({ notes }: { notes: NoteRow[] }) {
             {read === n.id && <Read note={n} said />}
             <div className="bt-acts">
               <Act small icon="visibility" aria-expanded={read === n.id} onClick={() => setRead(read === n.id ? null : n.id)} data-testid="publish-read-it">{t('ui.Publish.lookAtIt')}</Act>
-              <Act small icon="publish" disabled={!!busy || !page.here} onClick={() => { void run('ready', () => socialService.setState(platform, n.id, 'ready'), t('ui.Publish.backReady')); }} data-testid="publish-still">{t('ui.Publish.stillPublish')}</Act>
+              <Act small icon="publish" disabled={!!busy || !page.here} onClick={() => back(n)} data-testid="publish-still">{t('ui.Publish.stillPublish')}</Act>
             </div>
           </Open>
         ))}
       </div></div>
     </section>
   );
+}
+/** A post taken back is the one shown then: what is said of it is so. */
+function useBack(): (n: NoteRow) => void {
+  const { t } = useTranslation();
+  const { platform, run } = usePublish();
+  const { pick } = useBots();
+  return (n) => { void run('ready', () => socialService.setState(platform, n.id, 'ready', n.state), t('ui.Publish.backReady')).then((ok) => { if (ok) pick('ready', n.id); }); };
 }
 const whyBack = (n: NoteRow, t: TFunction) => n.review.reason || n.problems.map((p) => problemText(p, t)).join(t('ui.Publish.semicolon'));
 
@@ -221,7 +246,8 @@ function NotNow({ shown }: { shown: string[] }) {
   const { platform, page, run, busy } = usePublish();
   const { pick, gone } = useBots();
   const of = (state: NoteRow['state']) => page.notes.filter((n) => n.state === state && !shown.includes(n.id)).sort((a, b) => Date.parse(b.made_at) - Date.parse(a.made_at));
-  const back = (id: string, said: string) => () => { void run('ready', () => socialService.setState(platform, id, 'ready'), said); };
+  const back = useBack();
+  const make = useMake();
   const list = (rows: NoteRow[], acts: (n: NoteRow) => React.ReactNode) => () => rows.map((n) => (
     <LineRow key={n.id} zone="publish-low" id={n.id} who={lineName(page, n.line)} what={n.title} when={dayText(n.made_at, t, i18n.language)}>
       <Read note={n} /><div className="bt-acts">{acts(n)}</div>
@@ -230,21 +256,22 @@ function NotNow({ shown }: { shown: string[] }) {
   const topics = page.topics.filter((x: Topic) => x.state === 'dropped' && !gone.has(x.id));
   const ready = of('ready');
   const groups: RestGroup[] = [
-    { key: 'ready', icon: 'draft', label: t('ui.Publish.restReady'), count: ready.length,
+    { key: 'ready', icon: 'inventory_2', label: t('ui.Publish.restReady'), count: ready.length,
       body: list(ready, (n) => <Act small main icon="visibility" onClick={() => pick('ready', n.id)} data-testid="publish-look">{t('ui.Publish.lookAtIt')}</Act>) },
-    { key: 'rejected', icon: 'rule', label: t('ui.Publish.restRejected'), count: of('rejected').length,
+    { key: 'rejected', icon: 'undo', label: t('ui.Publish.restRejected'), count: of('rejected').length,
       body: list(of('rejected'), (n) => (
         <>
-          <Act small icon="publish" disabled={!!busy || !page.here} onClick={back(n.id, t('ui.Publish.backReady'))} data-testid="publish-still">{t('ui.Publish.stillPublish')}</Act>
+          <Act small icon="publish" disabled={!!busy || !page.here} onClick={() => back(n)} data-testid="publish-still">{t('ui.Publish.stillPublish')}</Act>
           {n.topic_id && <Act small icon="edit_note" disabled={!!busy || !page.here || isRunning(page.run)} data-testid="publish-again"
-            onClick={() => { void run('make', () => socialService.make(platform, n.topic_id ?? undefined), t('ui.Publish.startedWriting')); }}>{t('ui.Publish.writeAgain')}</Act>}
+            onClick={() => make(n.topic_id ?? undefined)}>{t('ui.Publish.writeAgain')}</Act>}
         </>
       )) },
-    { key: 'dropped', icon: 'inventory_2', label: t('ui.Publish.restDropped'), count: of('dropped').length,
-      body: list(of('dropped'), (n) => <Act small icon="undo" disabled={!!busy} onClick={back(n.id, t('ui.Publish.backReady'))} data-testid="publish-bring-back">{t('ui.Publish.bringBack')}</Act>) },
+    { key: 'dropped', icon: 'block', label: t('ui.Publish.restDropped'), count: of('dropped').length,
+      body: list(of('dropped'), (n) => <Act small icon="undo" disabled={!!busy} onClick={() => back(n)} data-testid="publish-bring-back">{t('ui.Publish.bringBack')}</Act>) },
     { key: 'topics', icon: 'lightbulb', label: t('ui.Publish.restTopics'), count: topics.length, body: () => topics.map((x) => (
       <LineRow key={x.id} zone="publish-low" id={x.id} who={lineName(page, x.line)} what={x.title}>
         <p className="pb-claim">{x.question ?? x.claim}</p>
+        {x.reason && <p className="bt-note" data-testid="publish-topic-why">{reasonText(x.reason, t)}</p>}
         <div className="bt-acts"><Act small icon="undo" disabled={!!busy} onClick={() => { void run('topic-back', () => socialService.topic(platform, x.id, { state: 'open' })); }} data-testid="publish-topic-back">{t('ui.Publish.bringBack')}</Act></div>
       </LineRow>
     )) },

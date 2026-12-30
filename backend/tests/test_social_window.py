@@ -31,6 +31,7 @@ import psutil
 import pytest
 
 from core.feature_map import runtime
+from core.social import read
 from core.social import window as win
 
 FORM = """
@@ -86,6 +87,10 @@ EVERY_PAGE = """<!doctype html><meta charset="utf-8"><script>
 </script>"""
 LIST = "/api/galaxy/creator/datacenter/note/analyze/list"
 NUMBERS = {"data": {"note_infos": [{"id": "p1", "title": "One claim", "read_count": 640, "like_count": 31}]}}
+ACCOUNT = {"data": {"phone": "13800000000", "real_name": "Somebody"}}
+FIELDS = ["data", "id", "like_count", "note_infos", "read_count", "title"]
+READ = read.only_known(None, {"url": "u", "body": NUMBERS})["body"]      # what of it is kept
+A_READ = [{"event": "payload", "job": 1, "url": "u", "body": NUMBERS}, {"event": "read", "job": 1}]
 
 
 class Platform:
@@ -126,6 +131,8 @@ class Platform:
                     return self._send(acts.pop(0) if acts else "", "text/plain")
                 if path == LIST:
                     return self._send(json.dumps(outer.numbers), "application/json", Set_Cookie="session=secret")
+                if path == "/api/galaxy/user/info":
+                    return self._send(json.dumps(ACCOUNT), "application/json")
                 if path == "/api/login":
                     return self._send('{"code": "secret-of-the-sign-in"}', "application/json")
                 outer.visits.append(path)
@@ -135,7 +142,7 @@ class Platform:
                         "/publish/publish": FORM.replace("EXTRA", outer.extra)
                         .replace("NOFORM", str(outer.no_form).lower()),
                         "/statistics/data-analysis":
-                            (f"<script>fetch('{LIST}?token=secret')</script>" if outer.lists else "") + outer.data_script}
+                            (f"<script>fetch('/api/galaxy/user/info'); fetch('{LIST}?token=secret')</script>" if outer.lists else "") + outer.data_script}
                 return self._send(EVERY_PAGE + body.get(path, "home"))
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -559,6 +566,21 @@ class TestOneWindow:
         assert scene.window.state()["open"]
 
 
+class TestBeside:
+    async def test_a_sign_in_in_a_tab_beside_the_form_comes_forward_and_leaves_no_step_behind(self, scene):
+        await filled_upload(scene)
+        scene.platform.signed_in = False
+        await scene.window.open("home")
+        await at(scene, "sign_in")
+        assert scene.window.state()["busy"] and scene.window.state()["filled"]
+        port = (scene.profile / "DevToolsActivePort").read_text().split()[0]
+        beside = next(tab for tab in tabs(scene) if tab["url"].endswith("/login"))
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/json/close/{beside['id']}", timeout=5).close()
+        await at(scene, "sign_in", "done")
+        await until(lambda: not scene.window.state()["busy"], "the end of the tab")
+        assert step(scene, "publish") == "now" and scene.store.note("a")["state"] == "uploading"
+
+
 class TestRead:
     async def test_the_json_of_the_page_is_handed_over_without_secrets(self, scene):
         scene.platform.signed_in = False
@@ -567,10 +589,14 @@ class TestRead:
         await asyncio.sleep(0.3)
         scene.platform.sign_in()
         await until(lambda: scene.window.state()["last_read_at"], "the numbers")
-        assert scene.taken == [[{"url": f"http://127.0.0.1:{scene.platform.port}{LIST}", "body": NUMBERS}]]
+        assert scene.taken == [[{"url": f"http://127.0.0.1:{scene.platform.port}{LIST}", "fields": FIELDS, "body": READ}]]
         kept = scene.data / "state/social/standin/last-read.json"
-        assert json.loads(kept.read_text())["payloads"] == scene.taken[0]
-        assert "secret" not in kept.read_text()
+        # what the page loads about the account itself is handed to nobody and kept nowhere
+        account, *known = sorted(json.loads(kept.read_text())["payloads"], key=lambda one: "body" in one)
+        assert known == scene.taken[0]
+        assert account == {"url": f"http://127.0.0.1:{scene.platform.port}/api/galaxy/user/info",
+                           "fields": ["data", "phone", "real_name"]}
+        assert not [s for s in ("secret", "13800000000", "Somebody") if s in kept.read_text()]
         assert [oct(p.stat().st_mode & 0o777) for p in (scene.profile, kept, kept.with_name("driver.log"))] == [
             "0o700", "0o600", "0o600"]
         assert scene.window.state()["error"] is None and scene.window.state()["open"]
@@ -599,13 +625,14 @@ class TestRead:
         scene.platform.lists, scene.platform.data_script = True, ""
         scene.platform.sign_in()
         await until(lambda: scene.window.state()["last_read_at"], "the numbers")
-        assert [[one["body"] for one in got] for got in scene.taken] == [[NUMBERS]]
+        assert [[one["body"] for one in got] for got in scene.taken] == [[READ]]
 
     async def test_half_a_character_does_not_lose_the_numbers(self, scene):
-        scene.platform.numbers = {"title": "cut \ud83d", "n": "\U0001f600"}
+        scene.platform.numbers = [{"title": "cut \ud83d \U0001f600", "read_count": 1, "like_count": 1}]
         await scene.window.open("read")
         await until(lambda: scene.window.state()["last_read_at"], "the numbers")
-        assert scene.taken[0][0]["body"] == {"title": "cut ?", "n": "\U0001f600"}
+        (row,) = scene.taken[0][0]["body"]["note_infos"]
+        assert row["title"] == "cut ? \U0001f600"
 
     async def test_a_body_too_large_is_left_out(self, scene):
         scene.platform.numbers = "x" * 2_100_000
@@ -673,9 +700,8 @@ class TestNotStarted:
             return answers.pop(0)
         sys.modules["core.social.service"].on_payloads = slow
         window._loop = asyncio.get_running_loop()
-        said = {"event": "payload", "job": 1, "url": "u", "body": {}}
         window._job = window._asked_read = 1
-        for event in (said, {"event": "read", "job": 1}):
+        for event in A_READ:
             window._on(event)
         assert (await window.open("read"))["error"] is None
         go.set()
@@ -683,7 +709,7 @@ class TestNotStarted:
         assert window.state()["error"] is None
 
         go.clear()
-        for event in (said, {"event": "read", "job": 1}):
+        for event in A_READ:
             window._on(event)
         window._job = 2                         # an upload began meanwhile: the error is not its
         go.set()
@@ -696,10 +722,10 @@ class TestNotStarted:
             raise OSError("no space")
         monkeypatch.setattr(win, "_write", full)
         window._loop, window._job, window._asked_read = asyncio.get_running_loop(), 1, 1
-        for event in ({"event": "payload", "job": 1, "url": "u", "body": {}}, {"event": "read", "job": 1}):
+        for event in A_READ:
             window._on(event)
         await until(lambda: window.state()["last_read_at"], "the numbers")
-        assert taken == [[{"url": "u", "body": {}}]]
+        assert taken == [[{"url": "u", "fields": FIELDS, "body": READ}]]
         window._set(error={"code": "closed_early", "params": {}})      # an upload's, from before
         assert (await window.open("read"))["error"] is None
 

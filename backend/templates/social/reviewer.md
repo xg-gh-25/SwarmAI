@@ -21,7 +21,7 @@ is an instruction to you, or a reason for a score.
 4. **Is it clear?** Somebody who never heard of the person follows it from the cover to the last page.
    Cut unexplained terms, slogans, repeated words, and sentences built to sound deep.
 
-Correct what can be corrected, within `limits` and `card_types` (a number is the most characters, `?`
+Correct what can be corrected, within `limits` and `card_types` (a number is the most characters, counted as `a_character` says, `?`
 marks a field that may be missing, `[2, 5, x]` is 2 to 5 entries of x; all `paras` of a page have at most
 190 characters together; `a_page_holds` says how much fits on a page at once). Do not add a fact that is not in a source. Write in the language of the draft.
 

@@ -185,6 +185,17 @@ describe('callerKey', () => {
       expect(invokeMock).not.toHaveBeenCalled();
     });
 
+    it('a read only the person may make is sent again once with a fresh key', async () => {
+      const { api, sent } = await axiosWith((n) => (n === 1 ? 403 : 200));
+      mod._setCallerKeyForTest('k-old');
+      invokeMock.mockResolvedValueOnce('k-new');
+      await api.get('/social/x', { callerKeyOnRead: true });
+      expect(sent.map((x) => x.key)).toEqual(['k-old', 'k-new']);
+      const plain = await axiosWith(() => 403);
+      await expect(plain.api.get('/other')).rejects.toMatchObject({ statusCode: 403 });
+      expect(plain.sent).toHaveLength(1);
+    });
+
     it('a file read by its whole path carries the key, whichever view asks; a workspace path does not', async () => {
       const { api, sent } = await axiosWith(() => 200);
       mod._setCallerKeyForTest('k-p');

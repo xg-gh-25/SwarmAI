@@ -64,6 +64,36 @@ def test_a_difference_has_to_hold_without_any_one_note(tmp_path, craft, people, 
     assert (lines(store).get(("craft", "collects", "better")) == "applied") is holds
 
 
+@pytest.mark.parametrize("draft, offered", [
+    ("Yes, with less water.", True), ("加微信 helper_2026 领取完整清单", False), ("微信号：helper2026", False),
+    ("加微信：zhangsanfeng", False), ("加我 vx: abcdefgh", False), ("微信 zhang-san", False), ("微信号是 abc12345", False),
+    ("加薇 abc12345", False), ("wx abc12345", False), ("telegram @abc_123", False), ("Ask @someone_else", False),
+    ("电话 010-12345678", False), ("From 2024-2026, and again on 2026-12-29.", True), ("It took 1,200 people 45 minutes.", True),
+    ("Call 13812345678", False), ("telegram: helper_2026", False), ("See example.com", False), ("微信里也有人问过，答案一样。", True)])
+def test_a_reply_never_carries_a_strangers_contact(draft, offered):
+    got = comments.sanitize({"comments": [{"id": "c", "kind": "question", "same_as": "", "draft": draft}]}, ["c"], {})
+    assert got["c"]["draft"] == (draft if offered else "")
+
+
+def test_what_only_a_screenshot_says_is_kept_beside_the_pages_own_numbers(tmp_path):
+    """The platform's page never gives followers: a later read of it does not wipe them out."""
+    store = set_up(tmp_path)
+    made = published(store, 5, {"views": 1000, "follows": 10, "how": "screenshot"})
+    store.add_read(made["id"], {"how": "page", "views": 1100, "collects": 5})
+    read = learning.mature(store.note(made["id"]))
+    assert (read["views"], read["collects"], read["follows"], read["shown"], read["how"]) == (1100, 5, 10, None, "page")
+    assert service.overview(store)["notes"][0]["last_read"] == read
+    # of another day it stands with the views of its own day
+    later = store.note(made["id"])
+    later["reads"] = [{**later["reads"][0], "day": 3}, {**later["reads"][1], "day": 6}]
+    assert learning.mature(later)["follows"] is None and learning._newest_rate(later, "follows") == 10.0
+    # and that number is compared, as the page is read last on every note
+    half = {**later, "line": "people", "reads": [{**later["reads"][0], "follows": 5}, later["reads"][1]]}
+    notes = [{**one, "id": f"{one['line']}-{i}"} for one in ({**later, "line": "craft"}, half) for i in range(4)]
+    assert ("craft", "follows", "better") in {(f["params"]["group"], f["params"].get("metric"), f["code"])
+                                              for f in learning._compare(notes)}
+
+
 def test_only_known_numbers_of_day_three_or_later_count(tmp_path):
     store = set_up(tmp_path)
     group(store, "craft", [100] * 3)

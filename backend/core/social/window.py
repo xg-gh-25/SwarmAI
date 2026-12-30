@@ -13,12 +13,14 @@ what it shows (design docs/design/2026-12-29-publishing-bot.md, "The window").
   publish, else back to ``ready`` when the window ends. What the person said meanwhile wins.
 - **Never.** It presses no publish, closes no window of the person's, and only creates or uses
   the profile's folder.
-- **A read** passes the JSON the data page loaded to ``service.on_payloads`` and keeps it as
-  ``last-read.json`` (addresses without their query, no header, no cookie), at most one in
-  ``READ_EVERY_S``. An upload reads first when a published note is there to have numbers.
+- **A read** passes the notes and comments in what the data page loaded to
+  ``service.on_payloads`` and keeps them as ``last-read.json`` (addresses without their query, no
+  header, no cookie), at most one in ``READ_EVERY_S``. Of any other answer, which may be about the
+  account itself, only the address and the names of its fields are kept (``read.only_known``).
+  An upload reads first when a published note is there to have numbers.
 
-A failure is in ``state()["error"]``. ``open`` raises only ``Busy`` and what the store raises
-for a note that cannot be uploaded.
+A failure is in ``state()["error"]``. ``open`` raises only ``Busy``, what the store raises for a
+note that cannot be uploaded, and ``FileNotFoundError`` for one whose files are gone.
 
 Public: ``Window``, ``Busy``, ``of``, ``find_chrome``.
 """
@@ -39,6 +41,7 @@ from typing import Any, Optional
 
 from core import process_group
 from core.executors import run_in
+from core.social import read
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +64,8 @@ _ENV = frozenset((
 
 class Busy(Exception):
     """A step of the window runs, or a filled note waits for its publish."""
+
+    code = "busy"
 
 
 class _Failed(Exception):
@@ -133,7 +138,8 @@ class Window:
     # ── for the routes ────────────────────────────────────────────────────
 
     def state(self) -> dict:
-        return copy.deepcopy(self._state)
+        """``busy``: a step of it runs (the numbers are being read, a page opens, a form is filled)."""
+        return {**copy.deepcopy(self._state), "busy": self._busy}
 
     async def open(self, for_: str, note_id: Optional[str] = None) -> dict:
         """Open the window for *for_* (``upload``, ``read``, ``home``), or use the open one."""
@@ -330,10 +336,12 @@ class Window:
                 self._closed = True
             elif kind == "done" and job == self._job:
                 self._busy = False
+                if job != self._main and self._main:    # a tab beside the form, closed at its sign-in or done
+                    self._step("sign_in", "done")
             elif kind == "payload" and job == self._job:
                 # half of a character, cut by the platform, could be stored nowhere
                 body = json.dumps(said["body"], ensure_ascii=False).encode("utf-8", "replace")
-                self._payloads.append({"url": said["url"], "body": json.loads(body)})
+                self._payloads.append(read.only_known(self._platform, {"url": said["url"], "body": json.loads(body)}))
             elif kind == "read" and job == self._job:
                 self._hand_over()
             elif kind == "error" and job == self._main:
@@ -389,8 +397,9 @@ class Window:
         payloads, self._payloads = self._payloads, []
         at, job = _now(), self._job
         self._keep_reads(tried_at=at, failed=None)
-        if payloads:
-            asyncio.run_coroutine_threadsafe(self._deliver(payloads, at, job), self._loop)
+        known = [one for one in payloads if "body" in one]
+        if known:
+            asyncio.run_coroutine_threadsafe(self._deliver(known, at, job), self._loop)
         else:
             self._delivered(at, job, "page_changed")
         try:

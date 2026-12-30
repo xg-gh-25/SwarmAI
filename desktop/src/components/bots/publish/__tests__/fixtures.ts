@@ -33,7 +33,7 @@ export function note(id: string, over: Partial<NoteRow> = {}, lang: Lang = 'en')
       { what: s('去掉「所有植物都适用」', 'Took out "works for every plant"'), why: s('材料里只试过番茄和辣椒', 'The notes only cover tomatoes and peppers') },
       { what: s('把「翻倍」改成「从 9 颗到 14 颗」', 'Changed "twice as many" to "from 9 to 14"'), why: s('原文是这两个数', 'These are the numbers in the source') }] },
     form: { cover: 'big', title: 'question' }, problems: [], made_at: earlier(), published_at: null, published_by: null,
-    judgment: null, edited_at: null, last_read: null, ...over };
+    judgment: null, edited_at: null, last_read: null, media: `key-of-${id}`, ...over };
 }
 export const BODY = {
   zh: '不用每年全换。我记了一年，换掉三分之一就够了。\n\n第一盆整盆换新土，第二盆只换上面三分之一，第三盆不动。到八月，第一盆结了 14 颗番茄，第二盆 13 颗，第三盆 9 颗。\n\n差别不在土有多新，在水能不能下得去。用了一年的土会板结，浇下去的水从盆边流走，根喝不到。\n\n所以我现在的做法是：春天挖掉上面三分之一，剩下的捏碎，掺一把粗砂，再补新土。\n\n只试过番茄和辣椒，叶菜可能不一样。\n\n你家的盆，浇水以后多久才从底下流出来？',

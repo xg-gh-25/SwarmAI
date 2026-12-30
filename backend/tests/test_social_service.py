@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 
 from core.bots import dm, model_gate
 from core.caller_identity import Caller
-from core.social import learning, service, store as store_module
+from core.social import learning, service, store as store_module, window as window_part
 from core.social.store import Refused
 from tests import social_fakes as fakes
 from tests.caller_helpers import AGENT, JOB, NONE, PERSON, SYSTEM, with_caller
@@ -347,6 +347,42 @@ def test_every_route_has_its_caller_rule():
     assert changes == named
 
 
+def test_only_the_person_and_their_chat_read(store, client):
+    made = note(store)
+    store.swap_pages(made["id"], fakes.draw(store.work_dir / "d", 1), cards=made["cards"])
+    reads = [API, f"{API}/notes/{made['id']}", f"{API}/notes/{made['id']}/pages/1", f"{API}/notes/{made['id']}/film"]
+    for caller in (JOB, STRANGER, SYSTEM, NONE):
+        client.holder["caller"] = caller
+        assert [client.get(path).status_code for path in reads] == [403] * 4, caller
+    assert client.get("/api/bots/roster").json()["bots"][0]["id"] == PLATFORM, "its row says no word of a draft"
+    for caller in (AGENT, PERSON):
+        client.holder["caller"] = caller
+        assert [client.get(path).status_code for path in reads] == [200, 200, 200, 404]
+    # a browser loads a picture without a caller key: its address opens this note's, no other's
+    key, other = client.get(API).json()["notes"][0]["media"], note(store)["id"]
+    assert client.get(reads[1]).json()["media"] == key
+    client.holder["caller"] = NONE
+    assert client.get(reads[2], params={"k": key}).status_code == 200
+    for path, k in ((reads[2], "x"), (reads[1], key), (API, key), (f"{API}/notes/{other}/pages/1", key)):
+        assert client.get(path, params={"k": k}).status_code == 403, path
+
+
+def test_where_the_bot_does_not_run_nothing_is_changed(store, client, parts, monkeypatch):
+    ids = everything(store)
+    before = {p: p.read_bytes() for p in store.root.rglob("*") if p.is_file()}
+    monkeypatch.setattr(service, "_here", set())
+    for method, path in PERSON_ONLY + CHAT:
+        got = client.request(method, API + path.format(**ids), json=BODIES.get(path, {}))
+        assert (got.status_code, got.json()["detail"]["code"]) == (409, "not_here"), path
+    assert {p: p.read_bytes() for p in store.root.rglob("*") if p.is_file()} == before
+    # it runs here and still tidies: the page does not say it runs elsewhere
+    monkeypatch.setattr(service, "_timers", {PLATFORM: None})
+    assert client.get(API).json()["here"] is True
+    assert client.post(f"{API}/make").json()["detail"]["code"] == "busy"
+    client.holder["caller"] = NONE
+    assert client.post(f"{API}/make").status_code == 403, "who asks comes first"
+
+
 def everything(store):
     made = published(store, 4)["id"]
     store.add_comments(made, [{"text": "why?"}])
@@ -438,7 +474,6 @@ def test_new_cards_are_drawn_and_a_bad_one_changes_nothing(store, client, parts,
 def test_the_picture_and_its_etag(store, client, parts):
     made = note(store)["id"]
     client.put(f"{API}/notes/{made}", json={"cards": [{}, {}], "edited_at": None})
-    client.holder["caller"] = NONE
     got = client.get(f"{API}/notes/{made}/pages/2")
     assert got.content == b"\x89PNG 2" and got.headers["cache-control"].startswith("private")
     assert client.get(f"{API}/notes/{made}/pages/2", headers={"If-None-Match": got.headers["etag"]}).status_code == 304
@@ -493,7 +528,8 @@ def test_what_is_not_known_is_null_in_the_totals(store, client):
     assert got["totals"] == {"days": 30, "notes": 3, "views": 15, "likes": 5, "collects": None, "comments": None,
                              "follows": None}
     row = next(n for n in got["notes"] if n["id"] == made)
-    assert row["last_read"]["likes"] == 3 and row["last_read"]["views"] is None and not {"body", "cards", "reads"} & set(row)
+    assert row["last_read"]["likes"] == 3 and row["last_read"]["views"] == 5, "what the page said that day stays"
+    assert not {"body", "cards", "reads"} & set(row)
 
 
 def test_the_overview_before_and_after_the_setup(tmp_path, client, store, monkeypatch):
@@ -534,7 +570,80 @@ def test_an_upload_needs_a_ready_note_without_problems(store, client, parts):
     assert client.post(f"{API}/notes/{made}/upload").status_code == 200 and parts.opened == [("upload", made)]
     store.update_note(made, state="uploading")
     assert client.post(f"{API}/notes/{made}/upload").json()["detail"]["code"] == "uploading"
+    # what the person decides is stored before the window hears of it: it fills in nothing more
     assert client.post(f"{API}/notes/{made}/state", json={"to": "ready"}).json()["state"] == "ready"
+    store.update_note(made, state="uploading")
+    client.post(f"{API}/notes/{made}/state", json={"to": "published"})
+    client.post(f"{API}/notes/{made}/state", json={"to": "ready"})
+    assert parts.left == [(made, "ready"), (made, "published")]
+
+
+def test_a_click_on_an_old_page_takes_no_published_post_back(store, client):
+    made = note(store, "uploading")["id"]
+    store.update_note(made, state="published")
+    late = client.post(f"{API}/notes/{made}/state", json={"to": "ready", "seen": "uploading"})
+    assert (late.status_code, late.json()["detail"]["code"]) == (409, "state") and store.note(made)["state"] == "published"
+    assert client.post(f"{API}/notes/{made}/state", json={"to": "ready", "seen": "published"}).status_code == 200
+    # the window closed meanwhile: "I published it" means the same as before
+    assert client.post(f"{API}/notes/{made}/state", json={"to": "published", "seen": "uploading"}).json()["state"] == "published"
+
+
+def test_the_general_file_routes_are_no_way_around(store, monkeypatch):
+    from middleware.error_handler import caller_refused_handler
+    from core.caller_identity import CallerRefused
+    from routers import workspace_api
+    note(store)
+
+    async def root():
+        return str(store.workspace)
+    monkeypatch.setattr(workspace_api, "_get_workspace_path", root)
+    app = FastAPI()
+    app.include_router(workspace_api.router, prefix="/api")
+    holder = with_caller(app)
+    app.add_exception_handler(CallerRefused, caller_refused_handler)
+    c = TestClient(app)
+    path = f"Services/social/{PLATFORM}/settings.json"
+    before = (store.root / "settings.json").read_bytes()
+    for caller in (NONE, JOB, STRANGER, AGENT):
+        holder["caller"] = caller
+        assert c.put("/api/workspace/file", params={"path": path}, json={"content": "{}"}).status_code == 403, caller
+        for other in ("Services", "Services/social", path):
+            assert c.post("/api/workspace/trash", json={"path": other}).status_code == 403, (caller, other)
+    assert (store.root / "settings.json").read_bytes() == before
+
+
+def test_the_key_of_a_picture_is_in_no_log():
+    import logging
+
+    from routers.social import _NoKey
+    line = logging.LogRecord("uvicorn.access", 20, "", 0, "%s %s %s %s %d",
+                             ("1.1.1.1:1", "GET", f"{API}/notes/n/pages/1?k=secret&v=2", "1.1", 200), None)
+    assert _NoKey().filter(line) and "secret" not in line.getMessage() and "v=2" in line.getMessage()
+
+
+@pytest.mark.parametrize("raised, code", [
+    (window_part.Busy(), "busy"), (FileNotFoundError("no files"), "files_gone")])
+def test_what_the_window_refuses_is_a_code(store, client, parts, monkeypatch, raised, code):
+    async def refuse(*_):
+        raise raised
+    monkeypatch.setattr(service, "window", refuse)
+    got = client.post(f"{API}/notes/{note(store)['id']}/upload")
+    assert (got.status_code, got.json()["detail"]["code"]) == (409, code)
+
+
+@pytest.mark.parametrize("raised, blocked, answer", [
+    (fakes.NotAPicture("picture 1 cannot be read"), "", (422, "invalid", "pictures")),
+    (RuntimeError("no such answer"), "", (409, "not_read", None)),
+    (RuntimeError("no network"), "network", (409, "model_unreachable", None))])
+def test_pictures_that_cannot_be_read_are_said(store, client, monkeypatch, raised, blocked, answer):
+    async def fail(*_):
+        monkeypatch.setattr(model_gate, "blocked", lambda: blocked)
+        raise raised
+    monkeypatch.setattr(sys.modules["core.social.screenshot"], "from_pictures", fail)
+    got = client.post(f"{API}/notes/{published(store, 4)['id']}/reads/screenshot",
+                      files=[("pictures", ("1.png", b"x", "image/png"))])
+    detail = got.json()["detail"]
+    assert (got.status_code, detail["code"], detail.get("field")) == answer
 
 
 def test_a_rejected_note_is_drawn_before_it_is_ready(store, client, parts):
@@ -582,6 +691,30 @@ def test_numbers_the_person_confirms(store, client, monkeypatch):
         assert client.post(f"{API}/notes/{made}/reads", json=other).status_code == 422
     assert len(store.note(made)["reads"]) == 1 and len(store.comments()) == 1
     assert client.post(f"{API}/notes/{note(store)['id']}/reads", json={"found": {"views": 1}}).status_code == 409
+
+
+async def test_a_first_post_that_is_not_listed_yet_is_no_changed_page(store, monkeypatch):
+    published(store, 0)
+    assert await service.on_payloads(store, [{}]) == {"error": "page_changed"}
+    monkeypatch.setattr(sys.modules["core.social.read"], "lists_nothing", lambda payloads: True)
+    assert await service.on_payloads(store, [{}]) == {"notes": 0}
+
+
+async def test_the_page_knows_while_what_came_in_is_judged(store, monkeypatch):
+    made, go = published(store, 4)["id"], asyncio.Event()
+
+    async def judge(_store, _id):
+        await go.wait()
+    monkeypatch.setattr(learning, "judge", judge)
+    await service.add_numbers(store, made, {"views": 5}, [], "person")
+    for _ in range(100):
+        if service.overview(store)["learning"]:
+            break
+        await asyncio.sleep(0.01)
+    assert service.overview(store)["learning"] is True
+    go.set()
+    await asyncio.gather(*service._background)
+    assert service.overview(store)["learning"] is False
 
 
 async def test_what_the_platforms_page_told(store, parts, monkeypatch):
@@ -657,6 +790,13 @@ def test_the_roster_lists_the_bot_once_it_is_set_up(store, client, monkeypatch):
     monkeypatch.setattr(roster, "channel_bots", broken)
     got = client.get("/api/bots/roster").json()
     assert [b["id"] for b in got["bots"]] == [PLATFORM] and got["channels_readable"] is False
+
+
+def test_a_day_whose_post_was_put_away_is_no_day_with_a_post(store):
+    made = note(store)["id"]
+    assert service.standing(store)["params"]["today"] == "done"
+    store.update_note(made, state="dropped")
+    assert service.standing(store)["params"] == {"ready": 0, "uploading": 0, "comments": 0, "today": "none"}
 
 
 def test_the_cli_goes_over_the_routes(store, client, monkeypatch, capsys, tmp_path):
