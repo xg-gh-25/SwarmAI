@@ -85,7 +85,7 @@ jobs:
         # that does not exist fails the run) and runs pytest with --timeout as a hang-guard
         # only, in parallel when the runner's free memory allows it (tests/conftest.py's safe
         # worker count; too little memory runs it serially); validations.json and an agent's
-        # checks run the same script.
+        # checks run the same script without --all, which leaves the manifest's `ci:` files here.
         # CI is a BARE git checkout on a Linux runner — no ~/.swarm-ai workspace,
         # no AWS creds, no built code-graph, no live corpus. The BVT is therefore
         # an ALLOWLIST, not a denylist: a small curated set of pure OS-layer logic
@@ -99,7 +99,7 @@ jobs:
         # every new heavy file silently re-breaks CI. An allowlist bounds it by
         # construction. Import/syntax/circular breaks are covered by smoke_import.py;
         # deployed-system quality lives in the eval OS, not here.
-        run: bash scripts/run_bvt.sh
+        run: bash scripts/run_bvt.sh --all
         timeout-minutes: 8
 
   # ── Frontend: typecheck + build (fast, ~1min) ───────────────
@@ -172,7 +172,7 @@ jobs:
         # Blocking gate, the same allowlist as the Linux job (tests/bvt_manifest.txt). The cap
         # is a hang guard, so well above a slow run: green ones take 9-11 min serially here,
         # and one whose every test had passed was cut at 12.
-        run: bash scripts/run_bvt.sh
+        run: bash scripts/run_bvt.sh --all
         timeout-minutes: 25
 
   # ── Backend Windows: smoke import (~1min) ────────────────────

@@ -108,6 +108,17 @@ def test_a_failing_parallel_part_still_runs_the_serial_part(tmp_path):
     assert _call(root, tmp_path, exit_2=5).returncode == 5      # the serial part alone failed
 
 
+def test_a_ci_file_runs_in_ci_only_and_the_check_says_it_was_left(tmp_path):
+    root = _checkout(tmp_path, venv=False, manifest="test_a.py\nci: test_b.py  # slow\n")
+    r = _call(root, tmp_path)
+    assert r.returncode == 0 and "1 slow files" in r.stdout
+    assert [a for a in _runs(tmp_path)[0] if a.endswith(".py")] == ["tests/test_a.py"]
+    (tmp_path / "calls").unlink()
+    assert _call(root, tmp_path, "--all").returncode == 0
+    assert [a for a in _runs(tmp_path)[0] if a.endswith(".py")] == ["tests/test_a.py", "tests/test_b.py"]
+    assert "tests/test_b.py" in _call(root, tmp_path, "--list").stdout     # the pre-commit check sees it
+
+
 def test_list_names_every_file_and_runs_nothing(tmp_path):
     root = _checkout(tmp_path, venv=False, manifest=MANIFEST)
     r = _call(root, tmp_path, "--list")

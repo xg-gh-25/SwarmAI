@@ -299,7 +299,7 @@ def pytest_testnodedown(node, error):
 _WORKER_MEMORY_BUDGET = int(1.0 * 1024**3)        # 1 GB per worker
 _MIN_AVAILABLE_FOR_PARALLEL = int(6.0 * 1024**3)   # need 6GB+ for parallel
 _MIN_AVAILABLE_TO_START = int(3.0 * 1024**3)        # refuse below 3GB
-_MAX_WORKERS = 4
+_MIN_WORKER_CAP, _MAX_WORKER_CAP = 4, 16           # a cap between these, by the machine's CPUs
 
 try:
     import psutil
@@ -339,7 +339,7 @@ def _compute_safe_worker_count() -> int:
         headroom = int(4.0 * 1024**3)
         budget = max(0, available - headroom)
         max_by_memory = max(1, int(budget / _WORKER_MEMORY_BUDGET))
-        max_by_cpu = min(_idle_cpus(), _MAX_WORKERS)
+        max_by_cpu = min(_idle_cpus(), _worker_cap())
         count = min(max_by_memory, max_by_cpu)
         # one worker is a serial run plus the worker's start-up
         return count if count >= 2 else 0
@@ -347,15 +347,25 @@ def _compute_safe_worker_count() -> int:
         return 0
 
 
+def _cpus() -> int:
+    """The CPUs this process may run on (its affinity where the platform has one)."""
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 2
+
+
+def _worker_cap() -> int:
+    """At most a quarter of the machine's CPUs, never under 4 nor over 16: a laptop stays
+    usable beside a run, and a 64-CPU build machine is not held to a laptop's four."""
+    return min(_MAX_WORKER_CAP, max(_MIN_WORKER_CAP, _cpus() // 4))
+
+
 def _idle_cpus() -> int:
-    """The CPUs this process may run on (its affinity where the platform has one) less the
-    one-minute load average: on a shared machine another run's tests already use some. At
+    """``_cpus`` less the one-minute load average: on a shared machine another run's tests already use some. At
     most half of them are discounted: in a container the load is the whole host's while the
     affinity is the container's, and a busy host must not make every run serial."""
-    try:
-        cpus = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        cpus = os.cpu_count() or 2
+    cpus = _cpus()
     try:
         busy = round(os.getloadavg()[0])
     except (AttributeError, OSError):      # Windows has no load average
@@ -401,6 +411,8 @@ def pytest_configure(config):
         # but pytest + xdist workers survive as orphans (the 30-min hang bug).
         # Without setpgrp, pytest stays in the shell's group and dies with it.
         pass
+
+    config.pluginmanager.register(_ReadOnce(), "tests-folder-read-once")
 
     # Markers
     config.addinivalue_line("markers", "pbt: property-based tests using Hypothesis")
@@ -448,6 +460,34 @@ def pytest_configure(config):
         return
 
     print(_apply_worker_count(config.option, safe_count), file=_sys.stderr)
+
+
+# ---------------------------------------------------------------------------
+# The tests folder is read once a run, not once per file named
+# ---------------------------------------------------------------------------
+
+class _ReadOncePackage(pytest.Package):
+    """pytest (8.x) reads a file's folder again for every file named on the command line
+    (``Session._collect_one_node`` keeps no result for such a file, so that one named twice
+    runs twice). With over a thousand files here that is most of a run's start: naming the BVT's
+    files took 20 to 45 seconds in every worker, and a run of a few files paid it too."""
+
+    def collect(self):
+        kept = getattr(self, "_read", None)
+        if kept is None:
+            kept = self._read = list(super().collect())
+        return kept
+
+
+class _ReadOnce:
+    """Registered in pytest_configure: a conftest's own hook is not asked about the folder the
+    conftest is in."""
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_collect_directory(self, path, parent):
+        if (path / "__init__.py").is_file():
+            return _ReadOncePackage.from_parent(parent, path=path)
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -531,7 +571,7 @@ def _bvt_files() -> "set[str]":
     """The files of bvt_manifest.txt, as they stand in a node id."""
     with open(os.path.join(os.path.dirname(__file__), "bvt_manifest.txt"), encoding="utf-8") as f:
         lines = f.read().splitlines()
-    names = (line.split("#", 1)[0].strip().removeprefix("serial:").strip() for line in lines)
+    names = (line.split("#", 1)[0].strip().removeprefix("serial:").removeprefix("ci:").strip() for line in lines)
     return {f"tests/{n}" for n in names if n}
 
 

@@ -735,6 +735,13 @@ def test_the_spec_shows_what_the_brain_already_decided_and_goes_on_without_it(ws
     said = TestClient(app).post("/api/swarm-out/spec", json={**body, "returns": "answer", "execution": "native"})
     assert said.status_code == 200 and "one_run" not in said.json()
 
+    # a mockup the task names does not travel with the Brain: said before the task goes out
+    assert "left_behind" not in out
+    (b / "deliverables").mkdir()
+    (b / "deliverables" / "mock.html").write_text("x")
+    named = TestClient(app).post("/api/swarm-out/spec", json={**body, "task": "Build deliverables/mock.html"}).json()
+    assert "deliverables/mock.html" in named["left_behind"] and "3-gates" in named["left_behind"]
+
     def broken(*_a, **_k):
         raise OSError("the DDD cannot be read")
     monkeypatch.setattr(addressing, "decisions_about", broken)

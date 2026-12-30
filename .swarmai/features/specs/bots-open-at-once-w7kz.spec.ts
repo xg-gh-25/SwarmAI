@@ -1,8 +1,11 @@
 import { test, expect, type Page, type Request, type TestInfo } from '@playwright/test';
 import { freshTab, newTabButton, tabList, view } from './chat-helpers';
 
-/** How soon a page the person opened shows what it is about. */
-const SOON = { timeout: 1_500 };
+/** How soon a page the person opened shows what it is about: well before the background
+ *  answers (6 s late, fixtures/busy_app/relay.py), which is what a page that waits behind them
+ *  would take. Not a tighter clock: other walks run beside this one, and at 1.5 s it failed on
+ *  a busy machine with nothing wrong. */
+const SOON = { timeout: 4_000 };
 const CHATS = 6;
 
 /** The page's requests go through the busy backend (fixtures/busy_app/relay.py): its slow

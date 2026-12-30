@@ -513,7 +513,8 @@ async def spec(body: SpecBody) -> dict[str, Any]:
     """The Task Spec the dispatch would send, its admission and the project section:
     what the confirmation shows. Nothing is sent. ``decisions``: what the Brain already
     decided about this (``_decisions``). ``one_run``: for a task that returns commits, the
-    question whether it is several (task_spec.ONE_RUN)."""
+    question whether it is several (task_spec.ONE_RUN). ``left_behind``: what the task names
+    that stays on this machine (core/brain_sync.left_behind)."""
     _require_desktop()
     import asyncio
     from core import task_spec
@@ -536,13 +537,30 @@ async def spec(body: SpecBody) -> dict[str, Any]:
     from core.carriers import ssh as ssh_carrier
     reach = await ssh_carrier.private_reach()
     decided = await asyncio.to_thread(_decisions, body.brain, [f"{_first_line(body.task)}\n{body.acceptance}"])
+    left = await asyncio.to_thread(_left_behind, body.brain, f"{body.task}\n{body.acceptance}")
     return {**({"one_run": task_spec.ONE_RUN} if body.returns == "commits" else {}),
+            **({"left_behind": left} if left else {}),
             "spec": {k: v for k, v in s.items() if k != "task"},
             "refusals": task_spec.admit(s), "segment": task_spec.segment(s),
             "private_reach": reach, "needs_check": task_spec.needs_check(s, reach),
             "decisions": decided[0],
             # a dispatch of the same outside object still open: this one would be refused
             **({"source_ref": ref, "open_dispatch": await swarm_out.source_ref_open(ref)} if ref else {})}
+
+
+def _left_behind(brain: str, text: str) -> Optional[str]:
+    """What *text* names that stays on this machine, as advice, or None. It never stops a dispatch."""
+    from core import brain_sync
+    from core.project_agent import GENERAL_BRAIN
+    from core.project_agent_session import brain_dir
+    from core.project_registry import get_swarmws
+    try:
+        ws = get_swarmws()
+        named = brain_sync.left_behind(text, ws, brain_dir(ws, brain), brain == GENERAL_BRAIN)
+    except (OSError, ValueError) as e:
+        logger.warning("swarm-out: what stays behind of a task for %s cannot be told: %s", brain, e)
+        return None
+    return brain_sync.left_behind_note(named) if named else None
 
 
 @router.get("/hives")
@@ -1021,7 +1039,7 @@ async def plan_write(body: PlanBody, request: Request) -> dict[str, Any]:
     package not sent yet, what its Brain already decided about it (``_decisions``).
     ``overlaps`` (with ``overlap_advice``) and ``files_wanted``: what packages that would run at
     the same time both change (core/swarm_out_plans.overlaps); advice, never a refusal. ``one_run``:
-    as in ``/spec``, while a package that returns commits is not sent yet."""
+    as in ``/spec``, while a package that returns commits is not sent yet; ``left_behind`` too, by package."""
     _require_desktop()
     import asyncio
     from core import swarm_out_plans, task_spec
@@ -1040,7 +1058,10 @@ async def plan_write(body: PlanBody, request: Request) -> dict[str, Any]:
             found = _decisions(brain, [f"{p['title']}\n{p.get('acceptance') or ''}" for p in of_brain])
             decided.update({p["wp"]: d for p, d in zip(of_brain, found) if d})
         shown = swarm_out_plans.view(doc, log, swarm_out.snapshot())
+        left = {p["wp"]: said for p in unsent
+                if (said := _left_behind(p["brain"], f"{p.get('task') or ''}\n{p.get('acceptance') or ''}"))}
         return {"plan": shown, "decisions": decided, **swarm_out_plans.overlaps(shown),
+                **({"left_behind": left} if left else {}),
                 **({"one_run": task_spec.ONE_RUN} if any(p.get("returns") == "commits" for p in unsent) else {})}
     try:
         return {"ok": True, **await asyncio.to_thread(write)}

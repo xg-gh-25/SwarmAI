@@ -2,7 +2,8 @@
 # The backend Build-Verification-Test run: every file in backend/tests/bvt_manifest.txt
 # (the CI pytest allowlist; why an allowlist: the manifest's own header). One command for
 # CI (.github/workflows/ci.yml), validations.json and an agent's checks.
-#   bash scripts/run_bvt.sh                    run them
+#   bash scripts/run_bvt.sh                    run them, but the `ci:` files (below)
+#   bash scripts/run_bvt.sh --all              run every file: CI and a release
 #   bash scripts/run_bvt.sh --serial           run them all in one process (-n 0)
 #   bash scripts/run_bvt.sh --junit-dir <dir>  also write <dir>/bvt.xml (and
 #                                              <dir>/serial.xml when the serial part runs)
@@ -16,12 +17,18 @@
 # their order. A manifest line `serial: <file>` names a file that does not give the same
 # result in parallel (its comment says why): those run afterwards, in one process (a run
 # that collects no test exits 5, so a serial file must hold one the -m filter keeps).
+#
+# A line `ci: <file>` names a slow file about one mechanism: whoever changes that mechanism
+# runs it as the change's own test, and CI and a release (--all) run it on every push. A task's
+# closing check runs once per task or more, so it leaves these out and says how many.
 set -euo pipefail
 mode=auto
+all=0
 junit_dir=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --list) mode=list ;;
+    --list) mode=list; all=1 ;;
+    --all) all=1 ;;
     --serial) mode=serial ;;
     --junit-dir) junit_dir="${2:?--junit-dir needs a directory}"; shift ;;
     *) echo "run_bvt.sh: unknown argument: $1" >&2; exit 2 ;;
@@ -33,18 +40,22 @@ case "$junit_dir" in ""|/*) ;; *) junit_dir="$PWD/$junit_dir" ;; esac
 cd "$(dirname "$0")/../backend"
 parallel=()
 serial=()
+left=0
 while IFS= read -r line || [ -n "$line" ]; do
   line="${line%%#*}"
   line="$(printf '%s' "$line" | tr -d '[:space:]')"
   [ -z "$line" ] && continue
   only_serial=0
+  only_ci=0
   case "$line" in
+    ci:*) only_ci=1; line="${line#ci:}" ;;
     serial:*) only_serial=1; line="${line#serial:}" ;;
   esac
   if [ ! -f "tests/$line" ]; then
     echo "bvt_manifest.txt lists a missing file: $line" >&2
     exit 1
   fi
+  if [ "$only_ci" = 1 ] && [ "$all" = 0 ]; then left=$((left + 1)); continue; fi
   if [ "$only_serial" = 1 ]; then serial+=("tests/$line"); else parallel+=("tests/$line"); fi
 done < tests/bvt_manifest.txt
 if [ "$mode" = list ]; then
@@ -57,6 +68,10 @@ if [ "$mode" = serial ]; then
 fi
 echo "BVT: running $(( ${#parallel[@]} + ${#serial[@]} )) curated test files" \
   "(${#serial[@]} of them serially after the rest)"
+if [ "$left" -gt 0 ]; then
+  echo "BVT: $left slow files about one mechanism each are left to CI (--all runs them);" \
+    "a change to that mechanism runs its file itself"
+fi
 # the checkout's own venv when it has one (backend/tests/conftest.py refuses any other
 # python there; a worktree's .venv links the main checkout's), else the python on PATH (CI)
 py=python

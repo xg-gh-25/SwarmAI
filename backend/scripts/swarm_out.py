@@ -744,6 +744,8 @@ def _plan(args) -> int:
             _print_shared(out)
             if out.get("one_run"):
                 print("\n" + str(out["one_run"]))
+            for wp, said in (out.get("left_behind") or {}).items():
+                print(f"\n{wp}: {said}")
             _print_decisions(out.get("decisions") or {})
             return 0
         return _call("POST", "/plans", body, reply=wrote)

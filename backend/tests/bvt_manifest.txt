@@ -34,10 +34,17 @@
 #   in one process. Before adding a file, compare: `bash scripts/run_bvt.sh --serial
 #   --junit-dir A`, then `bash scripts/run_bvt.sh --junit-dir B` three times; counts per
 #   file must match. At the switch to parallel every file matched (no serial lines).
+#
+# SLOW: `ci: <file>  # what` when a file takes over 10 seconds and is about one mechanism (it
+#   starts processes, browsers, git or the app). CI and a release run it (run_bvt.sh --all); a
+#   task's closing check does not, since the change's own tests hold it when that mechanism
+#   changes. A slow scan of the whole repository is no `ci:` file: nobody can tell from a
+#   change that it reaches it. When these lines were added 15 of 143 files took two thirds of
+#   the time, and most reds that no task had caused.
 
 test_adaptive_timeout.py
-test_feature_map_look.py  # the changed pages looked at after a replay: which ones, beside what, and that it can change no result (fake browser and model)
-test_first_look.py  # a page is looked at before the person sees it: findings reach the agent once, what was not looked at says why (fake model; the browser's own tests skip without one)
+ci: test_feature_map_look.py  # the changed pages looked at after a replay: which ones, beside what, and that it can change no result (fake browser and model)
+ci: test_first_look.py  # a page is looked at before the person sees it: findings reach the agent once, what was not looked at says why (fake model; the browser's own tests skip without one)
 test_artifact_thumbs_pin.py  # HTML outputs were tried on the pinned browser (its version only; no browser runs)
 test_app_registry.py  # generated App files match their sources (the backend build refuses stale ones)
 test_bvt_admission.py
@@ -46,7 +53,7 @@ test_check_reads_declared.py  # every path outside desktop/ a desktop file reads
 test_code_intel_filter_scope.py  # only a repo-local git filter program stops the callers report
 test_context_templates.py
 test_core_dump_hygiene.py  # a test whose child dies of a core-dumping signal fails (the BVT used to pass while leaving a core file); git ignores core files, not backend/core/
-test_process_leak_guard.py  # a test that leaves a process running (a grandchild, an orphan, a pytest-timeout end) has it killed and errors; the BVT used to leave them spinning
+ci: test_process_leak_guard.py  # a test that leaves a process running (a grandchild, an orphan, a pytest-timeout end) has it killed and errors; the BVT used to leave them spinning
 test_ddd_canonical_docs_single_source.py
 test_deliver_template_drift.py
 test_executor_ram_gate.py
@@ -67,7 +74,7 @@ test_router_async_blocking.py
 test_silent_except_baseline.py
 test_tool_risk.py
 test_tool_summary_fixture.py
-test_tscc_security_scan.py
+ci: test_tscc_security_scan.py
 test_media_tools_selftest_coverage.py  # every product file that runs ffmpeg/ffprobe has cases in scripts/media-tools/selftest.py, which runs them on SwarmAI's FFmpeg + x264 build (repo files only)
 test_p7_no_swarmai_special.py  # P7 closed-world scan: one `git ls-files`, no fs writes (closing guards K1)
 test_context_files_strip_test.py  # shipped context files pass the strip test; the release checklist keeps its strip-test review (repo files only, no workspace)
@@ -75,13 +82,13 @@ test_lint_doc_frontmatter.py  # D3: --diff mode on throwaway git repos in tmp_pa
 test_precommit_bvt_manifest.py  # the manifest check itself: throwaway git repos in tmp_path, no workspace
 test_exec_shims_self_lookup.py  # the git/rm exec shims never take a link to a shim, or another install's shim, for the real command (that exec'd forever)
 test_capped.py  # the test wall-clock cap ends the whole process group at the cap and after the command, passes signals on, and never reads a failed start as a pass
-test_process_group.py  # a command and what it starts end together: timeout, exception, cancel, normal end, shutdown, a dead owner's ledger
+ci: test_process_group.py  # a command and what it starts end together: timeout, exception, cancel, normal end, shutdown, a dead owner's ledger
 test_lint_process_lifetime.py  # every backend spawn goes through core.process_group or carries a lifetime note; tests both ways, clean tree
 test_precommit_uv_lock.py  # the lock check itself: throwaway git repos with a dependency-free project, no network
 test_native_not_blocked.py  # K2: every registered hook has a usable-by-anyone class; native commit/test never denied (closing guards)
 test_lint_skills_scope.py  # L7: skill metadata lint covers exactly the shipped skills (closing guards)
 test_lint_skills_owner.py  # K3: shipped files name no specific person (closing guards)
-test_eval_fresh_install.py  # eval-as-product: a fresh install loads and passes the product set
+ci: test_eval_fresh_install.py  # eval-as-product: a fresh install loads and passes the product set
 test_eval_product_set.py  # eval-as-product: the product set is shippable to every user
 test_eval_case_admission.py  # eval-as-product: purpose and the case caps are enforced on add
 test_eval_offline_fixture.py  # eval-as-product: offline product cases run in the shipped fixture workspace
@@ -95,13 +102,13 @@ test_hive_locked_install.py  # every Hive install path installs the backend at e
 test_elastic_image_codebuild.py  # Elastic image built by CodeBuild: role and project made once and refused when not SwarmAI's, the buildspec checks the package's sha256, keeps the ECR password off argv and extracts only the build files (fake AWS clients, GNU tar)
 test_hive_update.py  # Hive update from the desktop: failures end running with the reason, background update, stale updates released
 test_hive_retry.py  # Retry on an errored Hive: confirmation and disk snapshots before anything holding data is deleted
-test_feature_map_windows.py  # which windows a replay runs a walk in (one for a change, both before a release), and that no reader takes a window not run for a walk not replayed (fake browser)
+ci: test_feature_map_windows.py  # which windows a replay runs a walk in (one for a change, both before a release), and that no reader takes a window not run for a walk not replayed (fake browser)
 test_feature_map_public_proxy.py  # the prepare steps' way out of a replay's private network: private, link-local and wrapped addresses refused, one lookup, closed for good
 test_feature_map_inside_modules.py  # the part of a replay that runs in a namespace finds every module it imports among the few it is given (one missing import once stopped every walk on every Hive)
 test_feature_map_ns_command.py  # the walls of a replay's private namespace as bwrap is told them, and its seccomp filter run on every call it must refuse (no namespace needed)
 test_ssh_hive_replay_boundary.py  # the SSH machine's Hive container starts with what a replay's namespace needs and nothing more (fake docker)
-test_hive_replay_host.py  # Feature Map replay on a Hive: every setup and update path runs the bounded, warn-only replay host step; the replay user's nft rule and sudoers drop-in
-test_mcp_stdio_client.py  # MCP stdio client: server by exact configured id, call timeout kills the server, close, result parsing
+ci: test_hive_replay_host.py  # Feature Map replay on a Hive: every setup and update path runs the bounded, warn-only replay host step; the replay user's nft rule and sudoers drop-in
+ci: test_mcp_stdio_client.py  # MCP stdio client: server by exact configured id, call timeout kills the server, close, result parsing
 test_inbox_sources_common.py  # Inbox sources: pull/thread/find_sent use only READ_TOOLS, writes only in reply, all kinds registered, secrets only from the credential store
 test_inbox_source_slack.py  # Inbox Slack source (slack-mcp mapping, Web API): identity, dedup, reply into the given thread, find_sent, expired auth
 test_inbox_source_mail.py  # Inbox mail source (aws-outlook-mcp mapping, IMAP/SMTP): conversation split, Reply-To/external flags, read-only pulls, replies
@@ -123,8 +130,8 @@ test_inbox_runner.py  # Inbox runner: daemon/subprocess only, dedup, own message
 test_inbox_follow_up.py  # Inbox follow-up: answered elsewhere / by a reaction closes at the next pull and can be taken back; others writing on renews sentence, date and draft
 test_inbox_groups.py  # Inbox groups: only a mention by name waits for a reply; the rest is one summary entry a group, in no lane or count
 test_inbox_send.py  # Inbox send path: target_sha 409, one reply per double click, unknown never resent, redaction 409, 403s
-test_inbox_auto_reply.py  # Inbox automatic replies: each of the seven lines alone leaves a draft, literal sources, leader rule and directory contract
-test_inbox_auto_reply_send.py  # Inbox automatic replies: the wait, Stop, Off, a pause, a restart, a Slack timeout; one winner, nothing late, nothing twice
+ci: test_inbox_auto_reply.py  # Inbox automatic replies: each of the seven lines alone leaves a draft, literal sources, leader rule and directory contract
+ci: test_inbox_auto_reply_send.py  # Inbox automatic replies: the wait, Stop, Off, a pause, a restart, a Slack timeout; one winner, nothing late, nothing twice
 test_inbox_auto_reply_routes.py  # /api/inbox/auto: every write is the person's; settings read as off unless their hash matches; one wrong goes back to Trial
 test_inbox_caller.py  # Inbox caller check on real loopback sockets: backend and its children refused, unknown peer refused
 test_inbox_submit.py  # inbox submit: PROPOSED only after the thread check; --sent records without calling reply; CLI
@@ -150,7 +157,7 @@ test_job_sandbox.py  # a scheduled agent job has only its declared tools, runs B
 test_protected_paths.py  # credential stores, SwarmAI's control files and what a later run executes are denied to whoever must not write them
 test_bots_no_permission_layer.py  # a Bot has no permission layer: send, publish and resolve wait for the person, every other action runs with no policy, old stored policies load harmlessly
 test_unattended_core.py  # a Bot's research session reads only its Brains (no credentials, nothing outside), sees no USER/MEMORY, and runs only in the backend process
-test_ai_ready_helpers.py  # s_repo-to-ddd helper: git gotchas, repo info, AGENTS.md render, import graph, multi-package run, verification scoring (throwaway git repos in tmp_path)
+ci: test_ai_ready_helpers.py  # s_repo-to-ddd helper: git gotchas, repo info, AGENTS.md render, import graph, multi-package run, verification scoring (throwaway git repos in tmp_path)
 test_verify_ddd_complete.py  # s_project-manager completeness gate: asset-aware checks on synthetic DDDs in tmp_path
 test_knowledge_language.py  # recall when the message and the Brain are in different languages: noise dropped, search note given (synthetic Brain in tmp_path)
 test_reply_language_of_the_person.py  # a turn SwarmAI starts, or a message that shows no language, is answered in the language the person last wrote in (chat store in tmp_path)
@@ -172,8 +179,8 @@ test_browser_agent_read_depth.py  # s_browser-agent read --max-depth limits what
 test_lint_skills_ddd_paths.py  # shipped text and s_project-manager name a DDD's folders as they are (repo files only)
 test_caller_key_static.py  # no caller key on a URL, a cookie, a command line or in a log (static scan of the repo)
 test_agent_lands_its_run.py  # a run's agent lands it without a card; a heredoc's text is data unless something runs it (the gate with a stand-in PermissionManager)
-test_asked_list_at_exec_time.py  # the approval list judged by the wrappers when a program runs: asked once with its real arguments, refused where nobody can be asked, and what only names a listed call runs (the real sh wrappers, stand-in programs on PATH)
+ci: test_asked_list_at_exec_time.py  # the approval list judged by the wrappers when a program runs: asked once with its real arguments, refused where nobody can be asked, and what only names a listed call runs (the real sh wrappers, stand-in programs on PATH)
 test_finished_film_surfaces.py  # a film made by the video skill reaches the Canvas and Outputs though git ignores it and it is in out/ (watcher filter, review verdict, product registry, on a temporary git workspace)
 test_canvas_any_file.py  # a file anywhere on this computer opens for the person only, read-only; one ticket opens one file; a page in the Canvas reads no other (the full app on tmp folders)
-test_session_tree_changes.py  # a session worktree is this session's whole: the turn's card and Not merged yet list what a script wrote; a shared checkout only what was noted (throwaway git repos in tmp_path)
-test_program_written_outputs.py  # a file a program wrote is in the Artifacts of the chat whose command works in its folder, or whose answer hands it over, and in no other chat's (real reader, watcher batch, product rule and record on a temporary git workspace; the CLI's frames are given)
+ci: test_session_tree_changes.py  # a session worktree is this session's whole: the turn's card and Not merged yet list what a script wrote; a shared checkout only what was noted (throwaway git repos in tmp_path)
+ci: test_program_written_outputs.py  # a file a program wrote is in the Artifacts of the chat whose command works in its folder, or whose answer hands it over, and in no other chat's (real reader, watcher batch, product rule and record on a temporary git workspace; the CLI's frames are given)

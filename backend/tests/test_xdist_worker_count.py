@@ -5,7 +5,8 @@ Questions: does a clamp change the node list xdist starts its workers from (``op
 not only the number it prints? Does no budget turn the run serial, and an explicit ``-n 0``
 stay serial? Is the CPU budget the CPUs not already busy (at most half discounted), and
 does a budget under two workers run serially? Does the watchdog stop a worker through ``session.shouldstop`` (so
-the controller says why) and exit with 137 outside one?
+the controller says why) and exit with 137 outside one? Is the tests folder read once a run,
+however many files are named?
 """
 from __future__ import annotations
 
@@ -54,7 +55,9 @@ def _budget(monkeypatch, *, cpus, load, available_gb=30):
 
 
 def test_busy_cpus_are_not_counted(monkeypatch):
-    assert _budget(monkeypatch, cpus=8, load=0.2) == 4          # _MAX_WORKERS
+    assert _budget(monkeypatch, cpus=8, load=0.2) == 4          # the laptop's cap
+    assert _budget(monkeypatch, cpus=64, load=0.2) == 16        # a build machine is not held to it
+    assert _budget(monkeypatch, cpus=32, load=0.2) == 8
     assert _budget(monkeypatch, cpus=4, load=1.0) == 3
     assert _budget(monkeypatch, cpus=4, load=2.6) == 2          # at most half discounted
     assert _budget(monkeypatch, cpus=8, load=40.0) == 4         # a busy host: half are left
@@ -80,3 +83,10 @@ def test_the_watchdog_exits_137_outside_a_worker():
     with pytest.raises(pytest.exit.Exception) as got:
         conftest.MemoryWatchdogPlugin._abort(session, "MEMORY ABORT")
     assert got.value.returncode == 137 and session.shouldstop is False
+
+
+def test_the_tests_folder_is_read_once_a_run(request):
+    folder = request.node.getparent(pytest.Package)
+    assert isinstance(folder, conftest._ReadOncePackage) and folder.path.name == "tests"
+    first = folder.collect()
+    assert folder.collect() is first and any(n.path == request.path for n in first)

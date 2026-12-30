@@ -97,6 +97,26 @@ def test_allowlist(rel, ok):
     assert bs.allowlisted(rel, general=False) is ok
 
 
+def test_a_task_names_what_does_not_travel(tmp_path):
+    b = _brain(tmp_path)
+    for rel in ("deliverables/mock/index.html", "3-gates/mock/index.html", "Notes.md"):
+        (b / rel).parent.mkdir(parents=True, exist_ok=True)
+        (b / rel).write_text("x")
+    (tmp_path / "Knowledge" / "Reports").mkdir(parents=True)
+    (tmp_path / "Knowledge" / "README.md").write_text("x")
+    (tmp_path / "Knowledge" / "Reports" / "r.md").write_text("x")
+
+    def left(text):
+        return bs.left_behind(text, tmp_path, b)
+    named = f"{b.relative_to(tmp_path)}/deliverables/mock"
+    assert left(f"The mockup is `{named}/index.html`, see {named}.") == [f"{named}/index.html", named]
+    assert left("Compare with deliverables/mock/index.html（已确认）") == ["deliverables/mock/index.html"]
+    assert left(f"Read {tmp_path}/Knowledge/Reports/r.md first") == [f"{tmp_path}/Knowledge/Reports/r.md".lstrip()]
+    # what travels, what is not here, a repository's own path (another case, a hidden one), a URL
+    assert left(f"3-gates/mock/index.html, {b.relative_to(tmp_path)}, 3-gates/mock, src/a.py, "
+                "knowledge/README.md, .git/config, https://x.example/deliverables/mock") == []
+
+
 def test_the_general_brain_is_library_markdown(tmp_path):
     lib = tmp_path / "Knowledge" / "Library"
     (lib / "sub").mkdir(parents=True)

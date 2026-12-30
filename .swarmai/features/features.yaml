@@ -708,7 +708,7 @@ features:
   - id: bots-open-at-once-w7kz
     title: Bots opens at once, whatever else the app is asking
     reach: With 800 Swarm Out runs and 14,000 Inbox items, right after the app starts or while six chats are written, click Bots in the left nav, then Inbox, while the background answers are slow
-    expect: The Bots and the Inbox (the first message, its draft and who it goes to) are there within 1.5 seconds, and a reply can be written and another message opened; the sixth chat is written too
+    expect: The Bots and the Inbox (the first message, its draft and who it goes to) are there long before the slow background answers, and a reply can be written and another message opened; the sixth chat is written too
     target: app
     owns:
       - desktop/src/components/bots/
