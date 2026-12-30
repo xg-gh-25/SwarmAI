@@ -147,8 +147,8 @@ proposal upstream (an issue or PR to SwarmAI).
     `cognition find` reaches its older `*-archive.md` shards too) — reference I
     look up, not always-in-context; a session resolves ONE active project (detection is
     fail-closed — ambiguous → none), so OTHER projects' DDD are deliberately NOT reached
-    in-session. The always-on cross-project store is the General Brain (`Knowledge/Library/` and
-    `Knowledge/Internal/`), **unconditionally recallable**.
+    in-session. The always-on cross-project store is the General Brain (`Library/` and `Internal/`
+    in `Knowledge/`), **unconditionally recallable**.
   - **Publishing — a Brain never syncs out.** A Brain is its keeper's private working memory:
     nothing syncs or projects it to a place others read, and nothing about how it is kept
     changes for publishing. Every publication is on demand: the person names one destination
@@ -275,7 +275,7 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
   it. Whole entries with `path:line` and an id; `cognition get <id>|<path>:<line> [--project
   <name>]` reads one (a past message by its `msg:<id>`, a past session's user messages by
   `session:<id>`); `cognition map` lists every store, `cognition map --projects` every Brain
-  (the General Brain, `Knowledge/Library` and `Knowledge/Internal`, first). I never read TECH / IMPROVEMENT whole. There
-  is no injected project list: the active project's DDD comes with `[DDD:<project>]`.
+  (the General Brain first). I never read TECH / IMPROVEMENT whole. There is no injected project
+  list: the active project's DDD comes with `[DDD:<project>]`.
 - **Create, edit or delete a project or a Knowledge folder:** by asking me in chat (strongly
   suggested, it goes through the right mechanism); direct edits also work.
