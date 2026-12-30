@@ -18,6 +18,7 @@ core/data_safety.py:_set_aside  # exempt: moves the data.db in use aside before 
 core/data_safety.py:_write_json  # exempt: the recovery marker and the person's recovery decisions JSON in the app data dir
 core/data_safety.py:_write_marker_raw  # exempt: recovery marker in the app data dir
 core/data_safety.py:check_recoverable  # exempt: a scratch copy of an isolated database in a temp folder, removed after its read check
+core/data_safety.py:forget_restored  # exempt: removes an unpacked backup copy of a database nobody put in place (app data dir)
 core/data_safety.py:isolate_store  # exempt: moves a damaged database aside
 core/data_safety.py:isolate_store._relocate  # exempt: moves a damaged database aside
 core/data_safety.py:write_recovery_marker  # exempt: recovery marker in the app data dir
@@ -99,6 +100,8 @@ core/store_backup.py:_rename  # exempt: renames snapshot directories (partial, d
 core/store_backup.py:_rmtree  # exempt: no guard of its own; removes snapshot directories under backups/stores (its _remove_snapshot callers check _removable_snapshot_dir) and restore's own <name>.restoring-<ts> temp copy next to the destination (_remove_own_temp)
 core/store_backup.py:_unlink  # exempt: removes a torn copy inside a snapshot being written (_capture) and restore's own <name>.restoring-<ts> temp file next to the destination (_remove_own_temp)
 core/store_backup.py:_write_json  # exempt: snapshot manifest, COMPLETE marker and .last-run.json under backups/stores
+core/store_backup.py:main  # exempt: the CLI's list / restore / take, by the functions named here
+core/store_backup.py:take  # exempt: copies under <data dir>/backups only (a snapshot and the databases' copies before a change)
 core/store_backup.py:restore  # exempt: the person's CLI restore of a snapshot version; never overwrites, the existing file is renamed to .before-restore-<ts> first
 core/surface_injection.py:deliver  # exempt: via session_outputs.submit: the session's Canvas record, JSON under <app data>/state/canvas_sessions; the module names Knowledge only to say which folders chats share
 core/swarm_workspace_manager.py:SwarmWorkspaceManager._write_legacy_marker  # exempt: .legacy_cleaned marker at the workspace root, not a governed file

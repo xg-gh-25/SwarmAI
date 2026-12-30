@@ -65,7 +65,7 @@ def test_overview_of_a_working_backup(env):
     assert (o["enabled"], o["last_error"], o["count"]) == (False, None, 1)
     assert o["last_at"] == o["oldest_at"] == NOW.isoformat()
     assert o["snapshots"] == [{"name": env.snap, "at": NOW.isoformat()}]
-    assert o["path"] == str(env.root)
+    assert o["path"] == str(env.root.parent)
 
 
 def test_overview_newest_first_and_enabled_while_the_loop_runs(env, monkeypatch):
@@ -117,7 +117,7 @@ def test_a_large_folder_is_cut_and_says_so(env, monkeypatch):
 
 
 @pytest.mark.parametrize("path", ["..", "Projects/../../outside", "/etc", "Projects//Alpha", "Projects/./Alpha",
-                                  "Projects/", "Knowledge", "Knowledge/Notes", "Projects\0", "ProjectsX", "data"])
+                                  "Projects/", "Knowledge", "Knowledge/Pollinate", "chat-attachments", "Projects\0", "ProjectsX", "data"])
 def test_a_path_outside_the_stores_gets_nowhere(env, path):
     refused("bad_path", sr.list_files, env.snap, path)
     refused("bad_path", sr.get_back, env.snap, path)

@@ -250,13 +250,20 @@ def _backup_before_migration(conn: sqlite3.Connection, path: Path, version: int)
     """Copy the store before a migration that rebuilds a table (AGENT § Safety: a
     destructive step in shipped code first takes a backup and checks it opens and is
     complete). Returns the backup path; raises ``MigrationBackupFailed`` otherwise, with
-    nothing left of its own copy (a full disk would keep one more at each start)."""
+    nothing left of its own copy (a full disk would keep one more at each start).
+
+    Its own copy, not ``store_backup.take``: every opener comes through here, a hook on a
+    budget and a request included, holding the store's lock. ``take`` waits for a copy that is
+    under way (minutes for a large data.db), and every reader of this store would wait with it.
+    One such copy is kept (``_drop_older_migration_backups``); the daily copies are beside it."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     dest = path.with_name(f"{path.name}.pre-v{SCHEMA_V2_VERSION}-from-v{version}-{stamp}.bak")
     try:
+        os.close(os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))    # the owner's only
         copy = sqlite3.connect(dest)
         try:
             conn.backup(copy)
+            copy.execute("PRAGMA journal_mode=DELETE")     # one file: reading it leaves none beside it
         finally:
             copy.close()
         check = sqlite3.connect(f"file:{dest.resolve().as_posix()}?mode=ro", uri=True)
@@ -269,7 +276,7 @@ def _backup_before_migration(conn: sqlite3.Connection, path: Path, version: int)
                              == conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0])
         finally:
             check.close()
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, OSError) as exc:
         _remove_backup(dest)
         raise MigrationBackupFailed(f"backup before migration failed: {exc}") from exc
     if not ok:

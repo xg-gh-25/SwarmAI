@@ -104,7 +104,8 @@ def is_corruption_error(exc: BaseException) -> bool:
     return False
 
 
-def write_recovery_marker(app_data_dir: Path | str, *, isolated_path: Path | str, reason: str) -> Path:
+def write_recovery_marker(app_data_dir: Path | str, *, isolated_path: Path | str, reason: str,
+                          data_as_of: str | None = None) -> Path:
     """Record that a store was isolated, pending the user's recover-vs-discard decision.
 
     Written on the cold-start recovery path (option B), IMMEDIATELY after isolate
@@ -118,6 +119,9 @@ def write_recovery_marker(app_data_dir: Path | str, *, isolated_path: Path | str
     write. `read_recovery_marker` returns the MOST RECENT pending entry for back-compat
     (the shape stays a flat dict), plus a `pending` list for callers that surface all.
 
+    *data_as_of*: when the data in it was current, for a copy older than its isolation (a
+    backup's): what is said about the store it replaces goes by that.
+
     Best-effort: a marker-write failure must never block boot (caller wraps it).
     """
     marker = Path(app_data_dir) / RECOVERY_MARKER_NAME
@@ -125,6 +129,7 @@ def write_recovery_marker(app_data_dir: Path | str, *, isolated_path: Path | str
         "isolated_path": str(isolated_path),
         "reason": reason,
         "isolated_at": datetime.now().isoformat(),
+        **({"data_as_of": data_as_of} if data_as_of else {}),
     }
     from utils.file_lock import md_lock
     # Under the marker's lock, written whole (temp file + replace): the person's card
@@ -378,21 +383,30 @@ def isolate_store(target: Path | str, label: str = "corrupt") -> Path:
 # beside the stores (``_acted_on``) is acted on, so neither route can move another file.
 
 #: what an isolated file's name carries after the store's own name (``isolate_store``)
-_ISOLATE_LABELS = (".corrupt-", ".replaced-")
-#: the stores the boot and AppConfigManager isolate, by their own file names
-_ISOLATED_STORES = ("data.db", "config.json", "secrets.json")
+#: (``.restored-``: a backup's copy the person chose in Settings, ``core/store_restore``)
+_ISOLATE_LABELS = (".corrupt-", ".replaced-", ".restored-")
+_DATABASES = ("data.db", "ingestion.db")
+#: the stores the boot, AppConfigManager and a restore set aside, by their own file names
+_ISOLATED_STORES = (*_DATABASES, "config.json", "secrets.json")
 _SIDECAR_SUFFIXES = ("-wal", "-shm")
 
 
+def isolated_store_name(isolated_path: Path | str) -> str:
+    """The store's own file name (``data.db``) of the isolated copy at *isolated_path*."""
+    name = Path(isolated_path).name
+    label = next((lb for lb in _ISOLATE_LABELS if lb in name), None)
+    return name.split(label)[0] if label else name
+
+
 def isolated_store_kind(isolated_path: Path | str) -> str:
-    """``db`` (an isolated data.db), ``file`` (an isolated settings file:
+    """``db`` (an isolated data.db or ingestion.db), ``file`` (an isolated settings file:
     config.json / secrets.json) or ``in_place`` (a file that could not be isolated and
     was left where it is: the marker points at the live file itself)."""
     name = Path(isolated_path).name
     label = next((lb for lb in _ISOLATE_LABELS if lb in name), None)
     if label is None:
         return "in_place"     # never a live store's own name: nothing is moved or trashed
-    return "db" if name.split(label)[0] == "data.db" else "file"
+    return "db" if isolated_store_name(name) in _DATABASES else "file"
 
 
 def _acted_on(isolated_path: Path | str, app_data_dir: Path | str) -> bool:
@@ -539,11 +553,13 @@ def check_recoverable(isolated_path: Path | str) -> str | None:
                 shutil.copy2(side, Path(str(copy) + suffix))
         conn = sqlite3.connect(str(copy))
         try:
-            rows = conn.execute("PRAGMA quick_check").fetchall()
+            # judged as a backup's copy is: a store that may be copied may be taken back
+            from core.store_databases import damage
+            found = damage(conn)
         finally:
             conn.close()
-        if [r[0] for r in rows] != ["ok"]:
-            logger.warning("data_safety: %s fails quick_check: %s", src, rows[:5])
+        if found:
+            logger.warning("data_safety: %s fails quick_check: %s", src, found[:5])
             return "it does not pass SQLite's integrity check"
         return None
     except sqlite3.DatabaseError as exc:
@@ -554,15 +570,15 @@ def check_recoverable(isolated_path: Path | str) -> str | None:
 
 
 def record_recovery_choice(app_data_dir: Path | str, isolated_path: str) -> dict:
-    """Record the person's RECOVER for the pending data.db entry *isolated_path*, with
+    """Record the person's RECOVER for the pending database entry *isolated_path*, with
     the copy's fingerprint, in the daemon-only decisions file: it is swapped in at the
     next backend start (``apply_recovery_choices``), only if it still hashes the same.
-    Touches no store. One recovery at a time: an earlier choice is replaced. Raises
-    LookupError when no such entry is pending, ValueError when it is not an isolated
-    data.db."""
+    Touches no store. One recovery of a store at a time: an earlier choice is replaced.
+    Raises LookupError when no such entry is pending, ValueError when it is not an isolated
+    database."""
     from utils.file_lock import md_lock
     if isolated_store_kind(isolated_path) != "db":
-        raise ValueError("only an isolated data.db is recovered from here")
+        raise ValueError("only an isolated database is recovered from here")
     if find_pending(app_data_dir, isolated_path) is None or not _acted_on(isolated_path, app_data_dir):
         raise LookupError(isolated_path)
     path = decisions_path(app_data_dir)
@@ -570,10 +586,46 @@ def record_recovery_choice(app_data_dir: Path | str, isolated_path: str) -> dict
     with md_lock(path):
         d = _read_decisions(app_data_dir)
         rec = {**_fingerprint(Path(isolated_path)), "decided_at": datetime.now().isoformat()}
-        d["recover"] = {isolated_path: rec}
+        store = isolated_store_name(isolated_path)
+        d["recover"] = {**{p: r for p, r in d["recover"].items() if isolated_store_name(p) != store},
+                        isolated_path: rec}
         d["errors"].pop(isolated_path, None)
         _write_json(path, d)
     return rec
+
+
+def forget_restored(app_data_dir: Path | str, store: str) -> None:
+    """Drops every copy of *store* a restore laid out and nobody put in place
+    (``<store>.restored-<ts>``), its choice and its marker entry. Only such a file is deleted,
+    and it is no user data: the backup it was unpacked from is still there."""
+    from utils.file_lock import md_lock
+    root = Path(app_data_dir)
+    for f in root.glob(f"{store}.restored-*"):
+        f.unlink(missing_ok=True)
+    marker, dpath = _marker_path(root), decisions_path(root)
+    dpath.parent.mkdir(parents=True, exist_ok=True)
+    with md_lock(dpath), md_lock(marker):
+        if marker.exists():
+            _write_marker_raw(marker, _read_marker_raw(marker))        # drops what is gone
+        d = _read_decisions(root)
+        for part in ("recover", "errors"):
+            d[part] = {p: v for p, v in d[part].items()
+                       if not (".restored-" in Path(p).name and isolated_store_name(p) == store)}
+        _write_json(dpath, d)
+
+
+def restored_choice(app_data_dir: Path | str, store: str) -> dict | None:
+    """The copy of *store* that waits for the next start: ``{"path", "chosen_at"}``; or, when
+    the last start could not put it in place, ``{"path", "error"}``; None when there is none."""
+    try:
+        d = _read_decisions(app_data_dir)
+    except (OSError, ValueError):
+        return None
+    for part, key in (("recover", "chosen_at"), ("errors", "error")):
+        for p, v in d[part].items():
+            if ".restored-" in Path(p).name and isolated_store_name(p) == store:
+                return {"path": p, key: v.get("decided_at") if isinstance(v, dict) else v}
+    return None
 
 
 def discard_isolated(app_data_dir: Path | str, isolated_path: str) -> list[str]:
@@ -637,9 +689,18 @@ def _set_aside(db_path: Path) -> Path | None:
     return None
 
 
+def _set_aside_entry(db_path: Path, aside: Path, src: Path, entry: dict) -> dict:
+    """The marker entry of the store *aside*, which *src* takes the place of."""
+    since = entry.get("data_as_of") or entry.get("isolated_at") or "the isolation"
+    return {"isolated_path": str(aside), "isolated_at": datetime.now().isoformat(),
+            "reason": (f"The {db_path.name} in use was set aside when your earlier data "
+                       f"({src.name}) was recovered at this start. It holds what was "
+                       f"written since {since}. Recover it, or discard it.")}
+
+
 def apply_recovery_choices(app_data_dir: Path | str, db_path: Path | str) -> list[str]:
-    """At backend start, BEFORE *db_path* (data.db) is opened: swap in the isolated
-    data.db the person chose to RECOVER on its card (the daemon-only decisions file),
+    """At backend start, BEFORE *db_path* (data.db or ingestion.db) is opened: swap in the
+    isolated copy of it the person chose to RECOVER (the daemon-only decisions file),
     when it is still a pending entry beside *db_path* and still hashes as it did when
     the person chose it (with its sidecars). The store in use is set aside first
     (``_set_aside``: renamed, never deleted) and recorded as a pending entry of its own,
@@ -648,14 +709,16 @@ def apply_recovery_choices(app_data_dir: Path | str, db_path: Path | str) -> lis
     choice goes, the reason is shown on the card); a step that fails puts the set-aside
     store back when it can and records why. Never unlinks a store. Returns the isolated
     paths recovered."""
-    from utils.file_lock import md_lock
+    from utils.file_lock import md_lock, store_lock
     db_path = Path(db_path)
     dpath = decisions_path(app_data_dir)
     if not dpath.exists():
         return []
     marker = _marker_path(app_data_dir)
     recovered: list[str] = []
-    with md_lock(dpath), md_lock(marker):
+    # the store's own lock too: an opener that made a new store between the two renames would
+    # leave its WAL beside the recovered one
+    with store_lock(db_path, 45.0), md_lock(dpath), md_lock(marker):
         try:
             decisions = _read_decisions(app_data_dir)
             data = _read_marker_raw(marker)
@@ -665,6 +728,8 @@ def apply_recovery_choices(app_data_dir: Path | str, db_path: Path | str) -> lis
         pending = {str(e.get("isolated_path")): e for e in data["pending"] if isinstance(e, dict)}
         for path, want in list(decisions["recover"].items()):
             src = Path(path)
+            if isolated_store_name(path) != db_path.name:
+                continue                               # another store's, decided by its own call
             entry = pending.get(path)
             decisions["recover"].pop(path, None)       # acted on once, whatever the outcome
             if entry is None or not src.exists() or isolated_store_kind(path) != "db" \
@@ -683,6 +748,11 @@ def apply_recovery_choices(app_data_dir: Path | str, db_path: Path | str) -> lis
             aside: Path | None = None
             try:
                 aside = _set_aside(db_path)
+                if aside is not None:
+                    # on record before anything takes its place: a stop right after would
+                    # leave the newest data under a name nobody is told about
+                    data["pending"].append(_set_aside_entry(db_path, aside, src, entry))
+                    _write_marker_raw(marker, data)
                 _move_with_sidecars(src, db_path)
             except (OSError, IsolationError) as exc:
                 decisions["errors"][path] = "the files could not be moved; both stores are kept"
@@ -696,15 +766,6 @@ def apply_recovery_choices(app_data_dir: Path | str, db_path: Path | str) -> lis
             else:
                 recovered.append(path)
                 logger.warning("data_safety: recovered %s into %s (the person's choice)", src, db_path)
-            if aside is not None:
-                data["pending"].append({
-                    "isolated_path": str(aside),
-                    "reason": (f"The data.db in use was set aside when your earlier data "
-                               f"({src.name}) was recovered at this start. It holds what was "
-                               f"written since {entry.get('isolated_at') or 'the isolation'}. "
-                               "Recover it, or discard it."),
-                    "isolated_at": datetime.now().isoformat(),
-                })
         _write_marker_raw(marker, data)
         _write_json(dpath, decisions)
     return recovered

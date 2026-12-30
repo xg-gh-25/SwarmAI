@@ -66,9 +66,15 @@ _AND_CLAUSE = re.compile(r"\s+and takes effect only once the\s+owner confirms it
 _KEEPS = "The agent keeps it current; a dispatch uses the latest."
 
 
+#: copies kept of one file: one migration writes AGENTS.md up to twice, and the first of the
+#: two is the person's text. Older ones are in the hourly snapshot (core/store_backup).
+_KEEP_COPIES = 3
+
+
 def _backup(project_dir: Path, src: Path, name: str) -> bool:
-    """Copy *src* into the Brain's backup directory and check the copy; False when it
-    could not be made or does not match (the caller then leaves *src* alone)."""
+    """Copy *src* into the Brain's backup directory and check the copy, the newest
+    ``_KEEP_COPIES`` of which stay; False when it could not be made or does not match (the
+    caller then leaves *src* alone)."""
     try:
         data = src.read_bytes()
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
@@ -79,7 +85,14 @@ def _backup(project_dir: Path, src: Path, name: str) -> bool:
             dest = dest.with_name(f"{name}-{stamp}-{n}{src.suffix}")
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
-        return dest.read_bytes() == data
+        if dest.read_bytes() != data:
+            return False
+        made = re.compile(rf"{re.escape(name)}-\d{{8}}T\d{{6}}Z(?:-\d+)*{re.escape(src.suffix)}")
+        copies = sorted((p for p in dest.parent.iterdir() if made.fullmatch(p.name)),
+                        key=lambda p: (p.stat().st_mtime_ns, len(p.name), p.name))
+        for old in copies[:-_KEEP_COPIES]:
+            old.unlink()
+        return True
     except OSError as exc:
         logger.warning("project agent migration: no backup of %s: %s", src, exc)
         return False

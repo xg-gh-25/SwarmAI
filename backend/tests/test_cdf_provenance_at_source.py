@@ -644,7 +644,7 @@ def test_the_backlog_dry_run_writes_nothing(backlog_env):
     assert plan["steps"]["rederive"]["lowered"] == 1 and plan["steps"]["replay"]["retire"] == 1
     assert plan["steps"]["rehome"]["judged"] == 1
     assert _state(backlog_env) == before
-    assert not (backlog_env["data"] / "backups" / "ingestion").exists()
+    assert not (backlog_env["data"] / "backups" / "databases").exists()
 
 
 def test_no_backlog_pass_runs_when_the_backup_fails(backlog_env, monkeypatch):
@@ -665,25 +665,26 @@ def test_no_backlog_pass_runs_when_the_backup_fails(backlog_env, monkeypatch):
     assert bases["cand-own.unit"] == "external" and marks == 0
     assert _state(backlog_env)[1] == before
     # the snapshot is taken first: a failed one leaves no store copy behind
-    assert not list((backlog_env["data"] / "backups" / "ingestion").glob("*.db"))
+    assert not list((backlog_env["data"] / "backups" / "databases").glob("2*"))
 
 
 def test_a_copy_that_does_not_match_the_store_stops_the_backlog(backlog_env, monkeypatch):
+    from core import store_databases
     from core.ingestion import provenance_backlog
-    real = provenance_backlog._counts
+    real = store_databases._counts
     calls = []
 
-    def counts(conn):
+    def counts(conn, store):
         calls.append(1)
-        out = real(conn)
+        out = real(conn, store)
         if len(calls) == 2:              # the copy's
             out["unit_basis"] -= 1
         return out
-    monkeypatch.setattr(provenance_backlog, "_counts", counts)
+    monkeypatch.setattr(store_databases, "_counts", counts)
     with pytest.raises(provenance_backlog.BackupFailed, match="unit_basis"):
         provenance_backlog.backup_store()
     # an unverified copy is no backup: it is not kept
-    assert not list((backlog_env["data"] / "backups" / "ingestion").glob("*.db"))
+    assert not list((backlog_env["data"] / "backups" / "databases").glob("2*"))
 
 
 def test_the_backlog_runs_once_after_a_verified_backup(backlog_env, monkeypatch):
@@ -711,9 +712,12 @@ def test_the_backlog_runs_once_after_a_verified_backup(backlog_env, monkeypatch)
         last = provenance_backlog.run(conn, ws)
     finally:
         conn.close()
-    backups = list((backlog_env["data"] / "backups" / "ingestion").glob("*.db"))
-    assert len(backups) == 1 and len(snapshots) == 1                     # once, before anything
-    check = sqlite3.connect(f"file:{backups[0]}?mode=ro", uri=True)
+    from core import store_databases
+    (copy,) = store_databases.list_copies(store_databases.databases_root())
+    assert len(snapshots) == 1                                           # once, before anything
+    assert copy.why and list(copy.stores) == ["ingestion.db"]
+    kept = store_databases.restore(copy.name, "ingestion.db", backlog_env["data"] / "kept.db")["restored"]
+    check = sqlite3.connect(f"file:{kept}?mode=ro", uri=True)
     try:
         assert dict(check.execute("SELECT unit_id, basis FROM unit_basis"))["cand-own.unit"] == "external"
     finally:
@@ -764,7 +768,7 @@ def test_an_ephemeral_copy_runs_no_backlog(backlog_env, monkeypatch):
         assert provenance_backlog.run(conn, backlog_env["workspace"]) == {"state": "skipped", "steps": {}}
     finally:
         conn.close()
-    assert not (backlog_env["data"] / "backups" / "ingestion").exists()
+    assert not (backlog_env["data"] / "backups" / "databases").exists()
 
 
 # 7 ── what the first review round found

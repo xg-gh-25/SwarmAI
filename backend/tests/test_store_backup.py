@@ -26,8 +26,8 @@ def env(tmp_path):
     (ws / "Projects" / "Alpha" / "notes.md").write_text("notes v1\n")
     (ws / "Knowledge" / "Library").mkdir(parents=True)
     (ws / "Knowledge" / "Library" / "ref.md").write_text("ref v1\n")
-    (ws / "Knowledge" / "Notes").mkdir(parents=True)
-    (ws / "Knowledge" / "Notes" / "not-backed-up.md").write_text("x\n")
+    (ws / "Knowledge" / "Pollinate").mkdir(parents=True)
+    (ws / "Knowledge" / "Pollinate" / "not-backed-up.md").write_text("x\n")
     root = tmp_path / "data" / "backups" / "stores"
     bindings = tmp_path / "data" / "bindings"
     bindings.mkdir(parents=True)
@@ -66,7 +66,7 @@ def test_unchanged_files_are_hard_links_changed_files_are_new_copies(env):
     assert os.stat(d1 / changed).st_ino != os.stat(d2 / changed).st_ino
     assert (d1 / changed).read_text() == "project v1\n"
     assert (d2 / changed).read_text() == "project v2 longer\n"
-    assert not (d1 / "Knowledge" / "Notes").exists()
+    assert not (d1 / "Knowledge" / "Pollinate").exists()
 
 
 def test_no_hard_links_on_the_file_system_falls_back_to_copies(env, monkeypatch):
@@ -81,6 +81,27 @@ def test_no_hard_links_on_the_file_system_falls_back_to_copies(env, monkeypatch)
     rel = "Projects/Alpha/notes.md"
     assert os.stat(_data(env, r1) / rel).st_ino != os.stat(_data(env, r2) / rel).st_ino
     assert (_data(env, r2) / rel).read_text() == "notes v1\n"
+
+
+def test_every_folder_of_the_persons_own_files_is_in_it_and_what_chats_point_to(env):
+    """The folders the first version left out, and the files data.db's chats refer to, which are
+    beside the database: under a name of their own, and restored to where they were."""
+    ws, data = env["ws"], env["root"].parent.parent
+    for rel in ("Knowledge/Notes/n.md", "Knowledge/DailyActivity/d.md", "Attachments/2026-12-01/a.png"):
+        (ws / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ws / rel).write_text(rel)
+    (data / "attachments").mkdir()
+    (data / "attachments" / "ab12").write_text("picture")
+    r = env["snap"](T0)
+    held = _data(env, r)
+    assert (held / "Knowledge/Notes/n.md").is_file() and (held / "Knowledge/DailyActivity/d.md").is_file()
+    assert (held / "Attachments/2026-12-01/a.png").is_file()
+    assert (held / "chat-attachments/ab12").read_text() == "picture"
+    rel = sb._workspace_rel("chat-attachments/ab12", ws)
+    assert sb.live_path(env["root"], ws, rel) == data / "attachments" / "ab12"
+    second = env["snap"](T0 + timedelta(hours=1))
+    assert second.copied == 0, "files that do not change cost nothing again"
+    assert not [s for s in sb.SOURCES if s in sb.PRODUCED_MEDIA]
 
 
 # ── retention ──────────────────────────────────────────────────────────────
@@ -385,7 +406,7 @@ def test_restore_refuses_unsafe_requests(env):
     with pytest.raises(ValueError):
         sb._workspace_rel("Projects/../../etc/passwd", env["ws"])
     with pytest.raises(ValueError):
-        sb._workspace_rel("Knowledge/Notes/x.md", env["ws"])
+        sb._workspace_rel("Knowledge/Pollinate/x.md", env["ws"])
     with pytest.raises(ValueError):
         sb.restore(env["root"], r1.snapshot, "Projects/Alpha/PROJECT.md",
                    env["root"] / r1.snapshot / "data" / "x.md")
@@ -456,6 +477,35 @@ def test_low_disk_skips_without_leaving_a_partial(env):
     r = env["snap"](T0, min_free=1 << 62)
     assert r.status == "skipped" and r.reason.startswith("low disk")
     assert sb.list_snapshots(env["root"]) == []
+
+
+def test_a_large_attachment_does_not_end_the_backup_of_what_matters_most(env, monkeypatch):
+    """Too little room for all: memory, Brains and the library are complete, what the larger
+    folders held before stays by its link, and it is said."""
+    ws = env["ws"]
+    (ws / "Attachments").mkdir()
+    (ws / "Attachments" / "old.bin").write_text("o" * 50)
+    env["snap"](T0)
+    (ws / "Attachments" / "new.bin").write_bytes(b"n" * 5000)
+    _bump(ws / ".context" / "MEMORY.md", "memory v2\n")
+    usage = type("U", (), {"free": 1000})
+    monkeypatch.setattr(sb.shutil, "disk_usage", lambda _p: usage)
+    r = env["snap"](T0 + timedelta(hours=1))
+    held = _data(env, r)
+    assert r.status == "complete" and r.reason.startswith("low disk") and list(r.not_captured) == ["Attachments"]
+    assert (held / ".context" / "MEMORY.md").read_text() == "memory v2\n"
+    assert (held / "Attachments" / "old.bin").is_file() and not (held / "Attachments" / "new.bin").exists()
+    # a file changed while there is no room stays in its earlier version, however long that lasts
+    _bump(ws / "Attachments" / "old.bin", "edited" * 500, 30)
+    third = env["snap"](T0 + timedelta(minutes=90))
+    assert (_data(env, third) / "Attachments" / "old.bin").read_text() == "o" * 50
+    with pytest.raises(sb.NotTaken, match="low disk"):
+        sb.take("x", stores=(), data_dir=env["root"].parent.parent, workspace=ws, min_free=0)
+    from core import store_restore
+    assert store_restore.overview(env["root"], ws)["last_error"] == "low_disk_part"
+    _bump(ws / ".context" / "MEMORY.md", "memory v3\n", 20)
+    usage.free = 5
+    assert env["snap"](T0 + timedelta(hours=2)).status == "skipped"
 
 
 def test_default_reserve_is_fixed_not_a_share_of_a_large_disk(env, monkeypatch):

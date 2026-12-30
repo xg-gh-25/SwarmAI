@@ -184,6 +184,8 @@ async def migrate_skill_ids_to_allowed_skills(db) -> None:
     tables_to_drop = ["skill_versions", "workspace_skills", "skills"]
     _ALLOWED_DROP_TABLES = frozenset(tables_to_drop)
     try:
+        # raises when there is no checked copy: the tables then stay (below)
+        await db.checked_copy_first("the old skill tables are dropped")
         async with db._get_connection() as conn:
             for table in tables_to_drop:
                 # Safety: only drop tables from the hardcoded allowlist

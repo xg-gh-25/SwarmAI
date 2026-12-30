@@ -196,7 +196,7 @@ the left; a change is saved when you make it.
 | **Capabilities** | The apps, skills, experts and connections SwarmAI uses |
 | **Quality** | How well SwarmAI does |
 | **Usage** | What was spent, and on what |
-| **This app** | Version and updates, the hourly backup on your computer and getting a file back from it, the backup to GitHub, the background service, logs, the setup wizard again |
+| **This app** | Version and updates, the backups on your computer (files every hour, chats and ToDos every day) and getting a file or your chats back from one, the backup to GitHub, the background service, logs, the setup wizard again |
 
 #### Get a File Back
 

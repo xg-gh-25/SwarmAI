@@ -118,6 +118,14 @@ select.st-field option { color: var(--color-text); background: var(--color-card)
 .st-bar { width: 100%; height: 6px; margin-top: 8px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--color-text) 12%, transparent); }
 .st-bar i { display: block; height: 100%; border-radius: 3px; background: var(--color-primary); transition: width .3s; }
 
+/* ── what is backed up, and a copy on its way back ── */
+.st-kept .lk-fact { align-items: baseline; }
+.st-kept :is(p, span) { min-width: 0; }
+.st-coming { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; padding: 12px 14px; border-radius: 14px; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text); background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.st-coming > p { flex: 1 1 260px; min-width: 0; }
+.st-coming[data-state="failed"] > p:first-child { color: var(--ink-error); }
+.st-which { margin-bottom: 12px; }
+
 /* ── getting a file back ── */
 .st-back > h6 { margin-bottom: 8px; }
 .st-day { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 4px 14px; align-items: center; padding: 5px 0; font-size: var(--text-small); line-height: var(--text-small--line-height); color: var(--color-text-muted); }

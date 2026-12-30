@@ -938,7 +938,8 @@ def _collect_db_recovery() -> list[AttentionItem]:
     items: list[AttentionItem] = []
     try:
         from pathlib import Path as _Path
-        from core.data_safety import isolated_store_kind, read_recovery_marker
+        from core.data_safety import (
+            isolated_store_kind, isolated_store_name, read_recovery_marker)
         app_dir = get_app_data_dir()
         marker = read_recovery_marker(app_dir)
         if not marker:
@@ -960,8 +961,11 @@ def _collect_db_recovery() -> list[AttentionItem]:
             shown = entry.get("reason", _t("db_reason_default"))        # for the card
             if not isolated or isolated == "<already-absent>" or not _Path(isolated).exists():
                 continue  # resolved (or nothing to recover) → don't surface
-            store_name = _Path(isolated).name.split(".corrupt-")[0]
-            if ".corrupt-" not in _Path(isolated).name and not store_name.startswith("data.db"):
+            if ".restored-" in _Path(isolated).name:
+                continue  # a backup's copy the person chose in Settings, which shows it
+            kind = isolated_store_kind(isolated)
+            store_name = isolated_store_name(isolated)
+            if kind == "in_place" and not store_name.startswith("data.db"):
                 # Could-not-isolate entry (AppConfigManager): the marker points at
                 # the ORIGINAL file, left in place. Resolved once it parses again
                 # (fixed by hand) — its mere existence is not "pending".
@@ -1005,7 +1009,7 @@ def _collect_db_recovery() -> list[AttentionItem]:
                     },
                 ))
                 continue
-            if not store_name.startswith("data.db"):
+            if kind == "file":
                 # A non-DB store (config.json / secrets.json via AppConfigManager)
                 # shares the marker but NOT the DB recovery steps: there is no
                 # connection pool or -wal/-shm, and the fix is usually a one-line
@@ -1050,14 +1054,17 @@ def _collect_db_recovery() -> list[AttentionItem]:
                 detail=shown,
                 dispatch={
                     "message": (
-                        "A suspected-corrupt data.db was isolated at boot to PRESERVE it "
-                        "(the app may be running on a fresh store). Your prior data is "
+                        (f"The {store_name} that was in use was set aside when the person went "
+                         "back to earlier data. " if ".replaced-" in _Path(isolated).name else
+                         "A suspected-corrupt data.db was isolated at boot to PRESERVE it "
+                         "(the app may be running on a fresh store). ") +
+                        "Your prior data is "
                         f"preserved (not deleted) at: {isolated}\n\n{reason}\n\n"
                         "Decide: RECOVER or DISCARD.\n"
-                        "⚠️ RECOVER SAFELY — do NOT `mv` the isolated file over data.db while "
-                        "the daemon is running (it holds an open connection pool on data.db; "
+                        f"⚠️ RECOVER SAFELY — do NOT `mv` the isolated file over {store_name} while "
+                        f"the daemon is running (it holds an open connection pool on {store_name}; "
                         "an in-place swap under the open pool causes torn reads / re-corruption). "
-                        "Instead: STOP the daemon first, then replace data.db (and remove any "
+                        f"Instead: STOP the daemon first, then replace {store_name} (and remove any "
                         "stale -wal/-shm), then restart — or copy the isolated db to a staging "
                         "path and restart the daemon to adopt it.\n"
                         "DISCARD = delete the isolated file. Do NOT delete it until you decide."

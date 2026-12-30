@@ -136,6 +136,15 @@ other. A session's comments are `<session id>.comments.json` next to its outputs
 take them (another session may list the same file). Routes: `routers/canvas_review.py`;
 contract: `docs/design/2026-12-27-canvas-review-in-place.md` §6.
 
+**Backups: one owner, one command.** `core/store_backup.py` owns every backup on the machine:
+the files every hour, both databases every day (`core/store_databases.py`), all under
+`<app data>/backups/`, with their retention. Product code that drops, deletes or rebuilds stored
+data calls `store_backup.take(why, ...)` first (for `data.db`:
+`SQLiteDatabase.checked_copy_first`) and does not go on without it; nobody writes a copy of a store
+of their own. A table that can be made again may be left out of a copy only through
+`store_databases.LEFT_OUT`, with its refill and a test. Contract:
+`docs/design/2026-12-30-one-backup-system.md`.
+
 ### Frontend Structure
 ```
 desktop/src/

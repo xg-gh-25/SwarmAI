@@ -84,14 +84,16 @@ features:
     spec: specs/jobs-view-k98s.spec.ts
   - id: settings-view-ze9a
     title: Settings shows its eight pages and saves a change when it is made
-    reach: Click Settings in the left nav; choose who turns speech into text; type a folder that cannot be used; follow an older link to About; in Who may do what, press the AWS account tile
-    expect: Settings opens inside the window with its pages listed at the left; the row says Saved with no save button; the folder says why it was not saved and shows the old one; the link opens This app at the version; the tile leads to Account and model; a way to sign in picked while detection still runs stays; Escape closes it
+    reach: Click Settings in the left nav; choose who turns speech into text; type a folder that cannot be used; follow an older link to About; in Who may do what, press the AWS account tile; in This app, get the chats and ToDos of an earlier day back
+    expect: Settings opens inside the window with its pages listed at the left; the row says Saved with no save button; the folder says why it was not saved and shows the old one; the link opens This app at the version; the tile leads to Account and model; a way to sign in picked while detection still runs stays; This app says what is backed up and what is not, and the chats chosen wait for the next start; Escape closes it
     target: app
     owns:
       - backend/hive/
       - backend/routers/aws_account.py
       - backend/routers/settings.py
       - backend/core/store_restore.py
+      - backend/core/store_databases.py
+      - backend/core/store_backup_folder.py
       - desktop/src/components/settings/
       - desktop/src/components/layout/SettingsRail.tsx
       - desktop/src/pages/SettingsPage.tsx

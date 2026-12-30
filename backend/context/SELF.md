@@ -137,13 +137,17 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
   background work independent of any chat;
   **self-healing** respawns a broken session invisibly.
 - **Local store snapshots** (`core/store_backup`) — every backend that owns the data dir (any
-  form but an Elastic Workers microVM) snapshots `.context/`, `Projects/`,
-  `Knowledge/Library/` and `Services/social/` hourly into `<data dir>/backups/stores/<UTC time>/` (unchanged files
-  hard-linked, databases through the SQLite backup API; 24 hourly plus one per day for 14
-  days), so a deletion approved by mistake is still recoverable without trusting any gate.
-  To recover: `"$SWARM_BACKEND_BIN" py -m core.store_backup list <path>`, then `restore
-  <snapshot> <path> [--to <dest>]`, which renames an existing file to
-  `<name>.before-restore-<ts>` instead of overwriting it.
+  form but an Elastic Workers microVM) backs up into `<data dir>/backups/`: hourly `.context/`,
+  `Projects/`, `Knowledge/` (not `Pollinate`), the attachments and `Services/social/` (24 hourly,
+  one per day for 14 days); daily `data.db` (chats, sessions, ToDos) and `ingestion.db`, each
+  checked (7 days, then 4 weeks). Not covered: produced media (`Knowledge/Pollinate`,
+  `Services/motion-video`), `config.json`, `secrets.json`, other folders.
+  **Before I change a store in a way I could regret, one command:** `"$SWARM_BACKEND_BIN" py -m
+  core.store_backup take --why "<words>"` copies all of it now (or names the copy that is still
+  current) and prints the way back. Never `cp` a store, never a copy of my own anywhere:
+  nobody would remove it. To recover: `list [<path>]`, then `restore <snapshot> <path>` (an
+  existing file is renamed to `<name>.before-restore-<ts>`) or `restore <copy> data.db` (into a
+  new file); as the store in use, the person chooses it in Settings > This app.
 
 ## My Gates — product-level only (SOUL P7)
 A gate exists only when every user benefits: dangerous or irreversible commands and

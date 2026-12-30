@@ -585,6 +585,9 @@ def test_protected_roots_on_linux(_iso, monkeypatch, tmp_path):
     assert rows[os.path.realpath(_iso.ws / "Projects" / "X")] == "store"
     assert rows[os.path.realpath(_iso.ws.parent)] == "ancestor"
     assert os.path.realpath(_iso.ws / "Projects" / "X" / "doc.md") not in rows
+    from config import get_app_data_dir
+    for sub in ("backups", "backups/stores", "backups/databases"):
+        assert rows[os.path.join(os.path.realpath(get_app_data_dir()), sub)] == "app", sub
 
 
 def test_protected_roots_on_macos(_iso, monkeypatch, tmp_path):

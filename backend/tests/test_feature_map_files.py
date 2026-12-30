@@ -86,7 +86,7 @@ def test_location_recorded_once_and_followed(tmp_path, monkeypatch):
     folder, mode = files.choose_location(brain, "app", checkout)
     assert (folder, mode) == (checkout / ".swarmai" / "features", "repo")
     assert files.recorded(brain, "app") == "repo"
-    assert list(brain.glob("bindings.yaml.bak-*")), "bindings.yaml backed up before the rewrite"
+    assert [p.name for p in brain.glob("bindings.yaml.bak*")] == ["bindings.yaml.bak"], "the one before the write"
     from core.ddd_bindings import load_bindings
     assert load_bindings(brain / "bindings.yaml").bindings[0].features == "repo"
     # the recorded value is followed, not re-chosen (a mirror rule now says brain)

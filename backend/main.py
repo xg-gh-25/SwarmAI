@@ -620,6 +620,42 @@ def _reseed_from_seed(user_db_path: Path) -> bool:
     return True
 
 
+def _put_chosen_stores_in_place() -> None:
+    """At the start, before a store is opened: the person chose to recover an isolated database
+    (its Needs You card) or to go back to a backup's copy of one (Settings, This app)
+    (core.data_safety.apply_recovery_choices; the store in use is set aside, never deleted). Never
+    while another backend uses them (a probe, an accidental launch): it would go on writing to
+    the one set aside. The choice then waits. Never blocks boot."""
+    other = _other_live_backend()
+    if other is not None:
+        logger.warning("Another backend (pid %s) uses the stores: a chosen recovery waits", other)
+        return
+    from core.data_safety import apply_recovery_choices
+    for store in ("data.db", "ingestion.db"):
+        try:
+            apply_recovery_choices(get_app_data_dir(), get_app_data_dir() / store)
+        except Exception as exc:  # noqa: BLE001 — a failed recovery leaves both stores as they are
+            logger.error("Recovering a preserved %s failed (non-blocking): %s", store, exc)
+
+
+async def _within(work, timeout: float) -> None:
+    """``asyncio.wait_for``, but for the time a migration's checked copy of the store takes: that
+    is work of a known end, minutes for a large store, not the hang the limit is for."""
+    from database.sqlite import SQLiteDatabase
+    task, copies = asyncio.ensure_future(work), SQLiteDatabase.copies
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=timeout)
+            if done:
+                return task.result()
+            if not SQLiteDatabase.copying and SQLiteDatabase.copies == copies:
+                raise asyncio.TimeoutError
+            copies = SQLiteDatabase.copies             # the limit starts again after a copy
+    finally:
+        if not task.done():
+            task.cancel()
+
+
 async def _init_db_bounded(skip_schema: bool, timeout: float = 45.0) -> None:
     """Run initialize_database() under a wall-clock timeout, for BOTH boot paths.
 
@@ -650,7 +686,7 @@ async def _init_db_bounded(skip_schema: bool, timeout: float = 45.0) -> None:
     """
     opened = _file_identity(get_app_data_dir() / "data.db")
     try:
-        await asyncio.wait_for(initialize_database(skip_schema=skip_schema), timeout=timeout)
+        await _within(initialize_database(skip_schema=skip_schema), timeout)
     except asyncio.TimeoutError:
         logger.error(
             "Database initialization timed out after %ss (skip_schema=%s) — "
@@ -743,7 +779,7 @@ async def _init_db_bounded(skip_schema: bool, timeout: float = 45.0) -> None:
             pass
         # Retry ONCE on the fresh db. If THIS raises, let it propagate — a bounded
         # KeepAlive restart, never an infinite re-seed loop.
-        await asyncio.wait_for(initialize_database(skip_schema=skip_schema), timeout=timeout)
+        await _within(initialize_database(skip_schema=skip_schema), timeout)
 
 
 def _ensure_database_initialized() -> bool:
@@ -1113,14 +1149,7 @@ async def lifespan(app: FastAPI):
 
     # Ensure database exists (copy seed DB if needed)
     # Validates: Requirements 2.1, 2.2, 2.5, 2.6, 3.1
-    # The person chose on a Needs You card to recover an isolated data.db: swapped in now,
-    # before the store is opened (core.data_safety.apply_recovery_choices; the store in
-    # use is set aside, never deleted). Never blocks boot.
-    try:
-        from core.data_safety import apply_recovery_choices
-        apply_recovery_choices(get_app_data_dir(), get_app_data_dir() / "data.db")
-    except Exception as _rc_exc:  # noqa: BLE001 — a failed recovery leaves both stores as they are
-        logger.error("Recovering a preserved data.db failed (non-blocking): %s", _rc_exc)
+    _put_chosen_stores_in_place()
     skip_init_pipeline = _ensure_database_initialized()
 
     if skip_init_pipeline:
@@ -1697,8 +1726,9 @@ async def lifespan(app: FastAPI):
         )
         logger.info("In-process scheduler started (checks for due jobs every minute)")
 
-    # ── Hourly local snapshots of the workspace stores (core/store_backup) ──
-    # .context/, Projects/, Knowledge/Library/, Services/social/ into <data dir>/backups/stores/<UTC time>/.
+    # ── The backups on this machine (core/store_backup) ──
+    # The person's files every hour (store_backup.SOURCES), the databases once a day
+    # (core/store_databases), into <data dir>/backups/.
     # Here, not in the job scheduler: the scheduler runs only in daemon/hive mode, and
     # the Windows/Linux desktop child process must back up too. Owner only (one writer
     # per data dir); not on an Elastic Workers microVM (a one-task copy of the workspace).

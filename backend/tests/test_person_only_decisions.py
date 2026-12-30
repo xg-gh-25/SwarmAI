@@ -111,6 +111,8 @@ PERSON_ROUTES = [
     ("POST", "/api/system/auth-method", {"method": "bedrock_api_key"}),
     ("POST", "/api/system/backup", None),
     ("POST", "/api/system/store-backup/restore", {"snapshot": "20200101T000000Z", "path": ".context/MEMORY.md"}),
+    ("POST", "/api/system/store-backup/databases/go-back", {"store": "data.db", "copy_name": "20200101T000000Z"}),
+    ("POST", "/api/system/store-backup/databases/stay", {"store": "data.db"}),
     ("POST", "/api/swarm-out/sessions/hand-over", {"from_session": "a", "to_session": "b"}),
     ("POST", "/api/swarm-out/asks/h/s/r/answer", {"decision": "approve"}),
     ("POST", "/api/hive/instances", {}),

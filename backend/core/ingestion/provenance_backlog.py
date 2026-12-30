@@ -20,14 +20,9 @@ by its own module, each once per rule (``provenance.ORIGIN_RULE``):
    holds only because of the earlier rule move to the General Brain.
 
 ``run`` is called by the daily maintenance (``worker._maintain``, at the worker's start
-too). Before anything is changed, once:
-
-- a store snapshot of the workspace files is taken (``store_backup.take_snapshot``) and
-  must be complete with nothing left out;
-- the CDF store (``ingestion.db``) is copied with the SQLite backup API into
-  ``<app data dir>/backups/ingestion/``, inside one read transaction of the store, and the
-  copy is checked: it opens, its ``quick_check`` is ``ok``, and every table holds the rows
-  the store held at that moment; a copy that fails the check is removed.
+too). Before anything is changed, once, ``core/store_backup.take`` makes a snapshot of the
+workspace files, which must have nothing left out, and a checked copy of the CDF store
+(``ingestion.db``); both are kept and removed as every backup is.
 
 Any failure there and nothing runs; it is tried again at the next maintenance. The moment
 the backup is taken is the backlog's cutoff: only units whose candidate arrived before it
@@ -55,12 +50,10 @@ import argparse
 import json
 import logging
 import os
-import shutil
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
@@ -132,92 +125,24 @@ def _done(marks: dict[str, dict], step: str) -> bool:
     return mark.get("state") == "done" and mark.get("rule") == ORIGIN_RULE
 
 
-def _tables(conn: sqlite3.Connection) -> list[str]:
-    return [str(r[0]) for r in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
-
-
-def _counts(conn: sqlite3.Connection) -> dict[str, int]:
-    return {t: int(conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]) for t in _tables(conn)}
-
-
-def backup_store(*, now: datetime | None = None) -> dict[str, Any]:
-    """The verified copy of the CDF store and a complete workspace snapshot (module doc);
-    raises ``BackupFailed`` with what failed. Returns ``{path, rows, snapshot}``."""
-    from config import get_app_data_dir
+def backup_store() -> dict[str, Any]:
+    """A complete workspace snapshot and a checked copy of the CDF store (module doc); raises
+    ``BackupFailed`` with what failed. Returns ``{path, rows, snapshot}``."""
     from core import store_backup
+    from .api import DB_FILENAME
     from .store import ingestion_db_path
-    source = ingestion_db_path()
-    if not source.is_file():
+    if not ingestion_db_path().is_file():
         raise BackupFailed("no CDF store to back up")
-    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
-    directory = get_app_data_dir() / "backups" / "ingestion"
     try:
-        directory.mkdir(parents=True, exist_ok=True)
-        free = shutil.disk_usage(directory).free
-    except OSError as exc:
-        raise BackupFailed(f"backup directory not writable: {exc}") from exc
-    if free < 2 * source.stat().st_size:
-        raise BackupFailed(f"low disk: {free} bytes free for a {source.stat().st_size}-byte store")
-    target = directory / f"ingestion-{stamp}-before-provenance-backlog.db"
-    if target.exists():
-        raise BackupFailed(f"{target.name} exists already")
-    # the workspace first: a snapshot that cannot be taken leaves no store copy behind
-    snap = store_backup.take_snapshot()
-    if snap.status != "complete" or snap.not_captured:
-        raise BackupFailed(f"workspace snapshot {snap.status}: {snap.reason or snap.not_captured}")
-    try:
-        _copy_verified(source, target)
-    except BaseException:
-        try:
-            target.unlink(missing_ok=True)       # an unverified copy is no backup: never kept
-        except OSError:
-            logger.warning("CDF provenance backlog: could not remove %s", target, exc_info=True)
-        raise
-    return {"path": str(target), "rows": _rows_of(target), "snapshot": snap.snapshot}
-
-
-def _rows_of(path: Path) -> int:
-    check = sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True)
-    try:
-        return sum(_counts(check).values())
-    finally:
-        check.close()
-
-
-def _copy_verified(source: Path, target: Path) -> None:
-    """The store copied into *target* in one read transaction, then checked: it opens, its
-    quick_check is ok, every table holds the rows the store held then. Raises
-    ``BackupFailed``."""
-    try:
-        src = sqlite3.connect(f"file:{quote(str(source))}?mode=ro", uri=True, isolation_level=None,
-                              timeout=30.0)
-        try:
-            src.execute("BEGIN")                 # one moment of the store: counts and copy agree
-            rows = _counts(src)
-            dst = sqlite3.connect(str(target))
-            try:
-                src.backup(dst)
-                dst.execute("PRAGMA journal_mode=DELETE")
-            finally:
-                dst.close()
-            src.execute("ROLLBACK")
-        finally:
-            src.close()
-        check = sqlite3.connect(f"file:{quote(str(target))}?mode=ro", uri=True)
-        try:
-            quick = check.execute("PRAGMA quick_check").fetchone()[0]
-            copied = _counts(check)
-        finally:
-            check.close()
-    except sqlite3.Error as exc:
-        raise BackupFailed(f"store backup failed: {exc}") from exc
-    if quick != "ok":
-        raise BackupFailed(f"the copy's quick_check says {quick}")
-    if copied != rows:
-        raise BackupFailed("the copy's rows differ from the store's: "
-                           + ", ".join(t for t in sorted(set(rows) | set(copied))
-                                       if rows.get(t) != copied.get(t)))
+        taken = store_backup.take("the backlog of the earlier provenance rules is judged again",
+                                  stores=(DB_FILENAME,), data_dir=ingestion_db_path().parent,
+                                  wait_s=30.0)     # one under way: the next maintenance tries again
+    except (store_backup.NotTaken, OSError) as exc:
+        raise BackupFailed(str(exc)) from exc
+    if taken.not_captured:
+        raise BackupFailed(f"workspace snapshot incomplete: {taken.not_captured}")
+    copy = taken.databases[DB_FILENAME]
+    return {"path": copy["path"], "rows": copy["rows"], "snapshot": taken.snapshot}
 
 
 def _step(name: str, conn: sqlite3.Connection, root: Path, *, dry_run: bool,

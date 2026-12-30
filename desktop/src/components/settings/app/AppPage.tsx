@@ -1,8 +1,8 @@
 /**
  * AppPage (Settings, This app; also what `backup`, `system` and `about` open) — whether all is
  * well with the app: the first line says what is not, or cannot be told (the service, the
- * hourly backup, an update that waits), the line under it the version and whether it is the
- * newest. Then the person's data (the hourly backup on this machine is the page's tinted card,
+ * backups, an update that waits), the line under it the version and whether it is the
+ * newest. Then the person's data (the backups on this machine are the page's tinted card,
  * the copy on GitHub, where it is), what to look at when something is wrong (the service, the
  * tools it needs, the logs, the setup wizard again), and which version this is, with its update.
  *
@@ -17,7 +17,7 @@ import { Act, Tag } from '../../look';
 import { Card, OpenFolder, Part, reasonOf, Row, SetPage, type Landing } from '../kit';
 import { useAppVersion } from '../settingsData';
 import GithubBackup from './GithubBackup';
-import HourlyBackup, { useHourlyBackup } from './HourlyBackup';
+import HourlyBackup, { backupFailed, useHourlyBackup } from './HourlyBackup';
 import UpdateRow from './UpdateRow';
 import { useUpdate } from './useUpdate';
 import { hasTools, useService, useTools } from './useService';
@@ -49,7 +49,7 @@ export default function AppPage({ at }: { at?: Landing }) {
     if (!service.running) return t('ui.Settings.appStopped');
     if (backup.isPending) return t('ui.Settings.appLooking');
     if (!backup.data) return t('ui.Settings.appBackupUnread');
-    if (backup.data.last_error) return t('ui.Settings.appBackup');
+    if (backupFailed(backup.data)) return t('ui.Settings.appBackup');
     if (!backup.data.enabled) return t('ui.Settings.appBackupOff');
     if (flow.state === 'ready') return t('ui.Settings.appRestart');
     return flow.version ? t('ui.Settings.appUpdate', { version: flow.version }) : t('ui.Settings.appWell');

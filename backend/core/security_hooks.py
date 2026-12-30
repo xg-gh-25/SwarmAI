@@ -1434,8 +1434,8 @@ def _migrate_patterns_file(path: Path, listed: list[str]) -> None:
     """Rewrite a file that still holds built-in (or obsolete) patterns so it holds only
     the user's own. Earlier releases seeded the file with every default, and a seeded
     copy would keep a pattern the code later removes loading for ever. The original is
-    first copied byte for byte (``shutil.copy2``) to ``<name>.bak-<UTC timestamp>``;
-    when that copy cannot be written the file is left as it is."""
+    first copied byte for byte (``shutil.copy2``) to ``<name>.bak-<UTC timestamp>``, the
+    newest of which is kept; when that copy cannot be written the file is left as it is."""
     defaults = set(DEFAULT_DANGEROUS_PATTERNS)
     if not any(p in defaults or p in _OBSOLETE_DANGEROUS_PATTERNS for p in listed):
         return
@@ -1456,6 +1456,9 @@ def _migrate_patterns_file(path: Path, listed: list[str]) -> None:
         backup.unlink(missing_ok=True)
         logger.warning("dangerous_commands.json not migrated: rewrite failed (%s)", exc)
         return
+    for old in path.parent.glob(f"{path.name}.bak-*"):
+        if old != backup:
+            old.unlink(missing_ok=True)
     logger.info("Migrated dangerous_commands.json to the user's own %d pattern(s); "
                 "the original is %s", len(own), backup)
 

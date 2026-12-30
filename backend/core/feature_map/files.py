@@ -34,7 +34,6 @@ import re
 import shutil
 import tempfile
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -507,8 +506,9 @@ def _record(project_dir: Path, repo: str, value: str) -> None:
         return
     target["features"] = value
     if path.is_file():
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        shutil.copy2(path, path.with_name(f"{path.name}.bak-{stamp}"))
+        # the one before this write, as core/local_binding keeps it; older ones are in the
+        # hourly snapshot (core/store_backup)
+        shutil.copy2(path, path.with_name(f"{path.name}.bak"))
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".bindings-", suffix=".yaml")
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         yaml.safe_dump(doc, fh, sort_keys=False, allow_unicode=True)

@@ -66,7 +66,6 @@ def _db_recovery(monkeypatch, tmp_path, name, content, reason):
         entry["reason"] = reason
     monkeypatch.setattr(aa, "get_app_data_dir", lambda: tmp_path)
     monkeypatch.setattr(data_safety, "read_recovery_marker", lambda d: {"pending": [entry]})
-    monkeypatch.setattr(data_safety, "isolated_store_kind", lambda p: "db")
     monkeypatch.setattr(data_safety, "recovery_choice",
                         lambda d, p: {"decision": None, "recover_error": None})
     items = aa._collect_db_recovery()

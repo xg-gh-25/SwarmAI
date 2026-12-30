@@ -1,4 +1,10 @@
-"""Local, versioned, hourly snapshots of the workspace's irreplaceable stores.
+"""The one owner of every backup on this machine: hourly snapshots of the workspace's
+irreplaceable files (this module), daily checked copies of the databases
+(``core/store_databases``), and the folder both live in (``core/store_backup_folder``).
+
+``take`` (``python -m core.store_backup take --why "<words>"``) makes both now, before a risky
+change: the one way for an agent and for product code, so nobody makes a copy of a store by
+hand. Design: ``docs/design/2026-12-30-one-backup-system.md``.
 
 Why: a deletion or overwrite that was approved by mistake must still be recoverable,
 without relying on any gate having judged it right. The snapshots stay on this machine;
@@ -7,7 +13,8 @@ this module never touches.
 
 What is copied: ``SOURCES`` under the workspace root (``config.get_swarmws()``), into
 ``<app data dir>/backups/stores/<UTC time>/`` (``config.get_app_data_dir()``, so
-``~/.swarm-ai`` on every platform). Nothing else under ``backups/`` is read or written.
+``~/.swarm-ai`` on every platform). The files chats point to (``<app data dir>/attachments``,
+``core/message_attachments``) are in it too, as ``chat-attachments``.
 
 One snapshot (``take_snapshot``):
 
@@ -46,13 +53,16 @@ locked is given up after ``DB_DEADLINE_S``, so one lock cannot stop every later 
 A file lock in the stores directory keeps a second process (the CLI ``run`` command) from
 writing at the same time. Problems that leave the person less protected are logged at
 WARNING: a skipped run for low disk, files not captured, a discarded unfinished
-snapshot, hard links not working, no complete snapshot for ``STALE_WARN_S``.
+snapshot, hard links not working, no complete snapshot for ``STALE_WARN_S``. After the
+snapshot the same thread, at a lower priority, makes the day's copy of the databases
+(``store_databases.daily``) and looks after the folder (``store_backup_folder``).
 
 Restore (CLI): ``python -m core.store_backup list [<path>]`` lists the snapshots, or the
 versions of one workspace path across them; ``restore <snapshot> <path> [--to <dest>]``
 writes a version back: it is copied next to the destination first, then whatever exists
 there is renamed to ``<name>.before-restore-<ts>`` (never overwritten) and the copy put in
-its place, so a restore that fails part way changes nothing. The person does the same in
+its place, so a restore that fails part way changes nothing. A database is asked for by its
+name (``restore <copy> data.db``) and is written into a new file. The person does the same in
 Settings, This app (``core/store_restore``, routes ``/api/system/store-backup``).
 """
 from __future__ import annotations
@@ -79,7 +89,24 @@ from urllib.parse import quote
 logger = logging.getLogger(__name__)
 
 #: The workspace stores that are backed up, relative to the workspace root.
-SOURCES: tuple[str, ...] = (".context", "Projects", "Knowledge/Library", "Services/social")
+SOURCES: tuple[str, ...] = (
+    ".context", "Projects", "Knowledge/Library",
+    *(f"Knowledge/{name}" for name in (
+        "Notes", "Designs", "Reports", "DailyActivity", "Learned", "Meetings", "Handoffs",
+        "Archives", "JobResults", "Mockups")),
+    "Attachments", "Services/social")
+
+#: What a disk with too little room for all of them still gets a backup of.
+FIRST_SOURCES: tuple[str, ...] = (".context", "Projects", "Knowledge/Library", "Services/social")
+
+#: The files the chats in data.db point to, by content (``core/message_attachments``). They are
+#: beside the database, not in the workspace, and a snapshot holds them under this name: on a
+#: file system that ignores case "attachments" would be the workspace's own "Attachments".
+CHAT_FILES = "chat-attachments"
+
+#: Large and made by SwarmAI (decks, videos): left out on purpose, and said wherever the
+#: backups are described (Settings, the docs), so that nobody counts on them.
+PRODUCED_MEDIA: tuple[str, ...] = ("Knowledge/Pollinate", "Services/motion-video")
 
 #: Directory names never entered: version-control internals and rebuildable trees.
 SKIP_DIR_NAMES: frozenset[str] = frozenset({
@@ -102,6 +129,8 @@ SKIP_RULES: tuple[tuple[str, str], ...] = (
      "copies of the person's own files for one writing session"),
     ("directory inside the bindings mirror (<app data dir>/bindings)",
      "the bind-managed clones of bound repos, restorable from their remotes"),
+    ("the folders " + " and ".join(PRODUCED_MEDIA),
+     "produced decks and videos: large, and named as not covered"),
     ("the snapshot store itself (<app data dir>/backups/stores)",
      "never back up the backups"),
     ("SQLite sidecar (" + ", ".join(SQLITE_SIDECARS) + ") next to an SQLite database",
@@ -149,6 +178,24 @@ def stores_root() -> Path:
 def workspace_root() -> Path:
     from config import get_swarmws
     return Path(get_swarmws())
+
+
+def _in(rel: str, sources: Iterable[str]) -> bool:
+    return any(rel == s or rel.startswith(s + "/") for s in sources)
+
+
+def _places(root: Path) -> dict[str, Path]:
+    """The sources that are not in the workspace, by their name in a snapshot. *root* is
+    ``<app data dir>/backups/stores``, so the data dir is the one these snapshots are of."""
+    return {CHAT_FILES: root.parent.parent / "attachments"}
+
+
+def live_path(root: Path, workspace: Path, rel: str) -> Path:
+    """Where the file a snapshot in *root* holds as *rel* lives."""
+    for name, place in _places(root).items():
+        if rel == name or rel.startswith(name + "/"):
+            return place / rel[len(name) + 1:] if rel != name else place
+    return workspace / rel
 
 
 def bindings_root() -> Path:
@@ -273,10 +320,11 @@ def select_keep(snapshots: Iterable[Snapshot], now: datetime) -> set[str]:
 
 def _removable_snapshot_dir(root: Path, name: str) -> Path:
     """The path of snapshot *name* under *root*, or ValueError when removing it could
-    touch anything but a snapshot: *root* must be a directory named ``backups/stores``,
-    *name* a snapshot name, the entry a real directory directly inside *root*."""
-    if root.name != "stores" or root.parent.name != "backups":
-        raise ValueError(f"not a backups/stores directory: {root}")
+    touch anything but a snapshot: *root* must be a directory named ``backups/stores`` (or
+    ``backups/databases``, whose copies are named and removed the same way), *name* a
+    snapshot name, the entry a real directory directly inside *root*."""
+    if root.name not in ("stores", "databases") or root.parent.name != "backups":
+        raise ValueError(f"not a backups/stores or backups/databases directory: {root}")
     if _parse_ts(name) is None or "/" in name or "\\" in name:
         raise ValueError(f"not a snapshot name: {name!r}")
     path = root / name
@@ -427,6 +475,12 @@ def _is_link_entry(e) -> bool:
     return False
 
 
+def is_link(path: Path) -> bool:
+    """A symbolic link, or a junction (Windows), which ``is_symlink`` does not count."""
+    is_junction = getattr(os.path, "isjunction", None)
+    return path.is_symlink() or bool(is_junction and is_junction(path))
+
+
 def _excluded(real: Path, excluded: list[tuple[Path, str]]) -> Optional[str]:
     for root, rule in excluded:
         if real == root or real.is_relative_to(root):
@@ -435,8 +489,9 @@ def _excluded(real: Path, excluded: list[tuple[Path, str]]) -> Optional[str]:
 
 
 def walk_sources(workspace: Path, sources: Iterable[str] = SOURCES,
-                 bindings: Optional[Path] = None, store: Optional[Path] = None) -> _Walk:
-    """List the sources. The top of a store is followed when it is itself a link (the
+                 bindings: Optional[Path] = None, store: Optional[Path] = None,
+                 places: Optional[dict[str, Path]] = None) -> _Walk:
+    """List the sources (each below *workspace*, or where *places* says). The top of a store is followed when it is itself a link (the
     store moved to another disk); below it no link is followed. *bindings* and *store*
     (the snapshot store) are left out wherever they turn up."""
     walk = _Walk()
@@ -445,7 +500,7 @@ def walk_sources(workspace: Path, sources: Iterable[str] = SOURCES,
         walk.skipped[rule] = walk.skipped.get(rule, 0) + 1
 
     for src in sources:
-        top = workspace / src
+        top = (places or {}).get(src) or workspace / src
         if not top.is_dir():
             continue
         try:
@@ -725,12 +780,30 @@ def _write_snapshot(root: Path, workspace: Path, now: datetime, result: Result,
         result.status, result.reason = "skipped", f"a snapshot {name} exists"
         return
     prev, prev_entries = _dedup_base(root)
-    walk = walk_sources(workspace, sources, bindings, store=root)
+    walk = walk_sources(workspace, sources, bindings, store=root, places=_places(root))
+    earlier: set[str] = set()              # files held in their earlier version, for want of space
 
     to_copy = [rel for rel, e in walk.entries.items()
                if e["t"] == "file" and not _same_in_previous(prev_entries, rel, e)]
     need = sum(walk.entries[r]["sig"][0] for r in to_copy)
     free, reserve = shutil.disk_usage(root).free, MIN_FREE_BYTES if min_free is None else min_free
+    if free < need + reserve:
+        # a large attachment must not end the backup of what matters most
+        first = [r for r in to_copy if _in(r, FIRST_SOURCES)]
+        core = sum(walk.entries[r]["sig"][0] for r in first)
+        if len(first) < len(to_copy) and free >= core + reserve:
+            result.reason = (f"low disk: {free} bytes free, {need} to copy + {reserve} kept free; "
+                             f"only {', '.join(FIRST_SOURCES)} are complete")
+            for rel in set(to_copy) - set(first):
+                old = prev_entries.get(rel)
+                if old is not None and old.get("t") == "file":
+                    walk.entries[rel] = dict(old)     # the version there is stays in a backup
+                    earlier.add(rel)
+                else:
+                    del walk.entries[rel]
+                source = next(s for s in sources if _in(rel, (s,)))
+                walk.not_captured[source] = "low disk: its new and changed files are left out"
+            need = core
     if free < need + reserve:
         result.status = "skipped"
         result.reason = (f"low disk: {free} bytes free, {need} to copy + {reserve} kept free")
@@ -751,7 +824,7 @@ def _write_snapshot(root: Path, workspace: Path, now: datetime, result: Result,
     try:
         for rel in sorted(walk.entries):           # parents sort before their children
             e = dict(walk.entries[rel])
-            src, dst = workspace / rel, data / rel
+            src, dst = live_path(root, workspace, rel), data / rel
             if e["t"] == "dir":
                 dst.mkdir(parents=True, exist_ok=True)
                 entries[rel] = e
@@ -776,7 +849,7 @@ def _write_snapshot(root: Path, workspace: Path, now: datetime, result: Result,
                     entries[rel] = e
                     continue
                 link_failed += 1
-            why = _capture(src, dst, e)
+            why = "low disk" if rel in earlier else _capture(src, dst, e)
             if why == "vanished":
                 vanished += 1
                 continue
@@ -814,22 +887,26 @@ def _write_snapshot(root: Path, workspace: Path, now: datetime, result: Result,
 
 
 class _StoresLock:
-    """A non-blocking, cross-process lock on ``<stores>/.lock``."""
+    """A cross-process lock on ``<stores>/.lock``, tried again for *wait_s* seconds (0: once)."""
 
-    def __init__(self, root: Path):
-        self.path = root / _LOCK
+    def __init__(self, root: Path, wait_s: float = 0.0):
+        self.path, self.wait_s = root / _LOCK, wait_s
         self.fd = None
 
     def __enter__(self) -> bool:
         from utils.file_lock import flock_exclusive_nb
+        end = time.monotonic() + self.wait_s
         self.fd = open(self.path, "a+")  # noqa: SIM115 — closed in __exit__
-        try:
-            flock_exclusive_nb(self.fd)
-            return True
-        except OSError:
-            self.fd.close()
-            self.fd = None
-            return False
+        while True:
+            try:
+                flock_exclusive_nb(self.fd)
+                return True
+            except OSError:
+                if time.monotonic() >= end:
+                    self.fd.close()
+                    self.fd = None
+                    return False
+            time.sleep(0.2)
 
     def __exit__(self, *exc) -> None:
         if self.fd is not None:
@@ -841,11 +918,14 @@ class _StoresLock:
 
 
 def take_snapshot(*, root: Optional[Path] = None, workspace: Optional[Path] = None,
-                  now: Optional[datetime] = None, sources: Iterable[str] = SOURCES,
-                  bindings: Optional[Path] = None, min_free: Optional[int] = None) -> Result:
+                  now: Optional[datetime] = None,
+                  sources: Iterable[str] = (*SOURCES, CHAT_FILES),
+                  bindings: Optional[Path] = None, min_free: Optional[int] = None,
+                  wait_s: float = 0.0) -> Result:
     """Write one snapshot, then prune. Never raises: the outcome is the Result (and
     ``<stores>/.last-run.json``, which says "running" while it runs). *min_free*: bytes
-    to leave free on the disk (default: ``MIN_FREE_BYTES``)."""
+    to leave free on the disk (default: ``MIN_FREE_BYTES``). *wait_s*: how long to wait for
+    another process's snapshot to end (the schedule does not wait: the next hour comes)."""
     root = root or stores_root()
     workspace = workspace or workspace_root()
     if bindings is None:
@@ -855,7 +935,7 @@ def take_snapshot(*, root: Optional[Path] = None, workspace: Optional[Path] = No
     result = Result(status="failed")
     try:
         root.mkdir(parents=True, exist_ok=True)
-        with _StoresLock(root) as got:
+        with _StoresLock(root, wait_s) as got:
             if not got:
                 result.status, result.reason = "skipped", "another snapshot is running"
                 return result
@@ -905,8 +985,39 @@ def should_run(owns_backend_json: bool, carrier: Optional[str] = None) -> bool:
     return bool(owns_backend_json) and carrier != EPHEMERAL_CARRIER
 
 
-def start_background_snapshot(run: Callable[[], Result] = take_snapshot) -> bool:
-    """Start one snapshot in its own thread; False (skipped) while the last one runs. A
+def _lower_priority() -> None:
+    """This thread's work comes after the person's: a nicer thread on Linux, the utility
+    class on macOS (which also slows its disk use), background mode on Windows. Best effort."""
+    try:
+        if sys.platform == "darwin":
+            import ctypes
+            ctypes.CDLL(None).pthread_set_qos_class_self_np(0x11, 0)      # QOS_CLASS_UTILITY
+        elif os.name == "nt":
+            import ctypes
+            k = ctypes.windll.kernel32
+            k.GetCurrentThread.restype = ctypes.c_void_p
+            k.SetThreadPriority(ctypes.c_void_p(k.GetCurrentThread()), 0x00010000)   # background
+        else:
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)    # a thread on Linux
+    except Exception:  # noqa: BLE001 — it only runs at the usual priority then
+        logger.debug("store_backup: priority not lowered", exc_info=True)
+
+
+def hourly() -> None:
+    """What the schedule runs, in its own thread: the files' snapshot, then, once a day, the
+    databases' copies, then the look after the folder they are in. A part that fails does not
+    stop the next one."""
+    from core import store_backup_folder, store_databases, store_restore
+    _lower_priority()
+    for part in (take_snapshot, store_databases.daily, store_restore.tidy, store_backup_folder.look_after):
+        try:
+            part()
+        except Exception:  # noqa: BLE001 — logged; the next hour tries again
+            logger.exception("store_backup: %s failed", part.__name__)
+
+
+def start_background_snapshot(run: Callable[[], object] = hourly) -> bool:
+    """Start one run in its own thread; False (skipped) while the last one runs. A
     daemon thread: stopping the backend stops it, and the next run discards what it left."""
     global _worker, _worker_started
     with _worker_guard:
@@ -973,6 +1084,12 @@ async def run_loop(*, first_delay: float = FIRST_DELAY_S, interval: int = INTERV
 
 async def _run_loop(first_delay: float, interval: int) -> None:
     since = datetime.now(timezone.utc)
+    try:
+        from core import store_backup_folder
+        # before anything else can be put there: what is there now is never removed by itself
+        await asyncio.to_thread(store_backup_folder.begin)
+    except Exception:  # noqa: BLE001 — tried again by every run
+        logger.exception("store_backup: the backups folder could not be read")
     await asyncio.sleep(first_delay)
     while True:
         try:
@@ -982,7 +1099,8 @@ async def _run_loop(first_delay: float, interval: int) -> None:
             if stale:
                 logger.warning("store_backup: %s; see %s", stale, root / _STATUS)
             wait = await asyncio.to_thread(seconds_until_due, root, now, interval)
-            if wait <= 0:
+            from core import store_databases
+            if wait <= 0 or await asyncio.to_thread(store_databases.is_due):
                 start_background_snapshot()
                 wait = interval
         except Exception:  # noqa: BLE001 — the loop outlives one bad tick
@@ -1006,8 +1124,9 @@ def _workspace_rel(path: str, workspace: Path) -> str:
     if not parts or ".." in parts:
         raise ValueError(f"not a workspace path: {path!r}")
     rel = "/".join(parts)
-    if not any(rel == s or rel.startswith(s + "/") for s in SOURCES):
-        raise ValueError(f"{rel} is not in a backed-up store ({', '.join(SOURCES)})")
+    stores = (*SOURCES, CHAT_FILES)
+    if not _in(rel, stores):
+        raise ValueError(f"{rel} is not in a backed-up store ({', '.join(stores)})")
     return rel
 
 
@@ -1139,6 +1258,69 @@ def restore(root: Path, snapshot: str, rel: str, dest: Path,
             "moved_aside": [str(a) for _, a in moved]}
 
 
+# ── before a risky change ──────────────────────────────────────────────────
+
+#: how long ``take`` waits for a run that is under way (a large database takes a minute or two)
+TAKE_WAIT_S = 900.0
+
+
+class NotTaken(RuntimeError):
+    """``take`` could not make what was asked for: the change it was for must not run.
+    ``bad_copy``: a copy was made and was not right."""
+
+    def __init__(self, why: str, bad_copy: bool = False):
+        super().__init__(why)
+        self.bad_copy = bad_copy
+
+
+@dataclass(frozen=True)
+class Taken:
+    """What there is to go back to. ``databases``: per store ``{copy, path, reused, rows}``.
+    ``not_captured``: files the snapshot had to leave out (one that kept changing), and why."""
+    snapshot: Optional[str]
+    databases: dict
+    not_captured: dict = field(default_factory=dict)
+
+
+def take(why: str, *, stores: Optional[Iterable[str]] = None, files: bool = True,
+         data_dir: Optional[Path] = None, workspace: Optional[Path] = None,
+         now: Optional[datetime] = None, min_free: Optional[int] = None,
+         wait_s: float = TAKE_WAIT_S) -> Taken:
+    """A snapshot of the files (unless *files* is False) and a checked copy of each database in
+    *stores* (default: all there are), NOW, before the change *why* says. A database that has
+    not changed since its newest copy is not copied again: that copy is the answer. Raises
+    ``NotTaken`` unless everything asked for is there. Blocking: never on the event loop."""
+    from core import store_databases
+    data_dir = data_dir or stores_root().parent.parent
+    snapshot, left_out = None, {}
+    if files:
+        r = take_snapshot(root=data_dir / "backups" / "stores", workspace=workspace, now=now,
+                          bindings=data_dir / "bindings", min_free=min_free, wait_s=wait_s)
+        if r.status == "skipped" and r.reason.startswith("a snapshot "):
+            snapshot = _ts(now or datetime.now(timezone.utc))     # one of this very second
+        elif r.status != "complete" or r.reason.startswith("low disk"):
+            raise NotTaken(f"no snapshot of the files: {r.reason}")
+        else:
+            snapshot, left_out = r.snapshot, r.not_captured
+    return Taken(snapshot, store_databases.copy_before(
+        why, stores=stores, data_dir=data_dir, now=now, min_free=min_free, wait_s=wait_s), left_out)
+
+
+def _print_taken(t: Taken) -> None:
+    print(f"files: snapshot {t.snapshot}")
+    for path, reason in t.not_captured.items():
+        print(f"  not in it: {path} ({reason})")
+    for store, d in t.databases.items():
+        print(f"{store}: copy {d['copy']} "
+              f"({'unchanged since then, not copied again' if d['reused'] else 'made and checked now'})")
+    print("\nTo go back:\n"
+          f"  a file or folder:  py -m core.store_backup restore {t.snapshot} <path>\n"
+          + "".join(f"  {store}:  py -m core.store_backup restore {d['copy']} {store}"
+                    "   (into a new file; the store in use is not touched)\n"
+                    for store, d in t.databases.items())
+          + "  as the store in use: the person chooses it in Settings > This app")
+
+
 def _print_rows(rows: list[dict], cols: list[str]) -> None:
     widths = {c: max(len(c), *(len(str(r.get(c, ""))) for r in rows)) for c in cols} if rows \
         else {c: len(c) for c in cols}
@@ -1155,14 +1337,24 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_list.add_argument("path", nargs="?")
     p_list.add_argument("--json", action="store_true")
     p_list.add_argument("--skips", action="store_true", help="print the skip list")
-    p_res = sub.add_parser("restore", help="restore a path from a snapshot")
-    p_res.add_argument("snapshot")
+    p_res = sub.add_parser("restore", help="restore a path from a snapshot, or a database "
+                                           "(data.db, ingestion.db) from a copy into a new file")
+    p_res.add_argument("snapshot", help="its name in `list`")
     p_res.add_argument("path")
     p_res.add_argument("--to", dest="dest")
+    p_take = sub.add_parser("take", help="before a risky change: a snapshot of the files and a "
+                                         "checked copy of the databases, now")
+    p_take.add_argument("--why", required=True, help="the change it is for, in a few words")
     sub.add_parser("run", help="take one snapshot now")
     args = ap.parse_args(argv)
     root, ws = stores_root(), workspace_root()
+    from core import store_backup_folder, store_databases
     try:
+        if args.cmd != "list":
+            store_backup_folder.begin()       # what this writes is not there before it began
+        if args.cmd == "take":
+            _print_taken(take(args.why))
+            return 0
         if args.cmd == "list":
             if args.skips:
                 _print_rows([{"skipped": a, "why": b} for a, b in SKIP_RULES], ["skipped", "why"])
@@ -1184,22 +1376,31 @@ def main(argv: Optional[list[str]] = None) -> int:
                             row["entries"] = "manifest unreadable"
                     rows.append(row)
                 cols = ["snapshot", "complete", "entries", "copied", "linked", "not_captured"]
+            copies = [] if args.path else store_databases.rows()
             if args.json:
-                print(json.dumps(rows, indent=1))
+                print(json.dumps(rows if args.path else {"files": rows, "databases": copies}, indent=1))
             else:
                 print(f"snapshots in {root}")
                 _print_rows(rows, cols)
+                if not args.path:
+                    print(f"\ncopies of the databases in {store_databases.databases_root()}")
+                    _print_rows(copies, ["copy", "store", "size", "why"])
+            return 0
+        if args.cmd == "restore" and args.path in store_databases.STORES:
+            print(json.dumps(store_databases.restore(
+                args.snapshot, args.path, Path(args.dest).expanduser() if args.dest else None),
+                indent=1))
             return 0
         if args.cmd == "restore":
             rel = _workspace_rel(args.path, ws)
-            dest = Path(args.dest).expanduser() if args.dest else ws / rel
+            dest = Path(args.dest).expanduser() if args.dest else live_path(root, ws, rel)
             print(json.dumps(restore(root, args.snapshot, rel, dest), indent=1))
             return 0
         if args.cmd == "run":
             r = take_snapshot()
             print(json.dumps(r.as_dict(), indent=1))
             return 0 if r.status != "failed" else 1
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, NotTaken) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

@@ -528,7 +528,7 @@ def protected_roots(workspace: "str | os.PathLike[str] | None" = None,
     """``(kind, real path)`` for every directory the rm shim refuses to delete, computed
     for this platform: ``root`` (``/`` or a drive root), ``system`` (``/``'s direct
     children), ``home``, ``home-child``, ``mount``, ``workspace``, ``ancestor`` (of the
-    workspace), ``app`` (SwarmAI's data directory, its saved copies and these shims), and
+    workspace), ``app`` (SwarmAI's data directory, its saved copies, its backups and these shims), and
     ``store`` (``Projects`` and each Brain in it, ``Knowledge``, ``Knowledge/Library``,
     ``.context``: §3.1 item 6, the person's). One line per path, the first kind that names
     it. Two more kinds are not refused themselves: ``store-parent`` (``Projects``: any
@@ -556,7 +556,8 @@ def protected_roots(workspace: "str | os.PathLike[str] | None" = None,
     from config import get_app_data_dir
     app = _real(get_app_data_dir())
     from core.preserve import store_dir
-    for p in (app, _real(store_dir()), _real(shim_root()), _real(bin_dir())):
+    backups = [os.path.join(app, "backups", *x) for x in ((), ("stores",), ("databases",))]
+    for p in (app, _real(store_dir()), _real(shim_root()), _real(bin_dir()), *backups):
         add("app", p)
     if sys.platform != "win32":
         add("root", "/")

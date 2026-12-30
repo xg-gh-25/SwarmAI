@@ -1,24 +1,54 @@
 /**
- * The hourly backup on this machine (backend core/store_restore, `/system/store-backup`):
- * whether it runs, the ones there are, one folder of one of them, and putting a file or
- * folder back. The person's only, reads too: they carry the caller key.
+ * The backups on this machine (backend core/store_restore, `/system/store-backup`): whether they
+ * run, the ones there are of the files and of the databases, their size and what is in none, one
+ * folder of one of them, putting a file or folder back, and going back to a copy of a database.
+ * The person's only, reads too: they carry the caller key.
  *
- * @exports storeBackupService, StoreBackup, BackupEntry, BackupFolder, GotBack, backupRefusal
+ * @exports storeBackupService, StoreBackup, DatabaseBackup, GoingBack, BackupEntry, BackupFolder, GotBack, backupRefusal
  */
 import api, { isApiError } from './api';
+
+/** `data.db`: chats, sessions, ToDos; `ingestion.db`: what was learned. */
+export type Database = 'data.db' | 'ingestion.db';
+
+export interface DatabaseBackup {
+  store: Database;
+  last_at: string | null;
+  /** why the last try made none */
+  last_error: 'low_disk' | 'failed' | null;
+  count: number;
+  oldest_at: string | null;
+  /** newest first; `why`: the change it was made before, empty for the daily one */
+  copies: Array<{ name: string; at: string; why: string; bytes: number }>;
+}
+
+/** A copy of a database on its way back: it is put in place at the backend's next start. */
+export interface GoingBack {
+  store: Database;
+  copy: string;
+  at: string | null;
+  state: 'preparing' | 'waiting' | 'failed';
+  code: 'no_space' | 'failed' | 'not_placed' | null;
+}
 
 export interface StoreBackup {
   /** this SwarmAI takes one every hour */
   enabled: boolean;
   last_at: string | null;
-  /** why the last run left none; null when it left one, runs now or never ran */
-  last_error: 'low_disk' | 'failed' | null;
+  /** why the last run left none, or (`low_disk_part`) not a full one; null when it left one, runs now or never ran */
+  last_error: 'low_disk' | 'low_disk_part' | 'failed' | null;
   count: number;
   oldest_at: string | null;
   /** the folder they are in */
   path: string;
-  /** newest first */
+  /** of the files, newest first */
   snapshots: Array<{ name: string; at: string }>;
+  databases: DatabaseBackup[];
+  /** all backups on the disk, measured once a day; null before that */
+  used_bytes: number | null;
+  /** folders of the workspace in no backup; `media`: left out for their size */
+  not_covered: Array<{ path: string; media: boolean }>;
+  going_back: GoingBack | null;
 }
 
 export interface BackupEntry {
@@ -53,6 +83,14 @@ export const storeBackupService = {
   },
   async restore(snapshot: string, path: string): Promise<GotBack> {
     return (await api.post<GotBack>('/system/store-backup/restore', { snapshot, path })).data;
+  },
+  /** Gets the copy ready for the next start; how far it is: `overview().going_back`. */
+  async goBack(store: Database, copy: string): Promise<GoingBack> {
+    return (await api.post<GoingBack>('/system/store-backup/databases/go-back', { store, copy_name: copy })).data;
+  },
+  /** Takes that choice back. */
+  async stay(store: Database): Promise<void> {
+    await api.post('/system/store-backup/databases/stay', { store });
   },
 };
 

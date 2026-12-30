@@ -6,7 +6,7 @@ import asyncio
 import contextvars
 import json
 import logging
-import shutil
+import sqlite3
 import time
 from datetime import datetime
 from pathlib import Path
@@ -1427,6 +1427,9 @@ CURRENT_SCHEMA_VERSION = 41
 #: that hangs fails this start, and the supervisor starts it again.
 MIGRATION_LOCK_WAIT_S = 45.0
 
+#: left free on the disk after the copy a migration needs (SQLiteDatabase.checked_copy_first)
+MIGRATION_MIN_FREE = 200 << 20
+
 #: core/model_wait: one row per session whose turn waits (migration v39)
 _MODEL_WAITS_DDL = """
     CREATE TABLE IF NOT EXISTS model_waits (
@@ -2243,6 +2246,7 @@ class SQLiteDatabase(BaseDatabase):
 
         self.db_path = db_path
         self._initialized = False
+        self._copied_first = False
 
         # Initialize tables
         self._agents = SQLiteTable[dict]("agents", self.db_path)
@@ -2311,6 +2315,39 @@ class SQLiteDatabase(BaseDatabase):
                 logger.info("DB init: migrations completed in %.2fs (total: %.2fs)", t3 - t2, t3 - t0)
 
         self._initialized = True
+
+    #: a checked copy is being made now, and how many were (main._within: that is no hang)
+    copying, copies = False, 0
+
+    async def checked_copy_first(self, change: str, conn: aiosqlite.Connection | None = None) -> None:
+        """Before a step that drops, deletes or rebuilds stored data: a checked copy of this
+        store (``store_backup.take``), kept in ``backups/`` beside it. Raises when there is
+        none, and the step does not run (AGENT § Safety). Call it outside a transaction; what
+        *conn* has not committed yet is committed first, so that it is in the copy. One copy
+        serves every step of one start: it holds the store as the person last used it. The
+        reserve is small: a start that is refused for want of 2 GB would stop the app. A store
+        that is itself damaged raises the ``sqlite3.DatabaseError`` it is: the start then sets
+        it aside and tells the person (main._init_db_bounded), instead of failing for ever."""
+        from core import store_backup
+        if conn is not None:
+            await conn.commit()
+        if self._copied_first:
+            return
+        SQLiteDatabase.copying = True
+        try:
+            await asyncio.to_thread(
+                store_backup.take, f"before the migration: {change}", stores=(self.db_path.name,),
+                files=False, data_dir=self.db_path.parent, min_free=MIGRATION_MIN_FREE)
+            self._copied_first = True
+        except store_backup.NotTaken as exc:
+            from core.store_databases import damaged
+            broken = await asyncio.to_thread(damaged, self.db_path) if exc.bad_copy else None
+            if broken:
+                raise sqlite3.DatabaseError(f"database disk image is malformed: {broken}") from None
+            raise
+        finally:
+            SQLiteDatabase.copying = False
+            SQLiteDatabase.copies += 1
 
     async def _run_migrations(self, conn: aiosqlite.Connection) -> None:
         """Run database migrations. Two phases:
@@ -2928,18 +2965,12 @@ class SQLiteDatabase(BaseDatabase):
             # removed 2026-08-14) needs the sqlite-vec module to drop and holds no
             # data, so it is left alone. Freed pages are reused; the file shrinks
             # only on a VACUUM.
-            try:
-                for _tbl in ("transcript_fts", "transcript_chunks",
-                             "transcript_chunks_index_state"):
-                    await conn.execute(f"DROP TABLE IF EXISTS {_tbl}")
-                cursor = await conn.execute("PRAGMA user_version")
-                if (await cursor.fetchone())[0] >= 12:
-                    await conn.execute("PRAGMA user_version = 13")
-                await conn.commit()
-                logger.info("Migration v13: dropped transcript_chunks / transcript_fts")
-            except Exception as exc:
-                logger.error("Migration v13: transcript drop failed (will retry on "
-                             "next startup): %s: %s", type(exc).__name__, exc)
+            # The drop is one of the cleanups (``_drop_old_transcripts``): it only gives
+            # space back, so it never holds up a start.
+            cursor = await conn.execute("PRAGMA user_version")
+            if (await cursor.fetchone())[0] >= 12:
+                await conn.execute("PRAGMA user_version = 13")
+            await conn.commit()
 
         if current_version < 14:
             # Version 14: send_requests (core/send_requests.py, design
@@ -3035,6 +3066,7 @@ class SQLiteDatabase(BaseDatabase):
             )).fetchone()
             schema_sql = str(schema_row[0] if schema_row else "")
             if "root_id" not in names or "'measured'" not in schema_sql:
+                await self.checked_copy_first("v17 rebuilds session_inputs", conn)
                 await conn.execute("BEGIN")
                 try:
                     await conn.execute("ALTER TABLE session_inputs RENAME TO session_inputs_v16")
@@ -3904,6 +3936,7 @@ class SQLiteDatabase(BaseDatabase):
             # to BOTH the CREATE and the INSERT..SELECT here, or they will be silently
             # DROPPED. The additive migration (Step 3) runs AFTER this block precisely to
             # avoid that drop.
+            await self.checked_copy_first("todos is rebuilt with a wider source_type", conn)
             await conn.execute("BEGIN IMMEDIATE")
             try:
                 await conn.execute("""
@@ -4009,6 +4042,7 @@ class SQLiteDatabase(BaseDatabase):
 
         if legacy_table_exists:
             logger.info("Legacy cleanup: Detected swarm_workspaces table, starting clean-slate removal")
+            await self.checked_copy_first("swarm_workspaces is dropped", conn)
 
             legacy_paths: list[str] = []
             try:
@@ -4052,10 +4086,12 @@ class SQLiteDatabase(BaseDatabase):
 
                 if Path(expanded).exists() and Path(expanded).is_dir():
                     try:
-                        shutil.rmtree(expanded)
-                        logger.info("Legacy cleanup: Removed legacy workspace directory: %s", expanded)
+                        # the person's files, in no backup: to the Trash, never deleted
+                        from send2trash import send2trash
+                        await asyncio.to_thread(send2trash, expanded)
+                        logger.info("Legacy cleanup: Moved legacy workspace directory to the Trash: %s", expanded)
                     except Exception as e:
-                        logger.warning("Legacy cleanup: Failed to remove directory %s: %s", expanded, e)
+                        logger.warning("Legacy cleanup: %s stays where it is: %s", expanded, e)
 
             try:
                 cursor = await conn.execute(
@@ -4072,8 +4108,27 @@ class SQLiteDatabase(BaseDatabase):
 
             logger.info("Legacy cleanup: Clean-slate removal complete")
 
+        await self._drop_old_transcripts(conn)
+
         # ── Task data migration (idempotent) ──
         await self._migrate_existing_task_data(conn)
+
+    async def _drop_old_transcripts(self, conn: aiosqlite.Connection) -> None:
+        """The transcript recall index of schema 12 and before (v13). A copy first: transcripts
+        older than the CLI keeps them are only in it. Without one the tables stay, and the next
+        start tries again."""
+        if not await (await conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='transcript_chunks'")).fetchone():
+            return
+        try:
+            await self.checked_copy_first("transcript_chunks is dropped", conn)
+            for table in ("transcript_fts", "transcript_chunks", "transcript_chunks_index_state"):
+                await conn.execute(f"DROP TABLE IF EXISTS {table}")
+            await conn.commit()
+            logger.info("Cleanup: dropped transcript_chunks / transcript_fts")
+        except Exception as exc:  # noqa: BLE001 — only space is lost; tried again at the next start
+            logger.warning("Cleanup: the old transcript tables stay for now: %s: %s",
+                           type(exc).__name__, exc)
 
     async def _migrate_existing_task_data(self, conn: aiosqlite.Connection) -> None:
         """Migrate existing task data for workspace refactor.

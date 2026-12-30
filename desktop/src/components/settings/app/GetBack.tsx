@@ -17,7 +17,7 @@ import { Act, Chevron, Fact, Go, Icon, Tag } from '../../look';
 import { ReadFailed, reasonOf } from '../kit';
 import { dayOf, hourOf, momentOf } from './when';
 
-type Snapshot = StoreBackup['snapshots'][number];
+export type Snapshot = StoreBackup['snapshots'][number];
 type Lang = { t: (key: string, values?: Record<string, unknown>) => string };
 
 const REFUSED = new Set(['no_backup', 'not_in_backup', 'whole_store', 'in_the_way', 'no_space', 'set_aside', 'failed']);
@@ -28,18 +28,20 @@ function whyNot(e: unknown, { t }: Lang): string {
 
 const STORES: Record<string, string> = {
   '.context': 'ui.Settings.storeContext', Projects: 'ui.Settings.storeProjects', 'Knowledge/Library': 'ui.Settings.storeLibrary',
-  'Services/social': 'ui.Settings.storeSocial',
+  Attachments: 'ui.Settings.storeAttachments', 'Services/social': 'ui.Settings.storeSocial',
 };
+/** The store *path* is in: a folder in Knowledge or Services is one, any other top folder is. */
+const storeOf = (path: string) => /^(?:(?:Knowledge|Services)\/)?[^/]+/.exec(path)?.[0] ?? '';
 /** A store is one step of the way, though the library is two folders deep. */
 function stepsOf(path: string): string[] {
-  const store = Object.keys(STORES).find((s) => path === s || path.startsWith(`${s}/`));
+  const store = storeOf(path);
   if (!store) return [];
   const rest = path.slice(store.length + 1).split('/').filter(Boolean);
   return [store, ...rest.map((_, i) => `${store}/${rest.slice(0, i + 1).join('/')}`)];
 }
 /** The file name the backend gives what is kept; the time in it is known only afterwards. */
 const keptAs = (name: string) => `${name}.before-restore-…`;
-const nameOf = (path: string, { t }: Lang) => (STORES[path] ? t(STORES[path]) : path.slice(path.lastIndexOf('/') + 1));
+const nameOf = (path: string, { t }: Lang) => (STORES[path] ? t(STORES[path]) : storeOf(path) === path ? path : path.slice(path.lastIndexOf('/') + 1));
 
 export default function GetBack({ snapshots, onClose, onRunning }: { snapshots: Snapshot[]; onClose: () => void; onRunning: (yes: boolean) => void }) {
   const { t } = useTranslation();
@@ -67,7 +69,8 @@ export default function GetBack({ snapshots, onClose, onRunning }: { snapshots: 
 
 type Title = (text: string) => React.ReactNode;
 
-function When({ snapshots, title, onPick }: { snapshots: Snapshot[]; title: React.ReactNode; onPick: (s: Snapshot) => void }) {
+/** The times there is one of, by day. */
+export function When({ snapshots, title, onPick }: { snapshots: Snapshot[]; title: React.ReactNode; onPick: (s: Snapshot) => void }) {
   const { i18n } = useTranslation();
   const lang = i18n.language ?? 'en';
   const days = useMemo(() => {
@@ -141,7 +144,7 @@ function Line({ e, onPath, onChoose }: { e: BackupEntry; onPath: (p: string) => 
       {e.kind === 'folder'
         ? <button type="button" className="lk-row text-left" onClick={() => onPath(e.path)} data-testid={`backup-enter-${e.path}`}>{what}<Chevron /></button>
         : <span className="lk-row">{what}</span>}
-      {!STORES[e.path] && (
+      {storeOf(e.path) !== e.path && (
         <Act small icon="restore" onClick={() => onChoose(e)} aria-label={t('ui.Settings.getBackNamed', { name })} data-testid={`backup-choose-${e.path}`}>{t('ui.Settings.getBack')}</Act>
       )}
     </li>

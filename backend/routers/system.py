@@ -916,7 +916,7 @@ async def restore_backup(body: RestoreBody):
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
-# ── The hourly backup on this machine (core/store_backup) ─────────
+# ── The backups on this machine (core/store_backup) ───────────────
 # Person only, reads too: the copies hold private memory. The page asks for the caller key on
 # these reads (desktop services/storeBackup.ts).
 
@@ -938,7 +938,7 @@ async def _store_restore(run, fn, *args) -> dict:
 
 @router.get("/store-backup", dependencies=[Depends(person_only("reading the backups on this machine"))])
 async def store_backup_overview() -> dict:
-    """Whether the hourly backup runs, its last one and the ones there are."""
+    """What is backed up, when last, the ones there are, their size and what is in none."""
     from core import executors, store_restore
     return await _store_restore(executors.run_nav, store_restore.overview)
 
@@ -955,6 +955,30 @@ async def store_backup_restore(body: StoreRestoreBody) -> dict:
     """Put one file or folder back; what is there now is kept beside it under another name."""
     from core import executors, store_restore
     return await _store_restore(executors.run_nav_action, store_restore.get_back, body.snapshot, body.path)
+
+
+class GoBackBody(BaseModel):
+    """One database (``data.db``, ``ingestion.db``) as it was in one of its copies."""
+    store: str
+    copy_name: str
+
+
+class StayBody(BaseModel):
+    store: str
+
+
+@router.post("/store-backup/databases/go-back", dependencies=[Depends(person_only("going back to a copy of a database"))])
+async def store_backup_go_back(body: GoBackBody) -> dict:
+    """Get a copy ready for the next start; the store in use is not touched (``core/store_restore.go_back``)."""
+    from core import executors, store_restore
+    return await _store_restore(executors.run_nav_action, store_restore.go_back, body.copy_name, body.store)
+
+
+@router.post("/store-backup/databases/stay", dependencies=[Depends(person_only("keeping the database in use"))])
+async def store_backup_stay(body: StayBody) -> dict:
+    """Take that choice back."""
+    from core import executors, store_restore
+    return await _store_restore(executors.run_nav_action, store_restore.stay, body.store)
 
 
 # ── Frontend log forwarding (observability) ──────────────────────

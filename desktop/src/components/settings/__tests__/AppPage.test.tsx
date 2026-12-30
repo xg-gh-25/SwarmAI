@@ -26,7 +26,7 @@ vi.mock('../../../services/updater', () => ({
 }));
 
 const kept = (over: Partial<StoreBackup> = {}): StoreBackup => ({ enabled: true, last_at: '2026-12-28T10:00:00+00:00', last_error: null, count: 1,
-  oldest_at: '2026-12-28T10:00:00+00:00', path: '/data/backups/stores', snapshots: [{ name: '20261228T100000Z', at: '2026-12-28T10:00:00+00:00' }], ...over });
+  oldest_at: '2026-12-28T10:00:00+00:00', path: '/data/backups/stores', snapshots: [{ name: '20261228T100000Z', at: '2026-12-28T10:00:00+00:00' }], databases: [], used_bytes: null, not_covered: [], going_back: null, ...over });
 const title = () => screen.getByTestId('place-title').textContent;
 const sub = () => screen.getByTestId('place-title').nextElementSibling?.textContent;
 /** how far the install is, as services/updater tells it (its own test: services/__tests__/updater) */
@@ -56,9 +56,10 @@ describe('the first line', () => {
 
   it.each([
     ['the service', () => m.service.mockResolvedValue({ running: false, port: 1, is_daemon_mode: false }), 'The background service is not running'],
-    ['the hourly backup', () => m.backup.mockResolvedValue(kept({ last_error: 'low_disk' })), 'The last hourly backup was not made'],
-    ['the backup cannot be read', () => m.backup.mockRejectedValue(new Error('down')), 'The hourly backup could not be read'],
-    ['no backup is made', () => m.backup.mockResolvedValue(kept({ enabled: false })), 'No hourly backup is being made'],
+    ['the hourly backup', () => m.backup.mockResolvedValue(kept({ last_error: 'low_disk' })), 'The last backup was not made'],
+    ['the backup of the chats', () => m.backup.mockResolvedValue(kept({ databases: [{ store: 'data.db', last_at: null, last_error: 'failed', count: 0, oldest_at: null, copies: [] }] })), 'The last backup was not made'],
+    ['the backup cannot be read', () => m.backup.mockRejectedValue(new Error('down')), 'The backups could not be read'],
+    ['no backup is made', () => m.backup.mockResolvedValue(kept({ enabled: false })), 'No backup is being made'],
     ['a newer version', () => { m.found.now = { update: { version: '2.11.0' } }; }, 'Version 2.11.0 is out'],
     ['one that is installed', () => { m.found.now = { update: { version: '2.11.0' } }; m.found.install = { phase: 'ready' }; }, 'A restart finishes the update'],
   ])('says what is not: %s', async (_what, set, said) => {
