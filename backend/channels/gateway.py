@@ -9,8 +9,9 @@ This is a singleton that runs within the FastAPI process.  It is responsible for
 * Maintaining a mapping between external conversations and internal sessions.
 * Simple per-sender rate limiting and access-control checks.
 
-A reply is collected whole and posted when the turn ends, behind an ack message that a
-heartbeat keeps current: no token, tool or reaction is streamed into the channel.
+A reply is collected whole and posted when the turn ends. Until then a placeholder message
+says what the agent last wrote about its work and how long it has been at it
+(``channels.heartbeat``); no token, tool or reaction is streamed into the channel.
 """
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ from channels.base import (
 from channels.registry import get_adapter_class, load_adapters
 from channels.heartbeat import (
     HeartbeatManager,
+    TurnText,
     estimate_complexity,
     pick_ack,
     reply_language,
@@ -265,6 +267,11 @@ class ChannelGateway:
         # memory: a backend restart ends the wait), then runs as its own turn with its
         # own sender's rights.  Key: (channel_id, external_chat_id).
         self._conv_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        #: the placeholder of the message each conversation is being answered on, by the
+        #: same key: what a waiting message's own placeholder says it waits for
+        self._answering: dict[tuple[str, str], HeartbeatManager] = {}
+        #: every placeholder now in a chat, by channel: a channel that stops says so in them
+        self._placeholders: dict[str, set[HeartbeatManager]] = defaultdict(set)
         # One change of a channel's approval cards and allowlist at a time: each reads
         # the row, awaits, and writes it back whole.
         self._approval_lock = asyncio.Lock()
@@ -953,6 +960,11 @@ class ChannelGateway:
         if retry_task and not retry_task.done():
             retry_task.cancel()
 
+        # While the channel can still be written to; a network that hangs does not hold it
+        placeholders = self._placeholders.pop(channel_id, ())
+        if placeholders:
+            await asyncio.wait([asyncio.ensure_future(p.stop()) for p in placeholders], timeout=5)
+
         adapter = self._adapters.pop(channel_id, None)
         task = self._tasks.pop(channel_id, None)
         self._channel_cache.pop(channel_id, None)
@@ -1426,11 +1438,17 @@ class ChannelGateway:
                     logger.exception("Failed to send rate-limit notice")
             return
 
+        # Per-conversation lock: a message sent while the assistant works on another
+        # one of this chat waits its turn, then is answered.
+        conv_key = (channel_id, msg.external_chat_id)
+        lock = self._conv_locks.setdefault(conv_key, asyncio.Lock())
+
         # 5. Queue awareness: if another channel conversation is actively
         # streaming, send an immediate "busy" notice so the user isn't
-        # left staring at silence.  Owner skips this — always prioritized.
+        # left staring at silence.  Owner skips this — always prioritized. A message that
+        # waits for its own chat needs none: its placeholder says so.
         adapter = self._adapters.get(channel_id)
-        if adapter and not is_owner and self._is_channel_slot_busy():
+        if adapter and not lock.locked() and not is_owner and self._is_channel_slot_busy():
             try:
                 await adapter.send_message(OutboundMessage(
                     channel_id=channel_id,
@@ -1444,35 +1462,74 @@ class ChannelGateway:
                 logger.debug("Failed to send busy notice")
 
         # 5. Resolve / create internal session ------------------------------------
-        # Per-conversation lock: a message sent while the assistant works on another
-        # one of this chat waits its turn, then is answered.
-        conv_key = (channel_id, msg.external_chat_id)
-        if conv_key not in self._conv_locks:
-            self._conv_locks[conv_key] = asyncio.Lock()
+        progress = self._placeholder(channel_id, msg, reply_thread_ts) if adapter else None
+        waits = lock.locked()
+        ack = ""
+        if progress:
+            ack = pick_ack(estimate_complexity(msg.text or ""), progress.language)
+            if waits:
+                progress.running = lambda: self._answering.get(conv_key)
+            self._placeholders[channel_id].add(progress)
+            progress.start(ack)
+        try:
+            async with lock:
+                # Read again: while it waited, the owner may have stopped the channel or
+                # changed who may talk. A channel that crashed is coming back: it still runs.
+                channel = self._channel_cache.get(channel_id) or await db.channels.get(channel_id)
+                stopped = channel_id not in self._adapters and (channel or {}).get("status") == "inactive"
+                if not channel or stopped or (
+                        is_dm and not self._check_access(channel, msg.external_sender_id)):
+                    logger.info("Channel %s: stopped, or the sender lost access, while a message "
+                                "waited; not run", channel_id)
+                    return
+                agent_id = channel.get("agent_id") or agent_id
+                sender_identity = self._resolve_sender_identity(
+                    channel, msg.external_sender_id, msg.sender_display_name)
+                is_owner = sender_identity.is_owner
+                if progress:
+                    progress.begin(ack)
+                    self._answering[conv_key] = progress
+                try:
+                    return await self._handle_conversation(
+                        msg=msg,
+                        channel=channel,
+                        channel_id=channel_id,
+                        agent_id=agent_id,
+                        is_owner=is_owner,
+                        sender_identity=sender_identity,
+                        reply_thread_ts=reply_thread_ts,
+                        progress=progress,
+                    )
+                finally:
+                    self._answering.pop(conv_key, None)
+        finally:
+            if progress:
+                await progress.close()
+                self._placeholders[channel_id].discard(progress)
 
-        async with self._conv_locks[conv_key]:
-            # Read again: while it waited, the owner may have stopped the channel or
-            # changed who may talk. A channel that crashed is coming back: it still runs.
-            channel = self._channel_cache.get(channel_id) or await db.channels.get(channel_id)
-            stopped = channel_id not in self._adapters and (channel or {}).get("status") == "inactive"
-            if not channel or stopped or (
-                    is_dm and not self._check_access(channel, msg.external_sender_id)):
-                logger.info("Channel %s: stopped, or the sender lost access, while a message "
-                            "waited; not run", channel_id)
-                return
-            agent_id = channel.get("agent_id") or agent_id
-            sender_identity = self._resolve_sender_identity(
-                channel, msg.external_sender_id, msg.sender_display_name)
-            is_owner = sender_identity.is_owner
-            return await self._handle_conversation(
-                msg=msg,
-                channel=channel,
-                channel_id=channel_id,
-                agent_id=agent_id,
-                is_owner=is_owner,
-                sender_identity=sender_identity,
-                reply_thread_ts=reply_thread_ts,
-            )
+    def _placeholder(self, channel_id: str, msg: InboundMessage,
+                     thread_ts: Optional[str]) -> HeartbeatManager:
+        """The placeholder message for *msg*, in the language it was written in. The
+        adapter is looked up at each use: a channel can restart while a message waits."""
+        async def post(chat: str, text: str) -> Optional[str]:
+            adapter = self._adapters.get(channel_id)
+            return await adapter.send_message(OutboundMessage(
+                channel_id=channel_id, external_chat_id=chat,
+                external_thread_id=thread_ts, text=text)) if adapter else None
+
+        async def update(chat: str, ts: str, text: str) -> None:
+            adapter = self._adapters.get(channel_id)
+            if adapter:
+                await adapter.update_message(external_chat_id=chat, message_id=ts, text=text)
+
+        async def delete(chat: str, ts: str) -> None:
+            client = getattr(self._adapters.get(channel_id), "_slack_client", None)
+            if client:
+                await asyncio.get_running_loop().run_in_executor(
+                    None, lambda: client.chat_delete(channel=chat, ts=ts))
+
+        return HeartbeatManager(post_fn=post, update_fn=update, delete_fn=delete,
+                                channel=msg.external_chat_id, language=reply_language(msg.text or ""))
 
     # ------------------------------------------------------------------
     # Observe mode (A) — record without replying
@@ -1641,8 +1698,12 @@ class ChannelGateway:
         is_owner: bool = False,
         sender_identity: Optional[SenderIdentity] = None,
         reply_thread_ts: Optional[str] = None,
+        progress: Optional[HeartbeatManager] = None,
     ) -> None:
         """Inner handler — runs under per-conversation lock.
+
+        ``progress`` is this message's placeholder: told what the agent writes about its
+        work, taken away before the reply is posted (the caller closes it on every path).
 
         ``reply_thread_ts`` (run_45187d49) is the SINGLE-SOURCE thread the bot
         replies into, computed ONCE by the caller (handle_inbound_message) via
@@ -1799,63 +1860,10 @@ class ChannelGateway:
 
         adapter = self._adapters.get(channel_id)
 
-        # Post an ack message, kept current by the heartbeat until the reply is posted.
-        heartbeat_task: Optional[asyncio.Task] = None
-        heartbeat_mgr: Optional[HeartbeatManager] = None
-        if adapter:
-            complexity = estimate_complexity(final_text)
-            # Ack/heartbeat language follows the user's own message (not the
-            # history preamble or staged-file lines added to final_text).
-            ack_language = reply_language(msg.text or "")
-            ack_text = pick_ack(complexity, ack_language)
-
-            # Build adapter-specific callables for heartbeat
-            _chat_id = msg.external_chat_id
-            _thread_ts = reply_thread_ts
-
-            async def _post_ack(channel: str, text: str) -> Optional[str]:
-                """Post a plain text ack message to Slack, return ts."""
-                out = OutboundMessage(
-                    channel_id=channel_id,
-                    external_chat_id=channel,
-                    external_thread_id=_thread_ts,
-                    text=text,
-                )
-                return await adapter.send_message(out)
-
-            async def _update_ack(channel: str, ts: str, text: str) -> None:
-                """Update ack message text in-place (not final, no Block Kit)."""
-                await adapter.update_message(
-                    external_chat_id=channel,
-                    message_id=ts,
-                    text=text,
-                )
-
-            async def _delete_ack(channel: str, ts: str) -> None:
-                """Delete the ack message via Slack API."""
-                if hasattr(adapter, '_slack_client') and adapter._slack_client:
-                    loop = asyncio.get_running_loop()
-                    await loop.run_in_executor(
-                        None,
-                        lambda: adapter._slack_client.chat_delete(
-                            channel=channel, ts=ts,
-                        ),
-                    )
-
-            heartbeat_mgr = HeartbeatManager(
-                post_fn=_post_ack,
-                update_fn=_update_ack,
-                delete_fn=_delete_ack,
-                channel=_chat_id,
-                language=ack_language,
-            )
-            await heartbeat_mgr.post_ack(ack_text)
-            heartbeat_task = asyncio.create_task(heartbeat_mgr.run())
-
-        # The turn's text deltas, joined into stream_flushed when the turn ends.
-        stream_buf: list[str] = []
-        stream_flushed = ""
-        reply_text = ""
+        # What the agent writes in this turn: lines about its work for the placeholder, the
+        # rest for the reply.
+        turn = TurnText()
+        last_text = ""   # of the newest assistant event
         # A Swarm Out dispatch card (core/swarm_out_card), a Swarm Run card or a plan card
         # (core/swarm_out_plan_card) cannot be drawn in a channel: its text goes after
         # the reply, the whole card only in a direct message.
@@ -1927,8 +1935,7 @@ class ChannelGateway:
                                 yield ev
                     stream = None
                     if asked is not None:
-                        if stream_buf:
-                            stream_buf.append("\n\n")
+                        turn.keep()
                         answer_text = _auto_answer(asked.get("questions", []))
                         logger.info("Channel %s: auto-answering AskUserQuestion (session=%s)",
                                     channel_id, session_id)
@@ -1967,20 +1974,25 @@ class ChannelGateway:
                         _ttft_logged = True
                     delta_text = event.get("text", "")
                     if delta_text:
-                        stream_buf.append(delta_text)
+                        turn.add(delta_text)
                     continue
 
                 if event_type == "assistant":
                     current_text = ""
                     for block in event.get("content", []):
-                        if take_card(block):
+                        if take_card(block) or not isinstance(block, dict):
                             continue
-                        if isinstance(block, dict) and block.get("type") == "text":
-                            text = block.get("text", "")
-                            if text:
-                                current_text += text
+                        if block.get("type") == "text":
+                            current_text += block.get("text", "")
+                        elif block.get("type") == "tool_use" and not block.get("parent_tool_use_id"):
+                            turn.add_block(current_text)
+                            current_text = ""
+                            line = turn.call()
+                            if line and progress:
+                                progress.note(line)
                     if current_text:
-                        reply_text = current_text
+                        turn.add_block(current_text)
+                        last_text = current_text
 
                 elif event_type == "session_start":
                     new_sid = event.get("sessionId")
@@ -2015,27 +2027,28 @@ class ChannelGateway:
                             channel_id, session_id,
                         )
                         # Append visible indicator so user knows
-                        stream_buf.append(
+                        turn.add(
                             "\n\n---\n:warning: *Response truncated "
                             "(output limit reached). "
                             "Send \"continue\" to get the rest.*"
                         )
                     elif stop_reason == "output_degenerated":
                         # The orchestrator cut off a repetition loop. Up to ~2000
-                        # chars of the loop are already in the
-                        # buffer; the reply is finalized from stream_flushed, so
+                        # chars of the loop are already in the turn's text:
                         # REPLACE it with the notice event's text (legit prefix +
                         # notice), so the loop is never posted.
                         from core.output_degeneration import DEGENERATION_NOTICE
-                        stream_buf.clear()
-                        stream_flushed = reply_text or DEGENERATION_NOTICE
+                        turn.replace_open(last_text or DEGENERATION_NOTICE)
+                    elif stop_reason == "turn_limit":
+                        turn.add("\n\n---\n:warning: *Stopped at the limit of steps for one "
+                                 "message, not finished. Send \"continue\" to go on.*")
                     if subtype and "error" in subtype:
                         error_detail = event.get("error") or event.get("message") or subtype
                         logger.error(
                             f"Agent result error on channel {channel_id}: {error_detail}"
                         )
-                        if not reply_text:
-                            reply_text = f"Sorry, something went wrong: {error_detail}"
+                        if not turn.answering:
+                            turn.add(f"Sorry, something went wrong: {error_detail}")
                         error_occurred = True
 
                 elif event_type == "error":
@@ -2043,40 +2056,22 @@ class ChannelGateway:
                     logger.error(
                         f"Agent error on channel {channel_id}: {error_msg_text}"
                     )
-                    failed = "Sorry, I hit an error processing that. Please try again."
-                    if stream_buf:      # said after what was already written
-                        stream_buf.append(f"\n\n{failed}")
-                    elif not reply_text:
-                        reply_text = failed
+                    # said after what was already written
+                    turn.add("\n\nSorry, I hit an error processing that. Please try again.")
                     error_occurred = True
 
         except Exception:
             logger.exception(f"Exception running agent conversation on channel {channel_id}")
-            reply_text = "Sorry, something unexpected happened. Please try again."
-            if stream_buf:
-                stream_buf.append(f"\n\n{reply_text}")
+            turn.add("\n\nSorry, something unexpected happened. Please try again.")
             error_occurred = True
         finally:
             if _turn_stream is not None:
                 await _turn_stream.aclose()
-            stream_flushed += "".join(stream_buf)
-            # Cancel heartbeat if running
-            if heartbeat_task and not heartbeat_task.done():
-                heartbeat_task.cancel()
-                try:
-                    await heartbeat_task
-                except (asyncio.CancelledError, Exception):
-                    pass
 
         if duplicate_delivery:
-            # the ack posted for this delivery would be left dangling: the first
-            # delivery's turn has its own
-            if heartbeat_mgr:
-                await heartbeat_mgr.delete_ack()
-            return
+            return      # the first delivery's turn replies; this one's placeholder goes
 
-        if stream_flushed:
-            reply_text = stream_flushed
+        reply_text = turn.reply()
         if card_texts:
             reply_text = "\n\n".join([reply_text, *card_texts]) if reply_text else "\n\n".join(card_texts)
         if not reply_text:
@@ -2089,11 +2084,11 @@ class ChannelGateway:
         # 6. Send outbound reply --------------------------------------------------
         external_message_id: Optional[str] = None
 
-        # Delete the ack, post the complete response as segments
-        if adapter and heartbeat_mgr:
-            # Delete the ack message
-            await heartbeat_mgr.delete_ack()
-
+        # Take the placeholder away, post the complete response as segments
+        if progress:
+            await progress.close()
+        adapter = self._adapters.get(channel_id)     # the channel may have restarted meanwhile
+        if adapter:
             # Format and post response as human-like segments
             formatter = HumanResponseFormatter()
             segments = formatter.format(reply_text)
@@ -2127,7 +2122,7 @@ class ChannelGateway:
                 "content": reply_text,
                 "content_type": "text",
                 "metadata": {},
-                "status": "error" if error_occurred else "sent",
+                "status": "error" if error_occurred or not external_message_id else "sent",
             })
         except Exception:
             logger.exception("Failed to log outbound channel message")

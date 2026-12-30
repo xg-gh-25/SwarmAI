@@ -387,7 +387,7 @@ def test_no_battery_probe_without_starvation(monkeypatch):
     assert calls == []
 
 
-# ── Channel ack / heartbeat text follows the user's language (R3.4) ──────────
+# ── Channel placeholder text follows the user's language (R3.4) ──────────
 # channels.heartbeat is the chat-channel "still working" message, a different
 # module from core.heartbeat above; it shares this file because both are the
 # "heartbeat" a user or the daemon sees.
@@ -416,7 +416,7 @@ def test_templates_exist_for_both_languages():
     for lang in ("zh", "en"):
         assert set(channel_hb.ACK_TEMPLATES[lang]) == {"quick", "medium", "heavy"}
         assert all(channel_hb.ACK_TEMPLATES[lang][level] for level in ("quick", "medium", "heavy"))
-        assert len(channel_hb.HEARTBEAT_PHASES[lang]) == len(channel_hb.HEARTBEAT_PHASES["zh"])
+        assert set(channel_hb.PLACEHOLDER[lang]) == set(channel_hb.PLACEHOLDER["zh"])
 
 
 def _has_han(text: str) -> bool:
@@ -426,8 +426,7 @@ def _has_han(text: str) -> bool:
 def test_english_sets_carry_no_chinese():
     for level, texts in channel_hb.ACK_TEMPLATES["en"].items():
         assert not any(_has_han(t) for t in texts), level
-    for _threshold, texts in channel_hb.HEARTBEAT_PHASES["en"]:
-        assert not any(_has_han(t) for t in texts)
+    assert not any(_has_han(t) for t in channel_hb.PLACEHOLDER["en"].values())
 
 
 @pytest.mark.parametrize("lang", ["zh", "en"])
@@ -440,38 +439,11 @@ def test_pick_ack_unknown_language_falls_back_to_english():
     assert channel_hb.pick_ack("quick", "ja") in channel_hb.ACK_TEMPLATES["en"]["quick"]
 
 
-@pytest.mark.parametrize("lang", ["zh", "en"])
-def test_heartbeat_updates_use_the_managers_language(lang, monkeypatch):
-    updates = []
-
-    async def post(channel, text):
-        return "ts1"
-
-    async def update(channel, ts, text):
-        updates.append(text)
-
-    async def delete(channel, ts):
-        return None
-
-    calls = {"n": 0}
-
-    async def fast_sleep(_seconds):
-        calls["n"] += 1
-        if calls["n"] > 2:
-            raise _asyncio.CancelledError
-
-    monkeypatch.setattr(channel_hb.asyncio, "sleep", fast_sleep)
-    hb = channel_hb.HeartbeatManager(post_fn=post, update_fn=update, delete_fn=delete,
+@pytest.mark.parametrize("lang, spent", [("zh", "已用 8 分钟"), ("en", "8 min so far")])
+def test_the_placeholder_says_how_long_in_its_language(lang, spent):
+    hb = channel_hb.HeartbeatManager(post_fn=None, update_fn=None, delete_fn=None,
                                      channel="C1", language=lang)
-
-    async def scenario():
-        await hb.post_ack("x")
-        hb._start_time = time.monotonic() - 10_000  # every phase is due
-        with pytest.raises(_asyncio.CancelledError):
-            await hb.run()
-
-    _asyncio.run(scenario())
-    phases = channel_hb.HEARTBEAT_PHASES[lang]
-    assert len(updates) == 2
-    assert updates[0] in phases[0][1]
-    assert updates[1] in phases[1][1]
+    hb.note("Read the paper.")
+    assert hb.render() == "Read the paper."          # just begun: no time shown
+    hb._since = time.monotonic() - 8 * 60 - 5
+    assert hb.render() == f"Read the paper.\n_{spent}_"

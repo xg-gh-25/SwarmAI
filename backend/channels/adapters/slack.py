@@ -59,6 +59,7 @@ _UNSEEN = object()
 _TEXT_FALLBACK_LIMIT = 39_000   # text field (notification fallback) — hard limit ~40K
 # Owner-approval action ids — mirror channels.slack_approval (single source of the
 # strings the .action() handlers register on). Imported to avoid drift.
+from channels.egress_redactor import redact_text  # noqa: E402
 from channels.slack_approval import ACTION_ALLOW as _APPROVAL_ACTION_ALLOW  # noqa: E402
 from channels.slack_approval import ACTION_DENY as _APPROVAL_ACTION_DENY  # noqa: E402
 
@@ -815,10 +816,12 @@ class SlackChannelAdapter(ChannelAdapter):
         message_id: str,
         text: str,
     ) -> None:
-        """Update the ack message via chat.update.
+        """Update the placeholder message via chat.update.
 
-        The sync Slack SDK call is dispatched via ``run_in_executor``.
+        The sync Slack SDK call is dispatched via ``run_in_executor``. The text carries the
+        agent's own words, so it is redacted here as ``OutboundMessage`` does for a send.
         """
+        text = redact_text(text)
         if not self._slack_client:
             return
 

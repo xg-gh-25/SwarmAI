@@ -654,6 +654,131 @@ class TestGenericChannelContext:
         assert "re: look at X" in posted and f"re: {second}" in posted
 
     @pytest.mark.asyncio
+    async def test_a_long_task_shows_its_progress_and_a_waiting_message_is_told(self, gateway, mock_db,
+                                                                              monkeypatch):
+        """While the agent works its placeholder carries what it last wrote; a message sent
+        meanwhile gets an answer at once that says so; both replies hold only the answer
+        and no placeholder is left behind."""
+        from channels.base import InboundMessage
+        from channels import heartbeat
+        monkeypatch.setattr(heartbeat, "REFRESH_SECONDS", 0.01)
+        mock_db.channels.get.return_value = {
+            "id": "slack-1", "channel_type": "slack", "agent_id": "default", "config": {},
+            "access_mode": "open", "allowed_senders": ["U1"], "rate_limit_per_minute": 10,
+        }
+
+        def message(text, ts):
+            return InboundMessage(channel_id="slack-1", external_chat_id="D1", external_sender_id="U1",
+                                  external_message_id=ts, text=text,
+                                  metadata={"chat_type": "im", "message_type": "text"})
+        posted, shown = {}, {}
+        adapter = AsyncMock()
+
+        async def send(out):
+            ts = f"ts{len(posted)}"
+            posted[ts] = shown[ts] = out.text
+            return ts
+
+        async def edit(external_chat_id, message_id, text):
+            shown[message_id] = text
+        adapter.send_message, adapter.update_message = send, edit
+        adapter._slack_client = MagicMock()
+        adapter._slack_client.chat_delete.side_effect = lambda channel, ts: shown.pop(ts)
+        gateway._adapters["slack-1"] = adapter
+        working, finish = asyncio.Event(), asyncio.Event()
+
+        async def run(**kw):
+            if kw["user_message"] != "看看这个视频":
+                yield {"type": "text_delta", "text": "没有卡住。"}
+                yield {"type": "result", "subtype": "success"}
+                return
+            yield {"type": "text_delta", "text": "论文读完了，还差视频。"}
+            yield {"type": "assistant", "content": [{"type": "text", "text": "论文读完了，还差视频。"}]}
+            yield {"type": "assistant", "content": [{"type": "tool_use", "id": "t0", "name": "Bash",
+                                                     "parent_tool_use_id": "agent-1"}]}
+            yield {"type": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash"}]}
+            working.set()
+            await finish.wait()
+            yield {"type": "text_delta", "text": "结论：不照搬。"}
+            yield {"type": "result", "subtype": "success"}
+
+        with patch.object(gateway, "_resolve_session", new=AsyncMock(return_value=("sid-1", "csid-1", False, None))):
+            with patch("channels.gateway.session_registry") as mock_sr:
+                mock_sr.session_router.run_conversation = run
+                mock_sr.session_router._units = {}
+                first = asyncio.create_task(gateway.handle_inbound_message(message("看看这个视频", "1.1")))
+                await working.wait()
+                later = asyncio.create_task(gateway.handle_inbound_message(message("卡住了？", "1.2")))
+                await asyncio.sleep(0.1)
+                assert shown == {
+                    "ts0": "论文读完了，还差视频。",
+                    "ts1": "收到，做完手上这条就回你。\n手上这条：论文读完了，还差视频。"}
+                finish.set()
+                await asyncio.wait_for(asyncio.gather(first, later), 10)
+
+        assert sorted(shown.values()) == sorted(["结论：不照搬。", "没有卡住。"])
+        assert not gateway._placeholders["slack-1"]
+
+    @pytest.mark.asyncio
+    async def test_a_channel_that_stops_tells_a_waiting_message(self, gateway, mock_db):
+        """Its placeholder promised an answer: it now says none came, before the channel
+        can no longer be written to."""
+        from channels.base import InboundMessage
+        mock_db.channels.get.return_value = {
+            "id": "slack-1", "channel_type": "slack", "agent_id": "default", "config": {},
+            "access_mode": "open", "allowed_senders": ["U1"], "rate_limit_per_minute": 10,
+        }
+        shown = {}
+        adapter = AsyncMock()
+        adapter.send_message.side_effect = lambda out: shown.update(ts0=out.text) or "ts0"
+        adapter.update_message.side_effect = lambda external_chat_id, message_id, text: shown.update(
+            {message_id: text})
+
+        async def stopped():
+            adapter._slack_client = None
+        adapter.stop = stopped
+        gateway._adapters["slack-1"] = adapter
+        gateway._handle_conversation = AsyncMock()
+        lock = gateway._conv_locks[("slack-1", "D1")] = asyncio.Lock()
+        await lock.acquire()
+        waiting = asyncio.create_task(gateway.handle_inbound_message(InboundMessage(
+            channel_id="slack-1", external_chat_id="D1", external_sender_id="U1", external_message_id="1.2",
+            text="卡住了？", metadata={"chat_type": "im", "message_type": "text"})))
+        await asyncio.sleep(0.05)
+        assert shown["ts0"].startswith("收到")
+        await gateway.stop_channel("slack-1")
+        mock_db.channels.get.return_value["status"] = "inactive"
+        lock.release()
+        await asyncio.wait_for(waiting, 5)
+        gateway._handle_conversation.assert_not_awaited()
+        assert "请再发一次" in shown["ts0"]
+
+    @pytest.mark.asyncio
+    async def test_a_turn_that_fails_after_a_line_about_its_work_says_it_failed(self, gateway, mock_db):
+        from channels.base import InboundMessage
+        mock_db.channels.get.return_value = {
+            "id": "slack-1", "channel_type": "slack", "agent_id": "default", "config": {},
+            "access_mode": "open", "allowed_senders": ["U1"], "rate_limit_per_minute": 10,
+        }
+        adapter = AsyncMock()
+        gateway._adapters["slack-1"] = adapter
+
+        async def run(**kw):
+            yield {"type": "text_delta", "text": "Looking."}
+            yield {"type": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash"}]}
+            yield {"type": "result", "subtype": "error_during_execution"}
+
+        with patch.object(gateway, "_resolve_session", new=AsyncMock(return_value=("sid-1", "csid-1", False, None))):
+            with patch("channels.gateway.session_registry") as mock_sr:
+                mock_sr.session_router.run_conversation = run
+                await gateway.handle_inbound_message(InboundMessage(
+                    channel_id="slack-1", external_chat_id="D1", external_sender_id="U1",
+                    external_message_id="1.1", text="check it",
+                    metadata={"chat_type": "im", "message_type": "text"}))
+        logged = mock_db.channel_messages.put.await_args_list[-1].args[0]
+        assert logged["status"] == "error" and logged["content"].startswith("Sorry, something went wrong")
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("meanwhile", ["removed", "stopped", "crashed"])
     async def test_a_waiting_message_has_the_rights_of_the_moment_it_runs(self, gateway, mock_db, meanwhile):
         """While a message waits, the owner can take its sender off the list or stop the

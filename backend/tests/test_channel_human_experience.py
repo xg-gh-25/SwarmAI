@@ -1,14 +1,19 @@
 """Tests for the Slack Human Experience modules.
 
 Tests cover:
-1. HeartbeatManager — phase progression, ack lifecycle
+1. HeartbeatManager — the placeholder message
+1b. TurnText — which of a turn's text is the reply
 2. HumanResponseFormatter — splitting long responses
 3. Effort Calibration system prompt injection (channel-only)
 """
+import asyncio
+
 import pytest
 
+from channels import heartbeat
 from channels.heartbeat import (
     HeartbeatManager,
+    TurnText,
     estimate_complexity,
     pick_ack,
     ACK_TEMPLATES,
@@ -39,31 +44,106 @@ class MockHeartbeatFns:
 
 
 class TestHeartbeatManager:
-    """Test heartbeat lifecycle."""
+    """The placeholder: posted, kept true, always taken away."""
+
+    @pytest.fixture
+    def fns(self, monkeypatch):
+        monkeypatch.setattr(heartbeat, "REFRESH_SECONDS", 0.01)
+        return MockHeartbeatFns()
+
+    def manager(self, fns, **kw):
+        return HeartbeatManager(post_fn=fns.post, update_fn=fns.update,
+                                delete_fn=fns.delete, channel="C123", language="zh", **kw)
 
     @pytest.mark.asyncio
-    async def test_post_ack(self):
-        fns = MockHeartbeatFns()
-        hb = HeartbeatManager(
-            post_fn=fns.post, update_fn=fns.update,
-            delete_fn=fns.delete, channel="C123",
-        )
-        ts = await hb.post_ack("看一下")
-        assert ts == "ack_ts_123"
-        assert hb.ack_ts == "ack_ts_123"
-        assert fns.messages[0] == ("post", "看一下")
+    async def test_it_shows_the_newest_line_once_and_goes(self, fns):
+        hb = self.manager(fns)
+        hb.start("看一下")
+        await asyncio.sleep(0.05)
+        hb.note("论文读完了，还差视频。")
+        await asyncio.sleep(0.05)
+        await hb.close()
+        await hb.close()
+        assert fns.messages == [("post", "看一下"), ("update", "论文读完了，还差视频。")]
+        assert fns.deleted == ["ack_ts_123"]
 
     @pytest.mark.asyncio
-    async def test_delete_ack(self):
-        fns = MockHeartbeatFns()
-        hb = HeartbeatManager(
-            post_fn=fns.post, update_fn=fns.update,
-            delete_fn=fns.delete, channel="C123",
-        )
-        await hb.post_ack("看一下")
-        await hb.delete_ack()
-        assert "ack_ts_123" in fns.deleted
-        assert hb.ack_ts is None
+    async def test_closed_while_it_is_being_posted_it_is_still_deleted(self, fns):
+        sent, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_post(channel, text):
+            sent.set()
+            await release.wait()
+            return "late_ts"
+        fns.post = slow_post
+        hb = self.manager(fns)
+        hb.start("看一下")
+        await sent.wait()
+        closing = asyncio.create_task(hb.close())
+        await asyncio.sleep(0.02)
+        release.set()
+        await asyncio.wait_for(closing, 2)
+        assert fns.deleted == ["late_ts"]
+
+
+    @pytest.mark.asyncio
+    async def test_an_edit_under_way_is_not_cut_off(self, fns):
+        """A refused edit runs the channel's recovery inside it (stop, then retry)."""
+        editing, done = asyncio.Event(), asyncio.Event()
+
+        async def edit(channel, ts, text):
+            editing.set()
+            await asyncio.sleep(0.05)
+            done.set()
+        fns.update = edit
+        hb = self.manager(fns)
+        hb.start("看一下")
+        await asyncio.sleep(0)
+        hb.note("读完了。")
+        await asyncio.wait_for(editing.wait(), 2)
+        await hb.close()
+        await asyncio.wait_for(done.wait(), 2)
+
+
+class TestTurnText:
+    """Lines about the work leave the reply; content never does."""
+
+    def turn(self, *parts):
+        t, notes = TurnText(), []
+        for p in parts:
+            if p is None:
+                notes.append(t.call())
+            else:
+                t.add(p)
+        return t.reply(), [n for n in notes if n]
+
+    def test_only_the_answer_is_the_reply(self):
+        reply, notes = self.turn("我先看视频。", None, None, "论文读完了。", None, "结论：不照搬。")
+        assert reply == "结论：不照搬。"
+        assert notes == ["我先看视频。", "论文读完了。"]
+
+    @pytest.mark.parametrize("content", [
+        "Two causes.\n\nThe lock is held too long.", "原因：\n1、锁太久\n• 重试", "x" * 401])
+    def test_content_written_before_a_call_stays(self, content):
+        reply, notes = self.turn("Looking.", None, content, None, "Saved it.")
+        assert reply == f"{content}\n\nSaved it."
+        assert notes == ["Looking."]
+
+    def test_a_short_answer_before_the_last_step_stays(self):
+        answer = "The build failed because the token expired at 09:12. Rotating it fixes it; no code change."
+        assert self.turn("Checking the calendar.", None, "At three.")[0] == "At three."
+        assert self.turn("Looking.", None, answer, None, "Saved that.")[0] == f"{answer}\n\nSaved that."
+
+    def test_a_block_that_comes_after_its_text_was_taken_is_not_repeated(self):
+        t = TurnText()
+        t.add("Which one?")
+        t.keep()
+        t.add_block("Which one?")
+        t.add("Done.")
+        assert t.reply() == "Which one?\n\nDone."
+
+    def test_a_turn_that_ends_on_a_call_still_answers(self):
+        assert self.turn("Looking.", None, "Sent it to the Hive.", None)[0] == "Sent it to the Hive."
 
 
 class TestComplexityEstimation:

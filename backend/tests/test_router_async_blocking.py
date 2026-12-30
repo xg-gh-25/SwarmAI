@@ -75,7 +75,7 @@ _BLOCKING_ATTRS = frozenset({
     # NOTE: subprocess run/check_output/check_call are NOT here — they live in
     # _BLOCKING_DOTTED (module-qualified). A bare `.run()` attr match false-positives
     # on every unrelated `<obj>.run()` (found when widening to channels/:
-    # gateway.py:1825 `heartbeat_mgr.run()` inside asyncio.create_task — an async
+    # `<obj>.run()` of the project's own, inside asyncio.create_task — an async
     # coroutine, the OPPOSITE of blocking). routers/ happened to have no such call, so
     # the loose match survived undetected. Verified across routers/ + channels/: every
     # real subprocess call is dotted `subprocess.run(...)` (no `from subprocess import
@@ -848,7 +848,7 @@ def test_subprocess_match_requires_module_qualifier():
     v = _find_violations(no_longer_fp, filename="<fp>")
     assert v == [], (
         f"bare `.run()` still false-positives — that is what blocked widening to "
-        f"channels/ (gateway.py heartbeat_mgr.run()): {v}"
+        f"channels/: {v}"
     )
 
 

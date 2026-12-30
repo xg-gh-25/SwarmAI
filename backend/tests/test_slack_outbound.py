@@ -79,3 +79,13 @@ async def test_a_refused_token_is_reported_and_sends_nothing(monkeypatch):
     assert await adapter.send_message(_message()) is None
     await adapter.update_message("C123", "ts", "text")
     assert adapter._report_auth_failure.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_credential_in_a_progress_line_is_not_shown():
+    """The placeholder carries the agent's own words: an edit is redacted like a send."""
+    adapter = _adapter()
+    key_id = "".join(("AKIA", "ABCDEFGHIJKLMNOP"))
+    await adapter.update_message("C123", "ts", f"Found {key_id} in the log.")
+    sent = str(adapter._slack_client.chat_update.call_args)
+    assert "Found" in sent and key_id not in sent

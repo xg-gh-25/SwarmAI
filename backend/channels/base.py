@@ -189,5 +189,5 @@ class ChannelAdapter(ABC):
         message_id: str,
         text: str,
     ) -> None:
-        """Replace the content of a previously-sent message (the ack, as the heartbeat
-        moves on)."""
+        """Replace the content of a previously-sent message (the placeholder, as
+        the work moves on)."""
