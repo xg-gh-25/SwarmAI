@@ -226,7 +226,7 @@ describe('nothing to decide', () => {
     fireEvent.click(await screen.findByTestId('needs-you-bot-cr'));
     window.removeEventListener('swarm:open-bot', on);
     expect(seen).toEqual(['cr']);
-    expect(screen.getByTestId('needs-you-bot-cr').textContent).toContain('2 ready to approve');
+    expect(screen.getByTestId('needs-you-bot-cr').textContent).toContain('2 changes wait for your review & approval');
     expect(screen.queryByTestId('needs-you-bot-quiet')).toBeNull();
     fireEvent.click(screen.getByTestId('needs-you-open-bots'));
     expect(openBots).toHaveBeenCalledTimes(1);
