@@ -97,7 +97,8 @@ CREATE TABLE IF NOT EXISTS class_changes (
   changed_on TEXT NOT NULL,
   ref TEXT NOT NULL,
   why TEXT NOT NULL,
-  recorded_at TEXT NOT NULL
+  recorded_at TEXT NOT NULL,
+  tested TEXT
 );
 CREATE TABLE IF NOT EXISTS class_items (
   class_id TEXT PRIMARY KEY,
@@ -118,11 +119,13 @@ Z95 = 1.96                    # two-sided 95%
 def ensure_schema(conn: sqlite3.Connection) -> None:
     """The tables, and what a verdict was made on: the number of messages, and the digest
     of their text (``_digest``; NULL on a verdict made before it was kept); a failed call
-    keeps the digest of what it was asked about."""
+    keeps the digest of what it was asked about. A class change keeps its before-and-after
+    test line (NULL when none was recorded)."""
     conn.executescript(SCHEMA)
     _add_column(conn, "correction_backfill", "n_messages", "INTEGER")
     _add_column(conn, "correction_backfill", "text_digest", "TEXT")
     _add_column(conn, "backfill_failures", "text_digest", "TEXT")
+    _add_column(conn, "class_changes", "tested", "TEXT")
 
 
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:

@@ -21,6 +21,10 @@ Key public symbols:
 - ``parse_trajectory`` — pure parser: stream-json text -> list[str]
 - ``run_scenario_raw`` — spawn headless agent on a prompt, return its tool-call
   trajectory, final answer text and raw stream-json stdout
+- ``parse_result`` — the run's own closing event: did it end well, what did it cost
+
+Callers: ``eval_runner.eval_trajectory_capture`` (the behavior cases) and
+``rule_replay`` (one moment under two versions of a rule).
 """
 from __future__ import annotations
 
@@ -164,6 +168,20 @@ def parse_final_text(stdout: str) -> str:
     return "\n".join(block_texts)
 
 
+def parse_result(stdout: str) -> dict:
+    """The last ``result`` event of a stream-json run (``is_error``, ``total_cost_usd``,
+    ``modelUsage``); ``{}`` when the run ended without one."""
+    found: dict = {}
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            found = event
+    return found
+
+
 STEP_MAX = 30
 STEP_TEXT_MAX = 240
 
@@ -266,6 +284,8 @@ def run_scenario_raw(
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
     system: str = "bare",
     workspace=None,
+    system_text: str | None = None,
+    screen_prompt: bool = True,
 ) -> tuple[list[str], str, str]:
     """Spawn a headless agent; return its tool-call trajectory, its final answer text
     (the decision-class behavior case verifies the read content DROVE the conclusion)
@@ -281,6 +301,10 @@ def run_scenario_raw(
     and the configured default model — tests what the PRODUCT agent does.
     ``workspace`` (default: the user's) is where the agent runs and may read; a
     product case passes the eval fixture workspace.
+    ``system_text`` (with ``system="swarmai"``): the system prompt to use in place of the
+    assembled one, for a change to its text that is not made yet.
+    ``screen_prompt=False`` skips the shell-word filter below, for a prompt that is a
+    recorded conversation (it may well name curl or ssh); only for read-only tools.
     """
     root = str(workspace or SWARMWS)
     if system not in ("bare", "swarmai"):
@@ -291,7 +315,7 @@ def run_scenario_raw(
     # the read-only tool lock applied by the caller (eval_trajectory_capture
     # intersects allowed_tools with {Read,Grep,Glob}) + bypassPermissions only
     # granting those. Kept as cheap belt-and-suspenders (adversarial Gate-2 LOW).
-    if _validate_canary_command is not None:
+    if screen_prompt and _validate_canary_command is not None:
         safety_error = _validate_canary_command(prompt)
         if safety_error:
             logger.warning("scenario_runner: prompt rejected by safety filter: %s", safety_error)
@@ -313,7 +337,7 @@ def run_scenario_raw(
 
         from jobs.model_resolve import resolve_job_model
         try:
-            text = _swarmai_system_prompt(root)
+            text = system_text or _swarmai_system_prompt(root)
         except ScenarioInfraError:
             raise
         except Exception as e:  # assembly failure = infra, not behavior

@@ -160,6 +160,12 @@ def test_swarmai_mode_spawns_with_our_prompt_and_model(monkeypatch, tmp_path):
     assert seen["prompt"] == "SWARMAI SYSTEM PROMPT"
     assert not os.path.exists(seen["file"])                 # temp prompt file removed
     assert traj and "Read" in traj[0]
+    # a rule change replayed before it is made: its own system text, and a recorded
+    # conversation that names a shell command is not refused
+    sr.run_scenario_raw("then ssh to it", ["Read"], 10, system="swarmai", system_text="CHANGED", screen_prompt=False)
+    assert seen["prompt"] == "CHANGED"
+    with pytest.raises(sr.ScenarioInfraError):
+        sr.run_scenario_raw("then ssh to it", ["Read"], 10, system="swarmai")
 
 
 def test_bare_mode_is_unchanged_and_unknown_system_is_infra(monkeypatch):

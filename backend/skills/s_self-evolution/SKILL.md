@@ -42,6 +42,8 @@ Before writing to SOUL/AGENT/STEERING:
    STEERING / SELF are context files), entry by entry; list the top matches and say fold-into or new-axis.
 4. **Delta:** what the change removes, and the file's size before → after.
 5. **Source:** user / correction / pipeline / self-detect
+6. **Tested:** the moments replayed with today's text and with the new one (INSTRUCTIONS.md
+   § Before and after): the numbers, or why it was not tested
 
 Output brief → the user approves. Governance is never auto-written; 3× evidence only makes a
 proposal eligible.
@@ -66,4 +68,5 @@ STEERING.md is a user file: change it only through the workspace editor API with
 - [ ] **Correction submitted** — one `ingest submit --source S1` unit
 - [ ] **Classification brief output** — before any governance file write
 - [ ] **Admission passed** — overlap listed, fold-or-new-axis stated, size delta shown
+- [ ] **Tested line in the brief** — before and after per moment, or not tested and why
 - [ ] **EVOLUTION.md not edited directly** — every change went through `ingest submit`

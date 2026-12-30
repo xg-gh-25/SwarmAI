@@ -1849,13 +1849,17 @@ def _collect_repeat_classes() -> list[AttentionItem]:
                "and change that place, smallest first: a step in the skill that runs at that moment, "
                "a check item for the review expert that sees that work, or a product behaviour that "
                "makes the mistake impossible. A correction that does not belong to this class is left "
-               "out of the change. Skill and expert-prompt changes are product source: make them "
-               "natively, with tests. Only a change to SOUL, AGENT or STEERING text goes to the person, "
+               "out of the change. When the change is to a text an agent is given, test it before and "
+               "after first (skill s_self-evolution, § Before and after). A mistake that does not come "
+               "back with today's text needs no change to that text: find another place, or record that "
+               "with the tested file as --ref. Skill and expert-prompt changes are product source: make "
+               "them natively, with tests. Only a change to SOUL, AGENT or STEERING text goes to the person, "
                "as a GC row in EVOLUTION.md's Governance Candidates table with its Checked cell filled. "
                "When the change is made, record it: "
                f"`\"$SWARM_BACKEND_BIN\" py -m scripts.class_change --class {cid} --ref <commit or file> "
-               "--why \"<one line>\"`. That closes this item; it opens again only when three new "
-               "conversations add to the class after the change.")
+               "--why \"<one line>\" --tested \"<the test's line, or 'not tested: <why>'>\"`. That "
+               "closes this item; it opens again only when three new conversations add "
+               "to the class after the change.")
         items.append(AttentionItem(
             id=f"repeat_class:{cid}", source="repeat_class", tier=TIER_REVIEW, brain=None,
             title=_t("repeat_title"),

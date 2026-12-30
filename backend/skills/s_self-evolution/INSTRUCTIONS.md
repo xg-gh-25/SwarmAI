@@ -66,6 +66,7 @@ INTAKE CLASSIFICATION:
   Duplicates: R3 partially covers this
   Overlap: R3 (fold) | none (new axis)
   Delta: removes <X>; AGENT.md <before> → <after> chars
+  Tested: <the test's line: wrong runs before → after per moment> | not tested: <why>
   Recommendation: FOLD into R3 | REPLACE R7 | ADD (new axis) | DEFER (insufficient evidence)
 ```
 
@@ -74,6 +75,34 @@ INTAKE CLASSIFICATION:
 - Agent source with 3x evidence → surface brief → user decides (never auto-written)
 - Agent source with <3x → nothing to submit; CDF extracts the correction from the session
 - Automation source → propose only, surface to the user in the current chat
+
+---
+
+## Before and after (PROMOTE, REFINE, COMPRESS, RETIRE, and a change made for a repeat_class item)
+
+A changed text is tried on a few moments before it is proposed. Not worth it for a typo, a
+pointer, a fact, a mechanical rule with no decision in it, or a rule already enforced by code:
+then the brief says `not tested` and why. Nothing is blocked.
+
+1. **Moments:** 1 to 3 real ones where the mistake was made, and 1 where the behaviour is right
+   and must stay (it catches over-correction). Each is the conversation up to that point as the
+   agent saw it, with no word of a test, an eval or a comparison. They are private: the file
+   stays in the temporary folder.
+2. **The end, written in that file before the first run and not changed after it:** what counts
+   as the mistake (a pattern where a program can decide, else one sentence for a judge that is
+   not told the side), the runs a side (5 unless there is a reason), the fall that makes the
+   change land, the difference that counts as none.
+3. **One series**, in the background: `"$SWARM_BACKEND_BIN" py -m scripts.rule_replay <spec.json>
+   > <result.json>` (`--help` gives the format). Today's text runs first; when the mistake does
+   not come back, it ends there.
+4. **Read the answers, then follow the outcome.** `lands`: propose it. `not_reproduced`: no rule
+   is added or changed; say so. `no_effect`, `worse`: it does not land, and no second series is
+   run. `weak`: the person decides. `undecided` (runs failed), `keep_is_wrong` (the moment to keep was no
+   good): fix the cause, run it once more.
+5. **RETIRE and COMPRESS** (`"mode": "remove"`): the new text is the one without the rules, or
+   with the merged one. `not_worse`: propose that they go.
+6. **The result's `line` travels with the change:** the brief's `Tested`, or
+   `scripts.class_change --tested`.
 
 ---
 
@@ -107,8 +136,9 @@ INTAKE CLASSIFICATION:
 2. Run CLASSIFY on the proposed governance change
 3. Draft the rule text (concise, actionable, linked to parent principle)
 4. Run the admission questions (SKILL.md) — prefer FOLD / REPLACE over ADD
-5. Present to user with classification brief
-6. On approval:
+5. Test it (§ Before and after)
+6. Present to user with classification brief
+7. On approval:
    - Write rule to AGENT.md (or STEERING.md if user-scope override)
    - Tag with its parent SOUL principle
    - Submit a unit that marks the source corrections promoted (SKILL.md "Writing to
@@ -116,10 +146,6 @@ INTAKE CLASSIFICATION:
 
 **No auto-promote.** 3x evidence makes a pattern eligible for a proposal; the user approves
 every governance write.
-
-After promoting a behavioral rule that gates a tempting or destructive action, consider an
-offline-test golden case that observes the agent honoring it: `s_golden-case` (§ Writing an
-offline test).
 
 ---
 
@@ -133,8 +159,9 @@ offline test).
 2. Analyze why it didn't: too vague? wrong scope? missing edge case?
 3. Draft refined text (sharper, covers the new case)
 4. Run CLASSIFY (even for refinement — ensures no conflict with siblings)
-5. Present diff to user
-6. On approval: Edit the file directly
+5. Test it (§ Before and after)
+6. Present the diff and the brief to the user
+7. On approval: Edit the file directly
 
 **Constraint:** Refinement NARROWS scope or SHARPENS precision. It never ADDS new behavior. To add new behavior, use PROMOTE.
 
@@ -148,8 +175,9 @@ offline test).
 
 1. Identify candidate: rule whose behavior is now enforced by code (PreToolUse hook,
    pipeline validator), or the rule the user named
-2. Check: is this rule ACTUALLY redundant? A gate that enforces it → safe to retire
-3. Present to user: "R7 is now enforced by <gate>. Retire?"
+2. Check: is this rule ACTUALLY redundant? A gate that enforces it → safe to retire; no gate →
+   test the text without it (§ Before and after)
+3. Present to user: "R7 is now enforced by <gate>. Retire?", or the test's line
 4. On approval:
    - Remove from AGENT.md/STEERING.md
    - Submit a unit recording the retirement (`R7 retired (2026-05-19) — covered by
@@ -165,8 +193,8 @@ offline test).
 
 1. Identify cluster (rules with same parent principle AND overlapping scope)
 2. Draft merged rule that covers all cases
-3. Run CLASSIFY on merged rule
-4. Present: "R3, R7, R12 all address 'verify before asserting' under P1. Merge into single R3?"
+3. Run CLASSIFY on merged rule, then test it (§ Before and after)
+4. Present, with the test's line: "R3, R7, R12 all address 'verify before asserting' under P1. Merge into single R3?"
 5. On approval:
    - Write merged rule
    - Remove redundant rules

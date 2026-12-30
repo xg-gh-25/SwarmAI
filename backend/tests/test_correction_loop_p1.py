@@ -16,6 +16,7 @@ Questions:
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import sqlite3
@@ -307,6 +308,39 @@ def test_item_waits_for_three_new_conversations_after_a_change(env, capsys):
     with _health(app) as h:
         rc.refresh_items(h, workspace=ws, now=NOW + timedelta(hours=5))
     assert len(aa._collect_repeat_classes()) == 1       # the third reopens it
+
+
+def test_the_test_of_a_change_is_shown_wherever_the_change_is(env, capsys):
+    """How a change was tested before and after is kept with it and shown by ``--show`` and
+    the north star detail; without ``--tested`` both say so. A store from before the column
+    is read as it is."""
+    from core.ingestion import health
+    from core.ingestion import repeat_classes as rc
+    from scripts import class_change
+    ws, app = env["ws"], env["app"]
+    evolution(ws, CLASS_C10)
+    step = ws / "skill_step.md"
+    step.write_text("the changed skill step\n", encoding="utf-8")
+    old = sqlite3.connect(app / "cdf_health.db", isolation_level=None)
+    old.execute("CREATE TABLE class_changes (id INTEGER PRIMARY KEY AUTOINCREMENT, class_id TEXT NOT NULL, "
+                "changed_on TEXT NOT NULL, ref TEXT NOT NULL, why TEXT NOT NULL, recorded_at TEXT NOT NULL)")
+    old.execute("INSERT INTO class_changes(class_id, changed_on, ref, why, recorded_at) VALUES "
+                "('C010', '2026-11-01', 'abc', 'the first change', '2026-11-01T00:00:00+00:00')")
+    old.close()
+    with contextlib.closing(health._ro(health.health_db_path())) as ro:
+        assert [c["tested"] for c in rc.changes(ro)] == [None]
+    assert class_change.main(["--show", "C010"]) == 0
+    assert "before-and-after test: not recorded" in capsys.readouterr().out
+    line = "tested, wrong runs before → after: note (mistake) 5/5 → 0/5"
+    args = ["--class", "C010", "--ref", str(step), "--why", "a stop in step 2"]
+    assert class_change.main([*args, "--tested", "a\nb"], now=NOW) == 2
+    assert class_change.main([*args, "--tested", line], now=NOW) == 0
+    capsys.readouterr()
+    assert class_change.main(["--show", "C010"]) == 0       # its item is closed: the changes still show
+    shown = capsys.readouterr().out
+    assert shown.index("the first change") < shown.index("a stop in step 2") < shown.index(line)
+    assert f"    {line}" in rc.detail_lines(rc.report(NOW, workspace=ws))
+    assert class_change.main(["--show", "C011"]) == 2
 
 
 def test_a_folded_class_keeps_the_change_made_for_it(env):

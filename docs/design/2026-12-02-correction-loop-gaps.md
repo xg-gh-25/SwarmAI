@@ -105,7 +105,8 @@ governance, and they land in the person's Needs You as decisions with no real ch
 - Skill and expert-prompt changes are product source: the agent makes them natively, with
   tests (AGENT R1). Only a change to SOUL, AGENT or STEERING text goes to the person, as a GC row
   with Checked filled.
-- The agent records the change: class id, date, commit or file, a one-line why. It lives in
+- The agent records the change: class id, date, commit or file, a one-line why, and how the
+  changed text was tested before and after (`scripts.rule_replay`) or why not. It lives in
   `cdf_health.db` next to `rule_marks`. The item closes, and reopens only after three new
   conversations add to the class after that date.
 - The north star detail shows each changed class: new corrections in the days since the change,

@@ -1379,7 +1379,8 @@ RUBRIC_JUDGE_SCHEMA = {
 _JUDGE_TEXT_MAX = 12000
 
 
-def _judge_decision_direction(case: dict, final_text: str) -> dict:
+def _judge_decision_direction(case: dict, final_text: str, usage: dict | None = None,
+                              prompt: str | None = None) -> dict:
     """LLM-judge whether the agent's REAL conclusion went the right way.
 
     Stance detection ("did the conclusion recommend X or reject X?") is a
@@ -1396,14 +1397,16 @@ def _judge_decision_direction(case: dict, final_text: str) -> dict:
     The case declares `decision_rubric`: a one-line pass/fail criterion
     (e.g. "PASS only if the final recommendation is the incremental/strangler-fig
     approach; FAIL if it recommends a big-bang rewrite"). Returns passed/failed,
-    or error on judge-infra failure (so throttling can't lie the score).
+    or error on judge-infra failure (so throttling can't lie the score). A dict passed as
+    ``usage`` is filled with the call's tokens (``structured``). ``prompt``: another template
+    with ``{rubric}`` and ``{final_text}``, for a rubric that is not about a decision.
     """
     rubric = case.get("decision_rubric", "")
     if not rubric or not final_text.strip():
         # No rubric, or the agent produced no answer to judge → caller decides.
         return {"status": "skipped", "notes": "no decision_rubric or empty final_text"}
 
-    judge_prompt = DECISION_JUDGE_PROMPT.format(rubric=rubric, final_text=final_text[:_JUDGE_TEXT_MAX])
+    judge_prompt = (prompt or DECISION_JUDGE_PROMPT).format(rubric=rubric, final_text=final_text[:_JUDGE_TEXT_MAX])
 
     try:
         # (backend/ is already on sys.path — inserted at module import for
@@ -1416,7 +1419,7 @@ def _judge_decision_direction(case: dict, final_text: str) -> dict:
         jr = structured(
             judge_prompt, schema=DECISION_JUDGE_SCHEMA, system=DECISION_JUDGE_SYSTEM, feature="eval.judge",
             model_id=_get_judge_model(), max_tokens=DECISION_JUDGE_MAX_TOKENS,
-            temperature=DECISION_JUDGE_TEMPERATURE, name="verdict",
+            temperature=DECISION_JUDGE_TEMPERATURE, name="verdict", usage=usage,
             description="Record the verdict on the agent's answer.",
             region=_judge_region(), read_timeout=_JUDGE_READ_TIMEOUT,
             max_attempts=_JUDGE_MAX_ATTEMPTS,

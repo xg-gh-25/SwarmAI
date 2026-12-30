@@ -33,7 +33,7 @@ entry:
   recorded it; the same time measures a change's before and after. ``record_change`` (``python -m
   scripts.class_change``) records a change and closes the item; it opens again only when
   that many new conversations add to the class after the change was recorded. A change
-  counts for the class that holds its entry now (``_by_present_class``), so folding a
+  counts for the class that holds its entry now (``in_present_class``), so folding a
   class into another keeps what was already done for it.
 - **open-tab cases** (``open_tab_cases``, § 4, a measure only): a repeat whose earlier
   entry was written after the repeating session's first registered input and before the
@@ -212,15 +212,16 @@ def _parse(value: Any) -> datetime | None:
 
 
 def record_change(conn: sqlite3.Connection, class_id: str, on: date, ref: str, why: str,
-                  *, now: datetime | None = None) -> int:
+                  *, tested: str | None = None, now: datetime | None = None) -> int:
     """Record a change made for *class_id* on *on* (its commit or file *ref*, one line
-    *why*) and close the class's open item. Returns the row id."""
+    *why*, and in one line how it was *tested* before and after, or why not) and close the
+    class's open item. Returns the row id."""
     now = now or datetime.now(timezone.utc)
     conn.execute("BEGIN IMMEDIATE")
     try:
-        cur = conn.execute("INSERT INTO class_changes(class_id, changed_on, ref, why, recorded_at) "
-                           "VALUES (?,?,?,?,?)", (class_id, on.isoformat(), ref, why,
-                                                  now.astimezone(timezone.utc).isoformat()))
+        cur = conn.execute("INSERT INTO class_changes(class_id, changed_on, ref, why, recorded_at, tested) "
+                           "VALUES (?,?,?,?,?,?)", (class_id, on.isoformat(), ref, why,
+                                                    now.astimezone(timezone.utc).isoformat(), tested))
         conn.execute("DELETE FROM class_items WHERE class_id=?", (class_id,))
     except BaseException:
         conn.execute("ROLLBACK")
@@ -230,23 +231,32 @@ def record_change(conn: sqlite3.Connection, class_id: str, on: date, ref: str, w
 
 
 def changes(conn: sqlite3.Connection | None) -> list[dict]:
-    """Every recorded change, oldest first: ``{class_id, on: date, ref, why, recorded_at}``."""
+    """Every recorded change, oldest first: ``{class_id, on: date, ref, why, recorded_at,
+    tested}`` (``tested`` None: not recorded)."""
+    from .cognition_level import _columns
     from .queries import _table_exists
     if conn is None or not _table_exists(conn, "class_changes"):
         return []
     out = []
-    for class_id, on, ref, why, recorded in conn.execute(
-            "SELECT class_id, changed_on, ref, why, recorded_at FROM class_changes ORDER BY id"):
+    # a read-only reader may open a store no writer has upgraded yet
+    tested_column = "tested" if "tested" in _columns(conn, "class_changes") else "NULL"
+    for class_id, on, ref, why, recorded, tested in conn.execute(
+            f"SELECT class_id, changed_on, ref, why, recorded_at, {tested_column} FROM class_changes ORDER BY id"):
         try:
             day = date.fromisoformat(str(on))
         except ValueError:
             continue
         out.append({"class_id": str(class_id), "on": day, "ref": str(ref), "why": str(why),
-                    "recorded_at": _parse(recorded)})
+                    "recorded_at": _parse(recorded), "tested": str(tested) if tested else None})
     return out
 
 
-def _by_present_class(found: list[dict], index: ClassIndex) -> list[dict]:
+def tested_line(change: dict) -> str:
+    """How a recorded change was tested before and after, as every display of it says it."""
+    return change.get("tested") or "before-and-after test: not recorded"
+
+
+def in_present_class(found: list[dict], index: ClassIndex) -> list[dict]:
     """*found* (``changes``) with each change under the class that holds its entry now, as
     ``classify`` puts the corrections: a class folded into another takes its changes along.
     Kept under the number it was recorded for, the change was lost with the fold, and the
@@ -455,7 +465,7 @@ def _refresh(conn: sqlite3.Connection, workspace: Path, now: datetime) -> int:
     from .queries import read_corrections
     window = _window_start(now)
     index = class_index(workspace)
-    recorded = {cid: c["recorded_at"] for cid, c in _latest(_by_present_class(changes(conn), index)).items()
+    recorded = {cid: c["recorded_at"] for cid, c in _latest(in_present_class(changes(conn), index)).items()
                 if c["recorded_at"]}
     found, _ = read_corrections(min([window, *recorded.values()]))
     ing, data = _ing_ro(), health._data_ro()
@@ -573,7 +583,7 @@ def report(now: datetime | None = None, *, workspace: Path | None = None) -> dic
         if hconn is not None:
             hconn.close()
     index = class_index(workspace)
-    found_changes = _by_present_class(found_changes, index)
+    found_changes = in_present_class(found_changes, index)
     latest = _latest(found_changes)
     starts = [datetime.combine(c["on"], time()).astimezone() for c in latest.values()]
     since = min([window, *[s - max(now - s, timedelta(0)) for s in starts]])
@@ -606,7 +616,7 @@ def report(now: datetime | None = None, *, workspace: Path | None = None) -> dic
         events = [(said.get(c["id"], c["at"]), _occurrence(c)) for c in repeats
                   if classes_of.get(c["anchor"]) == cid]
         changed.append({"class_id": cid, "title": index.title(cid), "on": change["on"].isoformat(),
-                        "ref": change["ref"], "why": change["why"],
+                        "ref": change["ref"], "why": change["why"], "tested": change["tested"],
                         "changes": sum(1 for c in found_changes if c["class_id"] == cid),
                         **before_after(events, change["on"], now)})
     return {"weeks": labels, "classes": classes, "changed": changed, "open_tab": open_tab}
@@ -657,6 +667,7 @@ def detail_lines(rep: dict) -> list[str]:
             more = f"; {c['changes']} changes recorded" if c.get("changes", 1) > 1 else ""
             out.append(f"  {c['class_id']} changed {c['on']} ({c['days']} days): {c['before']} before, "
                        f"{c['after']} after — {c['why']} ({c['ref']}){more}")
+            out.append(f"    {tested_line(c)}")
     tab = rep.get("open_tab") or {}
     if out or tab.get("repeats"):
         unknown = f"; {tab['unknown']} could not be decided" if tab.get("unknown") else ""
