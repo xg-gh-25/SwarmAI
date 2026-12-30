@@ -137,6 +137,8 @@ async def world(monkeypatch):
         drain = w.router._drain_worker_task
         if drain is not None:
             drain.cancel()
+        for row in await db.list_model_waits():        # the next file starts with none
+            await db.delete_model_wait(row["session_id"])
 
 
 def _sid() -> str:
@@ -611,6 +613,22 @@ async def test_a_turn_the_person_did_not_start_never_waits(world):
     world.reachable = True
     await asyncio.sleep(0.1)
     assert (len(world.queries(system)), len(world.queries(channel)), world.probes) == (1, 1, 0)
+
+
+@LOOP
+@pytest.mark.parametrize("text", ["WAKE_TEXT", "REWAKE_TEXT", "SHIP_WAKE_TEXT"])
+async def test_word_that_a_run_needs_the_session_waits_and_goes_on_once(world, text):
+    """A run ended while the network was refused: both wakes failed and the finished work
+    stood still for hours. While it waits, nothing more is sent to the session."""
+    from core import swarm_out_wake
+    sid = _sid()
+    await world.say(sid, getattr(swarm_out_wake, text), input_origin="system")
+    assert await _stored() == [sid] and not await swarm_out_wake._idle(world.router, sid)
+    world.reachable = True
+    assert await _until(lambda: len(world.queries(sid)) == 2 and not world.waits._running)
+    await asyncio.sleep(0.1)
+    assert model_wait.PROMPT in world.queries(sid)[1] and len(world.queries(sid)) == 2
+    assert await _stored() == [] and await swarm_out_wake._idle(world.router, sid)
 
 
 @LOOP

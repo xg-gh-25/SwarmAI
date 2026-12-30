@@ -4676,7 +4676,7 @@ class SessionRouter:
         # The person wrote: a turn of theirs that waits for the model is not continued by
         # itself any more, this message goes on from it (core/model_wait). A message of
         # the system leaves the wait as it is.
-        from . import model_wait
+        from . import model_wait, swarm_out_wake
         persons_turn = not channel_context and (input_origin == "person" or bool(_drained_person_key))
         if persons_turn:
             await model_wait.waits().end(session_id, "message")
@@ -4890,10 +4890,13 @@ class SessionRouter:
             enable_skills=enable_skills or tools.enable_skills,
             enable_mcp=enable_mcp or tools.enable_mcp,
             fruitless=resume_wait.attempts if resume_wait is not None else 0,
-        ) if persons_turn or resume_wait is not None or (
+        ) if persons_turn or resume_wait is not None or input_origin == "system" and (
             # the continuation of a chat a restart cut (core/restart_continue): it is the
             # person's turn going on, and right after a start the network may not be back
-            input_origin == "system" and (row_metadata or {}).get("origin") == "restart") else None
+            (row_metadata or {}).get("origin") == "restart"
+            # word that a run of this session needs it (core/swarm_out_wake): lost, the
+            # finished work waited for the next one, three hours later
+            or swarm_out_wake.is_wake_text(user_message)) else None
         if slot_result == "timeout":
             error_event = _build_error_event(
                 code="QUEUE_TIMEOUT",

@@ -38,7 +38,8 @@ reachable the reply goes on in the same bubble, after one quiet line.
 | The card | `ModelBlockedCard`, `modelWaitStore` | The session state carries `model_wait` with the failed outcome's time, so the wait shows on that turn's card only |
 
 **Who waits.** A turn the person started, and an answer or a background report that follows
-one. Bots, jobs, wakes, channels and tasks dispatched to a Hive keep their own behaviour.
+one. Bots, jobs, channels and tasks dispatched to a Hive keep their own behaviour. (2026-12-30: a wake about a run
+or a red line waits too; its own next try came three hours later, so finished work stood still.)
 
 **Never twice.** The continuation claims the session's turn (the hub's one-turn claim), gets a
 slot, and only then deletes the row; it runs only if its delete removed it. The person's

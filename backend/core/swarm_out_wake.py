@@ -42,7 +42,9 @@ it and that it has not seen gets one system message:
   message (core/session_pending). A message sent while the session is busy would be
   merged with the person's own words into one turn. Nor while the session waits for its
   continuation after a restart (core/restart_continue ``waiting``): that turn carries the
-  digest, so one restart is one turn. A busy session is not counted down:
+  digest, so one restart is one turn. Nor while it waits for a model that cannot be reached
+  (core/model_wait ``waiting``): another wake would fail like the last; a wake that failed
+  so waits itself and goes on when the model is back. A busy session is not counted down:
   it is looked at again after the next refresh.
 - **again, until it settles**: a woken turn that did nothing leaves the run seen
   and unchanged, so no change wakes it again. A run that still needs its owner, that the
@@ -385,9 +387,11 @@ def _person_handled_unseen(r: dict, owner: str, data: dict[str, Any],
 
 
 async def _idle(router: Any, session: str) -> bool:
-    from core import restart_continue, session_pending
+    from core import model_wait, restart_continue, session_pending
     if restart_continue.waiting(session):
         return False              # its continuation after a restart carries the digest itself
+    if model_wait.waits().waiting(session):
+        return False              # the model cannot be reached: its turn goes on once it can
     if router.is_busy(session):
         return False
     try:

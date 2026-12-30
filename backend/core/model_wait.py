@@ -9,9 +9,11 @@ waits, so this is not a retry of failed turns.
 
 Who waits: a turn the person started (a message they typed, one of theirs that was
 queued, a continuation of this module or after a restart (``core/restart_continue``), and
-an answer or a background report that follows one of those), never in a channel's session and never in one dispatched to a Hive. The
-router says so on the unit (``TurnWait``) when it admits a turn; a Bot, a job and a wake
-of the system have their own way to try again, so their turns carry none.
+an answer or a background report that follows one of those), and the word that a run or a
+red line needs the session (``core/swarm_out_wake``; while it waits, that module sends it
+nothing more). Never in a channel's session and never in one dispatched to a Hive. The
+router says so on the unit (``TurnWait``) when it admits a turn; a Bot, a job and an item of
+Needs You have their own way to try again, so their turns carry none.
 
 What a wait is: one row per session (``model_waits``), read into memory at start-up. It
 is gone when any of these deletes it, and exactly one can: its continuation (``take``,
