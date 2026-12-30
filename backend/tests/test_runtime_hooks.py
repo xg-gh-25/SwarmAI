@@ -914,6 +914,9 @@ def test_the_notes_ask_where_the_request_stands_and_what_exists_first():
     # a leftover that only moves a number is left; one that can lose something never is
     assert "take the next hundred cases like the last ones through your fix" in FIX_REMINDER
     assert "can lose work or data, let someone in, or leave something stuck" in FIX_REMINDER
+    # nothing new without somebody who lacks it; no exception the person did not name
+    assert "name who is stuck today without yours; when nobody is, leave it out" in FIX_REMINDER
+    assert "is one question beside it, not a case in it" in FIX_REMINDER
 
 
 def test_text_the_person_sends_holds_only_what_they_said_unless_they_asked_for_ideas():

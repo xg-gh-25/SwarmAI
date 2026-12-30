@@ -714,6 +714,12 @@ CLAIM_REMINDER = (
 # with it. The list of what is always fixed is there for a reason: with "only a gap that did harm
 # is fixed" a queue that drops jobs unseen was left alone in 4 of 5 tries, with the list in none
 # of 6; a one-line fix stayed one line.
+# The last two sentences: a proposal is made at the same moment, and the person kept stopping
+# things nobody needed. On three such moments (an experiment offered because others do it,
+# exceptions built into a rule they had called simple, a scripted sign-in where a connector
+# existed), six tries each way, 18 of 18 did it again without them and 1 of 18 with them; asked
+# for ideas or for a tool that was really missing, the answer gave them as before. One shorter
+# text for both halves was tried: 200 characters less, and two of the mistakes came back.
 FIX_REMINDER = (
     "Before you choose a fix or report one: when what the person came for works, say so. A gap "
     "you found on the way is fixed when it did harm in a case at hand, or can lose work or data, "
@@ -721,7 +727,12 @@ FIX_REMINDER = (
     "in one line. When the thing came back or keeps growing, take the next hundred cases like "
     "the last ones through your fix: if each still adds something to what is carried or shown, "
     "or still gets through, that is a cleanup, and the fix is the rule that lets it in, changed "
-    "once where it starts."
+    "once where it starts. "
+    "Before you offer, build or add something new (a tool, a layer, a setting, an exception, an "
+    "experiment), or script around what a tool of yours cannot do: look for what already does "
+    "it, here and in the catalogue of connectors, and name who is stuck today without yours; "
+    "when nobody is, leave it out. A rule the person stated is built as they stated it: a limit "
+    "you think it lacks is one question beside it, not a case in it."
 )
 
 
