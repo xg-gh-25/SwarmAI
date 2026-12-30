@@ -18,10 +18,10 @@ const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? St
 const plain = (params: Coded['params']) => Object.fromEntries(Object.entries(params ?? {}).map(([k, v]) => [k, str(v)]));
 
 export function problemText(p: Coded, t: TFunction): string {
-  const { where, card, n } = plain(p.params) as Record<string, string | undefined>;
+  const { where, card, post, n } = plain(p.params) as Record<string, string | undefined>;
   // one text over its own limit is said with both counts; else the page as a whole is too full
   const code = p.code === 'card_too_long' && n ? 'card_too_long_by' : p.code;
-  return t(`ui.Publish.problem_${code}`, { ...plain(p.params), where: t(`ui.Publish.where_${where}`, { card, defaultValue: t('ui.Publish.where_body') }),
+  return t(`ui.Publish.problem_${code}`, { ...plain(p.params), where: t(`ui.Publish.where_${where}`, { card, post, defaultValue: t('ui.Publish.where_body') }),
     defaultValue: t('ui.Publish.problem_other') });
 }
 

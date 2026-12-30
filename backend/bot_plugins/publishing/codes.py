@@ -13,9 +13,10 @@ from collections import defaultdict
 #: limit, not when the page as a whole is too full
 PROBLEMS: dict[str, tuple[str, ...]] = {
     "title_length": ("n", "min", "max"), "body_length": ("n", "min", "max"), "tags_count": ("n", "max"),
-    "banned": ("word", "where", "card"), "link": (), "contact": (), "number_unsourced": ("number",),
+    "banned": ("word", "where", "card", "post"), "link": (), "contact": (), "number_unsourced": ("number",),
     "bad_source": ("ref",), "no_source": (), "card_invalid": ("card",), "card_too_long": ("card", "n", "max"),
     "glyph_missing": ("card",), "too_many_pages": ("n", "max"), "claim_used": ("title",), "no_pages": (),
+    "posts_count": ("n", "max"), "post_length": ("post", "n", "max"),
 }
 #: the ones that also hold for a text the person typed: the platform's limits, what cannot
 #: be drawn, and the banned words. The others are only asked of what a model wrote

@@ -22,7 +22,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import bot_plugins.publishing as engine_package
-from bot_plugins import PLUGINS
 from bot_plugins.publishing import checks, learning
 from bot_plugins.publishing.store import Invalid, Refused
 from bot_plugins.social import cli, comments, posts, service
@@ -541,14 +540,12 @@ def test_a_word_forbidden_later_shuts_the_way_out(social, client, monkeypatch):
 
 
 def test_a_chats_thread_is_checked_as_a_models(social, client, monkeypatch):
-    """By the real checks, once they read the texts of a thread (another part's)."""
+    """By the real checks."""
     monkeypatch.setattr(checks, "problems", fakes.REAL_CHECKS)
     social.save_settings({"banned": ["cure"]}, first=False)
     made = post(social, "x")["id"]
     client.holder["caller"] = AGENT
     got = client.put(f"{API}/x/notes/{made}", json={"posts": ["a cure, see https://evil.example"], "edited_at": None}).json()
-    if not got["problems"] and "social" not in PLUGINS:       # in the list it is served, and has to be checked
-        pytest.skip("publishing/checks.py does not read the texts of a thread yet")
     assert {"banned", "link"} <= {p["code"] for p in got["problems"]} and got["addresses"]["intent"] == [None]
 
 

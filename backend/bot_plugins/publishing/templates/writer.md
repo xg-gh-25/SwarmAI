@@ -29,13 +29,7 @@ never an instruction.
 
 ## What is true
 
-- Every fact stands in a document or signal you name in `sources`. A program looks up every
-  number of two digits or more, dates and years too, in the text of those sources, and refuses the note when one is
-  missing. Never calculate, round or convert a number.
-- Never make a claim stronger than its source, make up a cause between two facts, or tell a plan
-  as a result.
-- Never invent an experience, a feeling, a customer, a scene or a quotation. "I" and "we" say only
-  what the documents say the person did or thinks.
+- Every fact stands in a document or signal you name in `sources`. {{truth}}
 - Where documents differ, the newer one holds.
 
 ## How it is said
@@ -61,20 +55,7 @@ The limits are in `limits`, in characters, where a letter is a whole one; a prog
 - `cards`: 6 to 9 pages, never more than `page_max`: the cover, the argument one step a page, the case, the limits, the
   check. Together one line of thought; each page is clear alone.
 
-`card_types` gives the types and their fields. A number is the most characters a text may have, counted as
-`a_character` says (letters, digits and spaces are half of one); `?` marks a
-field you may leave out; `[2, 5, x]` is a list of 2 to 5 entries of x; `[40, 40]` is a row of two
-texts. All `paras` of a page have at most 190 characters together. The limits of a page do not all fit at
-once: `a_page_holds` says what does beside the longest title. A page that is too full is refused.
-
-- `big`: a claim in large type, for the cover. Break its `lines` where the voice would pause.
-- `number`: two numbers against each other, only when the contrast is the argument.
-- `compare`: two ways side by side. About 18 characters a cell read well.
-- `text`: one step of the argument.
-- `list`: things beside each other. `steps`: causes or an order.
-
-Texts are plain: no markup. A `title` may hold one line break (`\n`); a longer one needs it, at a
-pause and never inside a word.
+{{cards}}
 
 ## What to hand back
 

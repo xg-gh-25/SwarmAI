@@ -20,7 +20,7 @@ from PIL import Image
 from core import unattended
 from core.bots import model_gate
 from core.feature_map import runtime
-from bot_plugins.publishing import cards, checks, making, service, sources
+from bot_plugins.publishing import cards, checks, making, service, sources, steps
 from bot_plugins.publishing.store import Refused
 from tests.social_fakes import COVER, PAGE, PLATFORM, change, flow_store, installed_runtime, topic, write
 
@@ -324,14 +324,14 @@ async def test_a_session_without_an_end_is_ended(store, sessions, monkeypatch):
     async def hang(*_a, **_kw):
         await asyncio.sleep(3600)
     monkeypatch.setattr(unattended, "run_unattended", hang)
-    monkeypatch.setattr(making, "SESSION_LIMIT_S", 0.05)
+    monkeypatch.setattr(steps, "SESSION_LIMIT_S", 0.05)
     ended(await making.make(store, by="person"), "failed", "session_failed", step="writing", detail="no end within 0 minutes")
 
 
 @pytest.mark.parametrize("module, name, step", [(sources, "documents", "material"), (sources, "copy", "material"), (checks, "problems", "review")])
 async def test_folders_that_do_not_answer_end_the_run(store, sessions, monkeypatch, module, name, step):
     monkeypatch.setattr(module, name, lambda *_a, **_kw: time.sleep(1.5))
-    monkeypatch.setattr(making, "FOLDER_LIMIT_S", 0.5)
+    monkeypatch.setattr(steps, "FOLDER_LIMIT_S", 0.5)
     ended(await making.make(store, by="person"), "failed", "session_failed", step=step, detail="the listed folders do not answer")
     nothing_left(store)
 

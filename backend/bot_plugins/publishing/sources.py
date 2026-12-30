@@ -12,7 +12,7 @@ Texts of strangers (feed items, readers' comments) stand in the brief inside one
 
 All of it blocks except ``signals``: call it on a worker thread.
 
-Public: ``Document``, ``documents``, ``read``, ``for_topic``, ``for_proposals``, ``copy``,
+Public: ``Document``, ``documents``, ``read``, ``title``, ``for_topic``, ``for_proposals``, ``copy``,
 ``signals``, ``brief``.
 """
 from __future__ import annotations
@@ -94,6 +94,12 @@ def _document(store: Any, ref: str) -> Optional[Document]:
     heads = _headings(text)
     title = (heads or [rel.stem])[0]
     return Document(ref, title, _words(f"{title} {rel}"), _words(" ".join(heads)))
+
+
+def title(store: Any, ref: str) -> str:
+    """What the document *ref* calls itself; "" when it is none."""
+    doc = _document(store, ref)
+    return doc.title if doc else ""
 
 
 def _listed(source: dict, files: int, entries: int) -> "Iterator[str]":

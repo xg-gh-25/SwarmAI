@@ -157,8 +157,6 @@ RAISED = {"Refused": codes.REFUSALS, "NotFound": codes.REFUSALS, "Invalid": (*co
 def test_no_part_gives_a_code_outside_the_lists():
     found = []
     for file in sorted((BACKEND / "bot_plugins/social").glob("*.py")):
-        if file.name == "making.py":        # another part's
-            continue
         for node in ast.walk(ast.parse(file.read_text("utf-8"))):
             name = getattr(getattr(node, "func", None), "id", None) if isinstance(node, ast.Call) else None
             if name in RAISED and node.args:
@@ -166,6 +164,16 @@ def test_no_part_gives_a_code_outside_the_lists():
                 found += [(file.name, v.value, name) for v in values if isinstance(v, ast.Constant)]
     assert {"window_off", "not_moved", "published", "cannot_open", "edited"} <= {c for _, c, _ in found}
     assert [f for f in found if f[1] not in RAISED[f[2]]] == []
+
+
+def test_every_reason_a_run_gives_is_in_the_list():
+    given = set()
+    for file in (BACKEND / "bot_plugins/social").glob("*.py"):
+        for node in ast.walk(ast.parse(file.read_text("utf-8"))):
+            first = node.args[1] if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "End" and len(node.args) > 1 else \
+                node.values[0] if isinstance(node, ast.Dict) and [getattr(k, "value", "") for k in node.keys] == ["code", "params"] else None
+            given |= {first.value} if isinstance(first, ast.Constant) else set()
+    assert len(given) > 10 and given <= {*codes.RUN_REASONS, *codes.PROBLEMS}
 
 
 def test_a_message_says_every_reason_in_both_languages():

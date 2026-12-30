@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from bot_plugins.publishing import cards, codes, learning, making
+from bot_plugins.publishing import cards, codes, learning, steps
 
 BACKEND = Path(__file__).resolve().parents[1]
 TEXTS = {lang: json.loads((BACKEND.parent / f"desktop/src/i18n/locales/{lang}/ui/Publish.json").read_text("utf-8"))
@@ -23,7 +23,7 @@ TEXTS = {lang: json.loads((BACKEND.parent / f"desktop/src/i18n/locales/{lang}/ui
 #: which argument of a call is its code, and the lists it may come from
 RAISED = {"Refused": (0, [codes.REFUSALS]), "NotFound": (0, [codes.REFUSALS]), "Invalid": (0, [codes.REFUSALS]),
           "CardProblem": (0, [codes.PROBLEMS]), "DrawFailed": (0, [codes.REFUSALS, codes.RUN_REASONS]),
-          "_End": (1, [codes.RUN_REASONS]), "_Failed": (0, [codes.WINDOW_ERRORS]), "add": (0, [codes.PROBLEMS])}
+          "End": (1, [codes.RUN_REASONS]), "_Failed": (0, [codes.WINDOW_ERRORS]), "add": (0, [codes.PROBLEMS])}
 #: what the page adds to the params of a code (words.ts)
 ADDED = {"finding_not_enough": {"missing"}, **{f"compared_{m}": {"rate", "rest", "n", "n_rest"} for m in learning.RATES}}
 
@@ -71,8 +71,8 @@ def keys() -> "dict[str, tuple[str, ...] | None]":
     out.update({f"metric_{m}": () for m in learning.RATES} | {f"compared_{m}": () for m in learning.RATES}
                | {f"value_{m}": ("rate",) for m in learning.RATES})
     out.update({f"run_{s}": () for s in ("material", "writing", "review", "pages")})
-    out.update({f"where_{w}": ("card",) for w in ("title", "body", "tags", "card")})
-    out.update({f"cover_{c}": () for c in (*cards.SPEC, "film")} | {f"titleForm_{f}": () for f in making.TITLE_FORMS})
+    out.update({f"where_{w}": ("card",) for w in ("title", "body", "tags", "card")} | {"where_post": ("post",)})
+    out.update({f"cover_{c}": () for c in (*cards.SPEC, "film")} | {f"titleForm_{f}": () for f in steps.TITLE_FORMS})
     return out
 
 

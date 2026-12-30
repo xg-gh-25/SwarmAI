@@ -588,6 +588,10 @@ class ChannelStore(Store):
 
     # ── posts ──
 
+    def length(self, text: str) -> int:
+        """How long *text* is, as the channel counts it."""
+        return channels.length(self.channel, text)
+
     def ref_ok(self, ref: Any) -> bool:
         """Also what the person answered or typed: its words are kept in the post, as a feed's are."""
         return ref == "person" or isinstance(ref, str) and _ANSWER.fullmatch(ref) is not None or super().ref_ok(ref)

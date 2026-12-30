@@ -6,9 +6,14 @@ text is theirs. Everything else is held to all of it, first of all to its source
 of two digits or more must stand in one of them. A film with no sources was finished elsewhere,
 so there is nothing to hold its numbers against.
 
+A note of the Social Bot (docs/design/2026-12-31-social-bot.md) says which blocks of its topic it
+was written from. Those are its only sources, by the text kept with the note, and one of them has
+to be the person's own. ``posts``, the texts of a note of that kind, are counted the way their
+channel counts (``store.length``) against its ``text_max``; its ``title`` is only a name in lists.
+
 It reads files: call it on a worker thread.
 
-Public: ``problems``, ``taken_by``, ``invites``.
+Public: ``problems``, ``unsourced``, ``taken_by``, ``invites``.
 """
 from __future__ import annotations
 
@@ -35,6 +40,8 @@ _CONTACT = re.compile(r"(?<![a-z0-9._+-])[a-z0-9._+-]{1,64}@[a-z0-9-]{1,63}\.[a-
 _ACCOUNT = re.compile(r"(?:微信|薇信|威信|[加+]薇|v信|(?<![a-z])(?:weixin|wechat|wx|vx|qq|telegram|whatsapp))"
                       r"[^a-z0-9。！？!?\n]{0,6}[a-z0-9][a-z0-9_-]{4,}"
                       r"|(?<![a-z0-9])@[a-z0-9_]{3,}|(?:\d[ -]?){7,}", re.I)
+POSTS_MAX = 6
+_PAUSE = re.compile("([\uff0c\uff01\uff1f\uff1a\uff1b\uff08\uff09\u3002])")        # the full-width ， ！ ？ ： ； （ ） 。
 _YEARS = re.compile(r"(?<!\d)(?:19|20)\d\d ?- ?(?:(?:19|20)\d\d|\d\d?(?:-\d\d?)?)(?!\d)")
 _NUMBER = re.compile(r"\d[\d.,]*\d")
 _GROUPED = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
@@ -67,6 +74,23 @@ def _date_parts(number: str) -> "list[str]":
     return [p for p in number.split(".") if len(p) > 1] if _DATE.fullmatch(number) else []
 
 
+def unsourced(text: str, sources_said: "Iterable[str]") -> "list[str]":
+    """The numbers of two digits or more in *text* that stand in none of the texts *sources_said*."""
+    known = {form for said in sources_said for number in _numbers(said) for form in (number, *_date_parts(number))}
+    return [number for number in _numbers(text)
+            if number not in known and not ((parts := _date_parts(number)) and known.issuperset(parts))]
+
+
+def _without_own(text: str, links: "list[str]") -> str:
+    """*text* as a reader sees it, without the addresses *links*, each only where it stands whole."""
+    if not links:
+        return _shown(text)
+    text = _shown(_PAUSE.sub(r"\1 ", text))        # a Chinese comma ends an address; what it is shown as may not
+    for link in sorted(filter(None, (_shown(x).strip().rstrip("/") for x in links)), key=len, reverse=True):
+        text = re.sub(rf"(?<![a-z0-9._~%/@-]){re.escape(link)}/?(?![!-~]*[a-z0-9/])", " ", text, flags=re.I)
+    return text
+
+
 def _lines_joined(card: dict) -> str:
     """The texts of *card* that are broken over lines, as they read across the break."""
     broken = [card["lines"]] if isinstance(card.get("lines"), list) else []
@@ -93,6 +117,17 @@ def taken_by(note: dict, notes: "Iterable[dict]", topics: "Iterable[dict]") -> O
     return None
 
 
+def _posts(store: Any, posts: "list[str]", add: Any) -> None:
+    """The limits of the texts of a note of the kind ``posts``."""
+    if not 1 <= len(posts) <= POSTS_MAX:
+        add("posts_count", n=len(posts), max=POSTS_MAX)
+    limit = store.channel.limits["text_max"]
+    for n, text in enumerate(posts, 1):
+        length = store.length(text)
+        if not text.strip() or (length > limit["value"] and limit["stops"]):
+            add("post_length", post=n, n=length, max=limit["value"])
+
+
 def problems(store: Any, note: dict, *, by_person: bool) -> "list[dict]":
     """What stops *note*: ``[{"code", "params"}]``, empty when nothing does."""
     found: "list[dict]" = []
@@ -100,28 +135,33 @@ def problems(store: Any, note: dict, *, by_person: bool) -> "list[dict]":
     def add(code: str, **params: Any) -> None:
         found.append({"code": code, "params": params})
 
-    limits, pages = store.platform, note["cards"] or []
-    for part in ("title", "body"):
-        lowest, most, n = getattr(limits, f"{part}_min"), getattr(limits, f"{part}_max"), len(note[part])
-        if not lowest <= n <= most:
-            add(f"{part}_length", n=n, min=lowest, max=most)
-    if len(note["tags"]) > limits.tags_max:
-        add("tags_count", n=len(note["tags"]), max=limits.tags_max)
-    if note["kind"] == "pages" and not pages:
-        add("no_pages")
-    if len(pages) > limits.page_max:
-        add("too_many_pages", n=len(pages), max=limits.page_max)
-
-    for n, card in enumerate(pages, 1):
-        try:
-            cards.clean(card, n)
-        except cards.CardProblem as exc:
-            add(exc.code, **exc.params)
-
-    texts = [({"where": "title"}, note["title"]), ({"where": "body"}, note["body"]),
-             ({"where": "tags"}, "\n".join(note["tags"])),
-             *(({"where": "card", "card": n}, "\n".join((*cards.texts(c), _lines_joined(c)))) for n, c in enumerate(pages, 1))]
-    for word in store.settings()["banned"]:
+    limits, pages, posts = store.platform, note["cards"] or [], note.get("posts") or []
+    of_posts, blocks = note["kind"] == "posts", note.get("blocks") or []
+    from_core = bool(blocks) or note.get("core_version") is not None
+    if of_posts:
+        _posts(store, posts, add)
+        texts = [({"where": "post", "post": n}, text) for n, text in enumerate(posts, 1)]
+    else:
+        for part in ("title", "body"):
+            lowest, most, n = getattr(limits, f"{part}_min"), getattr(limits, f"{part}_max"), len(note[part])
+            if not lowest <= n <= most:
+                add(f"{part}_length", n=n, min=lowest, max=most)
+        if len(note["tags"]) > limits.tags_max:
+            add("tags_count", n=len(note["tags"]), max=limits.tags_max)
+        if note["kind"] == "pages" and not pages:
+            add("no_pages")
+        if len(pages) > limits.page_max:
+            add("too_many_pages", n=len(pages), max=limits.page_max)
+        for n, card in enumerate(pages, 1):
+            try:
+                cards.clean(card, n)
+            except cards.CardProblem as exc:
+                add(exc.code, **exc.params)
+        texts = [({"where": "title"}, note["title"]), ({"where": "body"}, note["body"]),
+                 ({"where": "tags"}, "\n".join(note["tags"])),
+                 *(({"where": "card", "card": n}, "\n".join((*cards.texts(c), _lines_joined(c)))) for n, c in enumerate(pages, 1))]
+    settings = store.settings()
+    for word in settings["banned"]:
         wanted = _shown(word).casefold().strip()
         for where, text in texts if wanted else ():
             if wanted in _shown(text).casefold():
@@ -129,29 +169,41 @@ def problems(store: Any, note: dict, *, by_person: bool) -> "list[dict]":
     if by_person:
         return found
 
-    whole = _shown("\n".join(text for _, text in texts))
-    if _LINK.search(whole):
+    own_links = settings.get("links") or [] if (of_posts or from_core) and store.channel.links == "own" else []
+    whole = "\n".join(text for _, text in texts)
+    if _LINK.search(_without_own(whole, own_links)):
         add("link")
-    if _CONTACT.search(whole):
+    if _CONTACT.search(_shown(whole)):
         add("contact")
 
-    known: "set[str]" = set()
+    said = "\n".join(posts) if of_posts else \
+        "\n".join((note["title"], note["body"], *note["tags"], *(t for c in pages for t in cards.texts(c))))
+    if from_core or of_posts:
+        if not any(block.get("own") for block in blocks):
+            add("no_source")
+        for number in unsourced(_without_own(said.replace("\uff0c", " "), own_links), [f"{b['text']}\n{b.get('holds_when') or ''}" for b in blocks]):
+            add("number_unsourced", number=number)
+    else:
+        _from_sources(store, note, said, add)
+    other = taken_by(note, store.notes(), store.topics())
+    if other:
+        add("claim_used", title=other["title"])
+    return found
+
+
+def _from_sources(store: Any, note: dict, said: str, add: Any) -> None:
+    """What is wrong with the sources of a note that names documents and feed items."""
+    known = []
     for source in note["sources"]:
         # what a feed said is kept with the note: the feed itself moves on
         text = source.get("text") if source["ref"].startswith(sources.SIGNAL) else sources.read(store, source["ref"])
         if text:
-            known.update(form for number in _numbers(text) for form in (number, *_date_parts(number)))
+            known.append(text)
         else:
             add("bad_source", ref=source["ref"])
     if note["sources"] or note["kind"] == "pages":
         # a feed is evidence for a thought of the person's, never the ground of a note
         if all(source["ref"].startswith(sources.SIGNAL) for source in note["sources"]):
             add("no_source")
-        for number in _numbers("\n".join((note["title"], note["body"], *note["tags"], *(t for c in pages for t in cards.texts(c))))):
-            parts = _date_parts(number)
-            if number not in known and not (parts and known.issuperset(parts)):
-                add("number_unsourced", number=number)
-    other = taken_by(note, store.notes(), store.topics())
-    if other:
-        add("claim_used", title=other["title"])
-    return found
+        for number in unsourced(said, known):
+            add("number_unsourced", number=number)
