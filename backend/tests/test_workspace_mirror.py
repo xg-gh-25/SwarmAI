@@ -1,8 +1,7 @@
-"""core/workspace_mirror and the two rules it serves: the person's own machine holds their whole
-workspace and may do what their computer may; an internal project never runs anywhere else.
+"""core/workspace_mirror and the two rules it serves: the person's own machine holds the documents of
+their workspace and may do what their computer may; an internal project never runs anywhere else.
 
-Questions: does a real rsync bring every file of the person's and leave out only what is the
-machine's, keep a running task's newer file, leave a Brain's synced files to the Brain sync, and
+Questions: does a real rsync bring every document of the person's and nothing else, keep a running task's newer file, leave a Brain's synced files to the Brain sync, and
 put the mark last? Does only the person's own
 machine get a copy, and does the machine stop being theirs when the person says so? Is the machine then no longer refused what a cloud Hive is? Does an internal
 project, or a task or correction that names its files, need such a machine whatever it carries?
@@ -36,15 +35,17 @@ def _write(root: Path, *rels: str, text: str = "mine"):
 @pytest.mark.skipif(shutil.which("rsync") is None, reason="no rsync on this computer")
 def test_everything_of_the_persons_comes_and_nothing_of_the_machines_goes(tmp_path):
     ws, dest = tmp_path / "mac", tmp_path / "desk"
-    persons = ("Projects/P/deliverables/mock/a b.html", "Projects/P/.env", "Knowledge/Reports/r.md", "Services/x/y.py",
+    persons = ("Projects/P/deliverables/mock/a b.md", "Projects/Q/.project.json", "Knowledge/Reports/r.md",
+               "Knowledge/DailyActivity/2026-12-30.jsonl",
                ".context/MEMORY.md", ".context/USER.md", ".context/EVOLUTION-archive-2026-12.md", ".context/Archives/old.md")
-    not_persons = (".git/config", "Projects/P/x.db", "Projects/P/bindings.yaml", ".claude/mcps/mcp-dev.json",
+    not_persons = ("Projects/P/deliverables/mock/page.html", "Knowledge/Pollinate/v.mp4", "Projects/P/.env", "Projects/P/aws-credentials.txt", ".agents/skills/s/x.md",
+                   "Services/x/y.py", "Projects/.trash/Old/d.md", ".git/config", "Projects/P/x.db", "Projects/P/bindings.yaml", ".claude/mcps/mcp-dev.json",
                    ".context/SELF.md", "Projects/P/.artifacts/runs/r/run.json", "Hive/work/x")
     _write(ws, *persons, *not_persons)
-    _write(dest, "Projects/P/running.md", "Projects/P/deliverables/mock/a b.html", ".context/MEMORY.md",
+    _write(dest, "Projects/P/running.md", "Projects/P/deliverables/mock/a b.md", ".context/MEMORY.md",
            "Outputs/so_1/out.md", ".context/SELF.md", text="the machine's")
     later = os.stat(ws / "Knowledge/Reports/r.md").st_mtime + 100
-    for rel in ("Projects/P/deliverables/mock/a b.html", ".context/MEMORY.md"):
+    for rel in ("Projects/P/deliverables/mock/a b.md", ".context/MEMORY.md"):
         os.utime(dest / rel, (later, later))
     mark, synced = tmp_path / "mark", tmp_path / "synced"
     mark.write_text("now")
@@ -60,8 +61,11 @@ def test_everything_of_the_persons_comes_and_nothing_of_the_machines_goes(tmp_pa
     for cmd in commands:
         subprocess.run(cmd, check=True, capture_output=True, timeout=60)
     for rel in persons:
-        want = "the machine's" if rel.endswith("a b.html") else "mine"       # newer there: a running task's
+        want = "the machine's" if rel.endswith("a b.md") else "mine"       # newer there: a running task's
         assert (dest / rel).read_text() == want, rel
+    # what the copy is said to bring is what it brought (core/task_files asks before it sends one)
+    assert all(wm.carries(r) for r in persons if not r.startswith(".context"))
+    assert not any(wm.carries(r) for r in not_persons if "TECH.md" not in r)
     for rel in not_persons:
         assert not (dest / rel).exists() or (dest / rel).read_text() == "the machine's", rel
     assert (dest / "Projects/P/running.md").is_file() and (dest / "Outputs/so_1/out.md").is_file()
@@ -131,6 +135,15 @@ def test_a_brain_the_machine_has_is_never_copied_over(tmp_path, monkeypatch):
     ended = {**SSH, "carrier_config": SSH["carrier_config"].replace("true", "false")}
     with pytest.raises(OSError):
         asyncio.run(wm._still_theirs(ended))
+
+
+def test_a_named_picture_goes_to_the_persons_machine_and_a_named_document_is_there(tmp_path):
+    from core import task_files
+    _write(tmp_path, "Knowledge/Reports/r.md", "Knowledge/Designs/shot.png", "Projects/P/x.md")
+    text = "read `Knowledge/Reports/r.md` and `Knowledge/Designs/shot.png`"
+    both, _ = task_files.select(text, tmp_path, tmp_path / "Projects/P")
+    assert both == ["Knowledge/Reports/r.md", "Knowledge/Designs/shot.png"]
+    assert task_files.select(text, tmp_path, tmp_path / "Projects/P", mirrored=True) == (["Knowledge/Designs/shot.png"], [])
 
 
 def test_a_file_a_hive_ignore_keeps_home_is_no_change_of_the_synced_brain(tmp_path, monkeypatch):

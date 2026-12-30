@@ -1,6 +1,6 @@
-"""task_files — the files of the person's workspace a task names go to the Hive with it, where the
-Hive does not hold the workspace (EC2, Elastic Workers, a first copy to the person's own machine that
-still runs: core/workspace_mirror).
+"""task_files — the files of the person's workspace a task names go to the Hive with it. The
+person's own machine has the workspace's documents already (*mirrored*: core/workspace_mirror), so
+only what is no document goes there.
 
 A Hive gets the Brain's documents (core/brain_sync's allowlist) and the repositories. A mockup
 under ``deliverables/``, a report under ``Knowledge/`` or another Brain's document is neither,
@@ -116,12 +116,14 @@ def _names(text: str) -> list[str]:
 
 
 def select(text: str, ws: Path, root: Path, general: bool = False,
-           also: Optional[list[str]] = None, synced: bool = True) -> tuple[list[str], list[tuple[str, str]]]:
+           also: Optional[list[str]] = None, synced: bool = True,
+           mirrored: bool = False) -> tuple[list[str], list[tuple[str, str]]]:
     """(the files *text* names that do not come with the Brain at *root*, as paths of *ws*; what
     it names that stays here, with the reason). A folder named is every file in it. *also*:
     paths of *ws* named before (a new machine for the same task). *synced*: the Brain is synced
     before this message; when it is not (a correction), a document of it the text names goes
-    too, as the Hive's copy may be older."""
+    too, as the Hive's copy may be older. *mirrored*: the Hive has the workspace's documents."""
+    from core.workspace_mirror import carries
     ws, root = Path(ws).resolve(), Path(root).resolve()
     owners = _Owners(ws)
     files: dict[str, None] = {}
@@ -141,6 +143,8 @@ def select(text: str, ws: Path, root: Path, general: bool = False,
             if not q.is_file():
                 continue
             rel = q.relative_to(ws).as_posix()
+            if mirrored and carries(rel):
+                continue
             if owners.keeps_home(rel):
                 why = why or "the .hive-ignore of its Brain keeps it here"
                 continue
@@ -171,7 +175,7 @@ def _said(items: list[str]) -> str:
 
 def left_note(left: list[tuple[str, str]]) -> str:
     """For whoever is about to send the task: what it names that will not be there."""
-    return ("Not on the Hive, unless it is the person's own machine, which has every file: " + _said([f"{n} ({why})" for n, why in left])
+    return ("Not on the Hive, unless it is the person's own machine, which has every document: " + _said([f"{n} ({why})" for n, why in left])
             + ". What else the task names in this workspace goes with it. If the task has to read one of "
               "these, name a smaller part of it or say in the task what it says.")
 
@@ -186,10 +190,10 @@ def _place_of(brain: Optional[str]) -> tuple[Path, Path, bool]:
 
 
 def select_for(text: str, brain: Optional[str], also: Optional[list[str]] = None,
-               synced: bool = True) -> tuple[Path, list[str], list[tuple[str, str]]]:
+               synced: bool = True, mirrored: bool = False) -> tuple[Path, list[str], list[tuple[str, str]]]:
     """``select`` in this machine's workspace for a task of *brain*: (the workspace, files, left)."""
     ws, root, general = _place_of(brain)
-    return (ws, *select(text, ws, root, general, also, synced))
+    return (ws, *select(text, ws, root, general, also, synced, mirrored))
 
 
 def _holds_credentials(data: bytes) -> bool:
@@ -200,8 +204,9 @@ def _holds_credentials(data: bytes) -> bool:
     return redact_credentials(text) != text
 
 
-def _pack(text: str, brain: Optional[str], also: Optional[list[str]], synced: bool) -> tuple[bytes, str, list[str], list[tuple[str, str]]]:
-    ws, rels, left = select_for(text, brain, also, synced)
+def _pack(text: str, brain: Optional[str], also: Optional[list[str]], synced: bool,
+          mirrored: bool = False) -> tuple[bytes, str, list[str], list[tuple[str, str]]]:
+    ws, rels, left = select_for(text, brain, also, synced, mirrored)
     files: dict[str, bytes] = {}
     for rel in rels:
         try:
@@ -221,8 +226,9 @@ class SendError(RuntimeError):
 
 
 async def send(client: Any, work_id: str, text: str, brain: Optional[str],
-               also: Optional[list[str]] = None, synced: bool = True) -> tuple[str, dict[str, Any]]:
-    """Send what *text* names (and *also*, *synced*: ``select``) to the Hive's work order *work_id*: (the
+               also: Optional[list[str]] = None, synced: bool = True,
+               mirrored: bool = False) -> tuple[str, dict[str, Any]]:
+    """Send what *text* names (and *also*, *synced*, *mirrored*: ``select``) to the Hive's work order *work_id*: (the
     paragraph the session's message ends with, ``{"sent": [paths], "left": [names]}`` for the
     run's row), the first "" when it names nothing to send.
     Raises SendError when the Hive took none of it though it can: the task would run without
@@ -231,7 +237,7 @@ async def send(client: Any, work_id: str, text: str, brain: Optional[str],
 
     import httpx
     try:
-        data, digest, names, left = await asyncio.to_thread(_pack, text, brain, also, synced)
+        data, digest, names, left = await asyncio.to_thread(_pack, text, brain, also, synced, mirrored)
     except (OSError, ValueError) as e:                   # the Brain or a folder cannot be read
         logger.warning("task files of %s not read: %s", work_id, e)
         return ("\n\n---\nThe files this text names could not be read on the person's computer, so none came "

@@ -128,6 +128,7 @@ core/task_files.py:install  # exempt: Hive side; writes the files a task named i
 core/turn_changes.py:_tree  # exempt: temp git index copy
 core/unattended.py:seal  # exempt: one sealed-session marker file per session under state/pipeline_agent_audit/sealed_sessions, where markers older than 30 days are removed; the module names USER.md etc. only to leave them out of a sealed prompt
 core/worker_reset.py:set_aside  # exempt: a worker Hive's first start moves (os.replace, never deletes or rewrites) the cognition it wrote as a full SwarmAI into Hive/pre-worker/, and writes its .context/.worker-role marker
+core/workspace_mirror.py:_lists  # exempt: the mark and the list of patterns rsync reads, in a temp directory
 hooks/auto_commit_hook.py:WorkspaceAutoCommitHook._cleanup_stale_git_lock  # exempt: stale .git/index.lock
 hooks/auto_commit_hook.py:WorkspaceAutoCommitHook._smart_commit  # exempt: via jobs.scheduler emit_event_atomic: scheduler state.json event queue
 hooks/context_health_hook.py:ContextHealthHook._check_cache_freshness  # exempt: L1 prompt cache

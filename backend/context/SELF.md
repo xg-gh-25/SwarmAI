@@ -100,9 +100,9 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
   Placement: a running machine of the person's own over SSH with room, then Elastic Workers (one
   microVM per task), then a running EC2 Hive, then a stopped one, which it starts; an
   internal project runs only on the person's own machine, never on Elastic Workers or EC2. That
-  machine holds the person's whole workspace and does what this computer does (`core/workspace_mirror`);
-  the others get the task text, the Brain, the files the task names and each repository at this
-  machine's commit. No Hive gets the conversation. Its
+  machine holds the documents of the person's workspace and does what this computer does
+  (`core/workspace_mirror`). Every Hive gets the task text, the Brain, the files the task names and
+  each repository at this machine's commit. No Hive gets the conversation. Its
   waits come to the session that dispatched it, which answers for the run until it is judged:
   what a run needs wakes that session once it is idle, and a session that stays still hands the
   run to the Swarm Out session. Commits come back sealed and land here with `return-land`; a conflict goes back

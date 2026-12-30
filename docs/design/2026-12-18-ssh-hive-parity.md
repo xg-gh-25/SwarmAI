@@ -101,8 +101,9 @@ still on disk.
 
 ## 7. The two rules since 2026-12-30
 
-1. **The person's own machine is a second computer of theirs.** The whole workspace, private context
-   included, is copied to it before each task and correction (`core/workspace_mirror`); a session
+1. **The person's own machine is a second computer of theirs.** The documents of the workspace,
+   private context included, are copied to it before each task and correction (`core/workspace_mirror`);
+   a picture, video, page or deck goes when the task names it (`core/task_files`). A session
    there reads the person's memory and Knowledge, and an action that asks the person here asks them
    there too, as the run's wait, instead of being refused (`core/app_role.is_persons_copy`). It is
    still a worker: cognition is written here only, and jobs, Bots and channels run once.
@@ -119,6 +120,7 @@ kind of machine only.
 
 ## Change Log
 
+- 2026-12-30: §7.1, the documents instead of every file (nine tenths of a workspace is media).
 - 2026-12-30: §7, replacing D5 and two points of §2.
 
 - 2026-12-18: written with the implementation of P1, P3 and P4.

@@ -1,14 +1,16 @@
-"""workspace_mirror — the person's own machines hold their whole workspace.
+"""workspace_mirror — the person's own machines hold the documents of their workspace.
 
 A Cloud Desktop (an SSH machine inside the person's network, ``brain_sync_host.receives_internal``)
-is the person's second computer: it has the files this one has and may do what this one may do.
-So the workspace is copied to it whole, at the same paths, before every task and every correction,
-and by the probe rounds between them; nothing is chosen, filtered or named. EC2 Hives and Elastic
-Workers get no copy, and no internal project ever runs there (core/task_spec ``private_needs``).
+is the person's second computer: it knows what this one knows and may do what this one may do.
+So every document (``DOCUMENTS``: the text a session reads) is copied to it, at the same path,
+before every task and every correction, and by the probe rounds between them. Pictures, videos,
+decks and mockups are nine tenths of a workspace and few tasks need one: those a task names go
+with it (core/task_files), as on any other Hive. EC2 Hives and Elastic Workers get no copy, and
+no internal project ever runs there (core/task_spec ``private_needs``).
 
-``sync(inst)``: rsync over the machine's own SSH; True once the machine holds everything. The
-first copy takes as long as the line needs: it goes on in the background, and until it is done a
-task gets the files it names (core/task_files), as on any other Hive.
+``sync(inst)``: rsync over the machine's own SSH; True once the machine holds them all. A first
+copy the line is too slow for goes on in the background, and until it is done a document a task
+names goes with it too.
 
 Two things write there and never the same file: each Brain's synced files go by the Brain sync
 (core/brain_sync_host), which keeps the version a running task reads; everything else by rsync.
@@ -34,10 +36,17 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+from core.brain_bootstrap.repo_read import _SECRET_NAME_PATTERNS
+
 logger = logging.getLogger(__name__)
 
+#: what is copied: the text a session reads, and what says how a project is kept
+DOCUMENTS = ("*.md", "*.txt", "*.yaml", "*.yml", "*.csv", ".project.json", ".hive-ignore",
+             "/Knowledge/DailyActivity/*.jsonl")
 NOT_THE_PERSONS = (
-    "/.git", "/Hive", "/Outputs", "/.claude", "/.context", "/config.json", "/CLAUDE.md", "/AGENTS.md",
+    *_SECRET_NAME_PATTERNS,           # a password or key goes nowhere
+    "/.*", "/Hive", "/Outputs", "/config.json", "/CLAUDE.md", "/AGENTS.md",
+    "/Projects/.trash",
     "/Projects/*/bindings.yaml",      # it holds this computer's checkouts; the Brain sync brings it
     ".artifacts", "node_modules", ".venv", "__pycache__", ".DS_Store",
     "*.lock", "*.tmp", "*.db", "*.db-wal", "*.db-shm")
@@ -126,13 +135,26 @@ def _brain_files(ws: Path, brains: list[str]) -> list[str]:
 
 
 def _commands(ws: Path, dest: str, mark: Path, synced: Path, rsh: Optional[str] = None) -> list[list[str]]:
-    """The three copies to *dest* (``host:path/``, or a folder), the mark last. *synced*: a file
+    """The three copies (the private context, the documents, the mark) to *dest* (``host:path/``, or a folder), the mark last. *synced*: a file
     of patterns that stay out, one per line (``_brain_files``)."""
     run = ["rsync", "-az", "--partial", f"--timeout={IDLE_S}", *(["-e", rsh] if rsh else [])]
     context = [*(f"--include={p}" for p in CONTEXT_INCLUDE), "--exclude=*"]
     return [[*run, *context, f"{ws}/.context/", f"{dest}.context/"],
-            [*run, "-u", *(f"--exclude={p}" for p in NOT_THE_PERSONS), f"--exclude-from={synced}", f"{ws}/", dest],
+            [*run, "-u", *(f"--exclude={p}" for p in NOT_THE_PERSONS), f"--exclude-from={synced}",
+             "-m", "--include=*/", *(f"--include={p}" for p in DOCUMENTS), "--exclude=*", f"{ws}/", dest],
             [*run, str(mark), f"{dest}.context/.persons-copy"]]
+
+
+def carries(rel: str) -> bool:
+    """Whether the file at *rel* of the workspace is one the copy brings (a Brain's synced files
+    come by the Brain sync)."""
+    from fnmatch import fnmatchcase
+    parts = rel.split("/")
+
+    def one_of(patterns: tuple[str, ...], names: list[str]) -> bool:
+        return any(fnmatchcase(rel, p[1:]) or rel.startswith(p[1:] + "/") if p.startswith("/")
+                   else any(fnmatchcase(n, p) for n in names) for p in patterns)
+    return one_of(DOCUMENTS, parts[-1:]) and not one_of(NOT_THE_PERSONS, parts)
 
 
 def _lists(d: Path, ws: Path, brains: list[str]) -> tuple[Path, Path]:
@@ -261,6 +283,7 @@ def index_soon() -> None:
 def note(ws: Path, inst: dict[str, Any]) -> str:
     """What the task is told once its machine holds the copy."""
     older = _OLDER.get(_ssh_host(inst) or "")
-    return (f"\n\n---\nThis machine holds the person's whole workspace, the same as their own computer. A path "
-            f"under {ws} is the same path under your workspace here."
+    return (f"\n\n---\nThis machine holds the documents of the person's workspace ({', '.join(DOCUMENTS[:5])}): a path "
+            f"under {ws} is the same path under your workspace here. A picture, video, page or deck is here only when "
+            "this text names it; one you need besides is on the person's computer: say so in your reply."
             + (f" The documents of {', '.join(older)} are of an earlier version." if older else ""))

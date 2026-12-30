@@ -24,7 +24,7 @@ COPY_MARK = Path(".context") / ".persons-copy"
 
 
 def is_persons_copy() -> bool:
-    """This is a Hive on the person's own machine that holds their whole workspace: its sessions
+    """This is a Hive on the person's own machine that holds the documents of their workspace: its sessions
     read what the person's computer reads and ask the person where that would. It stays a worker:
     it writes no cognition, and runs no job, Bot or channel a second time."""
     from core import hive_ssh_mode

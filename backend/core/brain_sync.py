@@ -365,7 +365,7 @@ def _collect(root: Path, general: bool) -> dict[str, bytes]:
 def _synced(root: Path, general: bool, internal: bool) -> list[str]:
     """The files of a Brain that its package answers for (*internal*: with the internal skills
     its Project Agent names). What its ``.hive-ignore`` keeps out, and any other internal skill,
-    is on a Hive only where it holds the person's whole workspace (core/workspace_mirror), and is
+    is on a Hive only where it holds the documents of the person's workspace (core/workspace_mirror), and is
     neither compared nor removed there."""
     root = Path(root)
     ignored, named = hive_ignore_patterns(root), internal_named(root, general) if internal else frozenset()
