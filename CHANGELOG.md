@@ -6,6 +6,12 @@ adding one fails CI (`scripts/sync-version.sh check`). Installers and full notes
 
 ## [Unreleased]
 
+### Added
+
+- Ask a chat where its work stands ("where are we", "is it done", "what's left") and it looks at
+  the real state first and answers in plain words: what is done, what waits on you, and what it
+  recommends. Work you asked for that it can still do itself, it goes on with.
+
 ## [2.11.0] - 2026-12-30
 
 [Full notes](docs/releases/v2.11.0.md).
