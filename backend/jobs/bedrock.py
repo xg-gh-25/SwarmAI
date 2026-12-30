@@ -334,8 +334,9 @@ def build_timeout_client(*, read_timeout: int, max_attempts: int, region: str | 
 
     Args:
         read_timeout: socket read timeout in seconds (the anti-hang lever).
-        max_attempts: boto retry attempts. Use 1 for strict fail-fast; note this
-            disables adaptive throttle-retry, acceptable for the serial judge.
+        max_attempts: boto RETRIES after the first try (botocore reads the setting so when
+            it comes from a client's config): 0 sends a call once, 1 up to twice. Not
+            adaptive, acceptable for the serial judge.
         region: explicit region (caller preserves its own precedence). None →
             resolved from AppConfigManager, same as get_client.
     """
@@ -347,7 +348,7 @@ def build_timeout_client(*, read_timeout: int, max_attempts: int, region: str | 
 
     boto_config = BotoConfig(
         retries={"max_attempts": max_attempts, "mode": "standard"},
-        connect_timeout=CONNECT_TIMEOUT,
+        connect_timeout=min(CONNECT_TIMEOUT, read_timeout),
         read_timeout=read_timeout,
     )
     key = _bedrock_key()
@@ -364,6 +365,28 @@ def build_timeout_client(*, read_timeout: int, max_attempts: int, region: str | 
     if creds:
         return session.client("bedrock-runtime", region_name=region, config=boto_config, **creds)
     return session.client("bedrock-runtime", region_name=region, config=boto_config)
+
+
+# (region, whose credentials, read_timeout, max_attempts) -> (client, when it was built)
+_quick: dict[tuple, tuple[Any, float]] = {}
+
+
+def _quick_client(*, read_timeout: int, max_attempts: int, region: str, force_new: bool) -> Any:
+    """``build_timeout_client`` kept for the next call with the same timeouts, for a call a
+    person waits for: building one and its first handshake take about half a second. Rebuilt
+    after ``_CLIENT_TTL``, for another Bedrock API key or account, and with *force_new* (an auth
+    error)."""
+    import time
+    key = _bedrock_key()
+    from core import aws_account
+    mode = ("bearer:" + hashlib.sha256(key.encode()).hexdigest()[:16]) if key else aws_account.identity()
+    name = (region, mode, read_timeout, max_attempts)
+    kept = _quick.get(name)
+    if kept and not force_new and time.monotonic() - kept[1] <= _CLIENT_TTL:
+        return kept[0]
+    client = build_timeout_client(read_timeout=read_timeout, max_attempts=max_attempts, region=region)
+    _quick[name] = (client, time.monotonic())
+    return client
 
 
 def get_model_id(model_key: str = "claude-sonnet-4-6") -> str:
@@ -412,6 +435,7 @@ def converse_with_retry(
     max_attempts: int | None = None,
     tool_config: dict | None = None,
     feature: str | None = None,
+    keep_client: bool = False,
 ) -> dict:
     """client.converse() with credential eviction + a single auth-error retry.
 
@@ -450,6 +474,8 @@ def converse_with_retry(
             client (default 1 when read_timeout is set). Ignored when read_timeout
             is None. This is the boto-internal retry, distinct from the one
             auth-evict retry above.
+        keep_client: with read_timeout, keep the fail-fast client for the next such call
+            instead of throwing it away (``_quick_client``). Ignored without read_timeout.
         tool_config: passed as toolConfig= when given (``structured()`` forces one
             tool this way); omitted otherwise. An empty *system* list is omitted too.
 
@@ -478,9 +504,9 @@ def converse_with_retry(
         ffa = max_attempts if max_attempts is not None else 1
         for attempt in range(2):
             try:
-                client = build_timeout_client(
-                    read_timeout=read_timeout, max_attempts=ffa, region=region
-                )
+                client = (_quick_client(read_timeout=read_timeout, max_attempts=ffa, region=region,
+                                        force_new=attempt > 0) if keep_client
+                          else build_timeout_client(read_timeout=read_timeout, max_attempts=ffa, region=region))
                 kwargs = _converse_kwargs(model_id, messages, system, inference_config, tool_config)
                 return _ledger(_bounded(lambda: client.converse(**kwargs), _wall_bound(read_timeout, ffa)),
                                model_id, feature)
@@ -684,7 +710,7 @@ def _call(prompt: str, *, model_id: str, max_tokens: int, system: str, temperatu
           region: str | None, read_timeout: int | None, max_attempts: int | None,
           tool_config: dict | None,
           usage: dict | None = None, feature: str | None = None,
-          images: Sequence[tuple[str, bytes]] = ()) -> tuple[str, list]:
+          images: Sequence[tuple[str, bytes]] = (), keep_client: bool = False) -> tuple[str, list]:
     from model_registry import supports_custom_temperature
 
     inference: dict = {"maxTokens": max_tokens}
@@ -698,6 +724,7 @@ def _call(prompt: str, *, model_id: str, max_tokens: int, system: str, temperatu
             inference_config=inference,
             model_id=model_id, region=region, read_timeout=read_timeout,
             max_attempts=max_attempts, tool_config=tool_config, feature=feature,
+            **({"keep_client": True} if keep_client else {}),
         )
     except Exception as exc:
         # many callers only log a failed call: a credentials failure is recorded for the
@@ -728,6 +755,7 @@ def structured(
     usage: dict | None = None,
     feature: str | None = None,
     images: Sequence[tuple[str, bytes]] = (),
+    keep_client: bool = False,
 ) -> dict:
     """A model's answer to *prompt* as a dict matching *schema* (an object schema).
 
@@ -743,6 +771,7 @@ def structured(
     dict passed as *usage* is filled with this call's input_tokens and output_tokens.
     *images*: ``(label, PNG or WebP bytes)`` pairs the model sees before the prompt (Converse takes
     at most 20, each up to 3.75 MB and 8000 pixels a side).
+    *keep_client*: as in converse_with_retry, for a call a person waits for.
     """
     from model_registry import supports_forced_tool_choice
 
@@ -762,7 +791,7 @@ def structured(
                          temperature=temperature, region=region, read_timeout=read_timeout,
                          max_attempts=max_attempts, usage=usage,
                          tool_config={"tools": [tool], "toolChoice": choice}, feature=feature,
-                         images=images)
+                         images=images, keep_client=keep_client)
     import json as _json
     raw = _json.dumps(blocks, ensure_ascii=False, default=str)
     if stop == "max_tokens":

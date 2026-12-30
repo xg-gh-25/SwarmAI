@@ -19,6 +19,7 @@ Public:
   Brain's, else None
 - ``accidental(gap, text, terms, need)`` -- whether a match says nothing about the subject
 - ``search_note(project, gap)`` -- the line the agent is given
+- ``named(shares)`` -- the languages of a share worth searching in, in words
 """
 from __future__ import annotations
 
@@ -68,6 +69,13 @@ def brain_languages(docs_text: Mapping[str, str]) -> dict[str, float]:
                 size[lang] += len(text) / len(slices)
     total = sum(size.values())
     return {lang: n / total for lang, n in size.items()} if total else {}
+
+
+def named(shares: Mapping[str, float]) -> str:
+    """The languages of *shares* (``brain_languages``) that are more than leftovers, the most
+    used first, in words; English when nothing tells."""
+    most = sorted((k for k, n in shares.items() if n >= _LEFTOVER_SHARE), key=lambda k: -shares[k])
+    return " and ".join(_NAMES.get(k, k) for k in most) or _NAMES["latin"]
 
 
 def mismatch(message: str, docs_text: Mapping[str, str]) -> Optional[Gap]:

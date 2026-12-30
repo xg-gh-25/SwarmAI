@@ -85,6 +85,18 @@
 .br-page .lk-rows > .lk-go { justify-self: start; margin: 4px 0 4px 2px; }
 .br-found { margin-bottom: 10px; font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 600; color: var(--color-text); }
 [aria-busy="true"] > .br-found { opacity: .6; }
+/* what fits best, above what was found by the words: three rows high from the start, whatever
+   stands in it, so the list under it never moves when they come */
+.br-fits { --row: 40px; position: relative; margin-bottom: 22px; }
+.br-fits > h3 { height: 26px; margin-bottom: 8px; font-size: var(--text-title); line-height: 26px; font-weight: 600; color: var(--color-text); }
+.br-fits > .lk-card { min-height: calc(3 * var(--row) + 2 * 2px + 2 * 6px); }
+.br-fits > p.lk-card { display: grid; place-items: center; padding: 0 20px; text-align: center; font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
+.br-page .br-fits .lk-rows > .lk-go { position: absolute; top: 0; right: 0; margin: 0; }
+.br-fits .pl-entry:not([data-open]) > button { height: var(--row); padding-block: 0; }
+.br-fits .pl-entry:not([data-open]) > button > .lk-say { display: flex; align-items: center; gap: 14px; }
+.br-fits .pl-entry:not([data-open]) > button > .lk-say > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-fits .br-preview { display: inline; margin: 0 0 0 10px; }
+.br-page .br-fits .pl-entry:not([data-open]) > button small { flex: 0 1 auto; flex-wrap: nowrap; max-width: 45%; margin: 0; overflow: hidden; white-space: nowrap; }
 .br-ask { width: 100%; margin-top: 4px; padding: 14px 16px; border-radius: 16px; background: var(--color-bg); }
 .br-ask p { font-size: var(--text-body); line-height: var(--text-body--line-height); color: var(--color-text-secondary); }
 .br-ask .bt-draft { margin-top: 10px; padding: 9px 12px; background: var(--color-card); }

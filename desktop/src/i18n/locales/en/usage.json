@@ -120,6 +120,7 @@
       "job_memory_health": "Memory check",
       "chat_title": "Naming chats",
       "background_chat_title": "Naming chats",
+      "background_brain_search": "Searching the Brain page",
       "model_probe": "Checking a model answers",
       "settings_model_probe": "Checking a model answers",
       "unattributed": "Not known"

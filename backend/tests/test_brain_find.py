@@ -411,7 +411,7 @@ def client(ws, library, monkeypatch):
 def test_the_search_route_counts_itself_and_refuses_an_unknown_brain(client):
     from core import recall_metrics
     recall_metrics.reset_for_test()
-    assert client.get("/api/ddd/brain/search?q=").json() == {"query": "", "items": [], "unread": []}
+    assert client.get("/api/ddd/brain/search?q=").json() == {"query": "", "items": [], "unread": [], "further": False}
     body = client.get("/api/ddd/brain/search", params={"q": "gateway"}).json()
     assert body["items"][0]["title"] == "Quokka gateway"
     assert client.get("/api/ddd/brain/search", params={"q": "quokka", "brain": "general"}).json()["items"][0]["brain"] == "General"

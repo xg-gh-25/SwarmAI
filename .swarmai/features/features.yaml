@@ -948,3 +948,13 @@ features:
       - desktop/src/botPlugins/publishing/
       - .swarmai/features/fixtures/publish_bot/
     spec: specs/bots-publish-days-on-v7mw.spec.ts
+  - id: brain-search-m4xz
+    title: The Brain page's search finds an entry in another language than the words
+    reach: Click Brain in the left nav; type a few words in Chinese in the search at the top
+    expect: The entries with a typed word stand at once; what answers the search comes into the card above them, whatever its language, and nothing that stands moves or closes; when the model cannot be reached the entries stay and no error is said
+    target: app
+    owns:
+      - backend/core/brain_find.py
+      - backend/core/brain_find_further.py
+      - desktop/src/components/places/brain/SearchBrains.tsx
+    spec: specs/brain-search-m4xz.spec.ts

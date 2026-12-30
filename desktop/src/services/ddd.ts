@@ -364,12 +364,22 @@ export interface BrainHit {
   anchor: string | null;
 }
 
-/** `unread`: the stores that could not be searched */
-export interface BrainSearch { query: string; items: BrainHit[]; unread: string[] }
+/** `unread`: the stores that could not be searched; `further`: a model may do better (getBrainFurther) */
+export interface BrainSearch { query: string; items: BrainHit[]; unread: string[]; further?: boolean }
+
+/** The first `best` of `items` are the ones that answer the search, best first. 0: none does, or
+ *  (`looked` false) the model could not be asked. */
+export interface BrainFurther { query: string; items: BrainHit[]; unread: string[]; best: number; looked: boolean }
 
 /** GET /ddd/brain/search?q= — everything Swarm knows, or with `brain` what that Brain holds. */
 export async function searchBrains(q: string, brain?: string): Promise<BrainSearch> {
   return (await api.get<BrainSearch>('/ddd/brain/search', { params: { q, ...(brain ? { brain } : {}) } })).data;
+}
+
+/** POST /ddd/brain/search/further — the same search looked at by a model, some seconds later: it
+ *  finds what is written in another language than the words, and puts first what answers them. */
+export async function askBrainFurther(q: string, brain?: string, signal?: AbortSignal): Promise<BrainFurther> {
+  return (await api.post<BrainFurther>('/ddd/brain/search/further', { q, ...(brain ? { brain } : {}) }, { signal })).data;
 }
 
 /** The decisions and corrections of the last seven days, newest first. */

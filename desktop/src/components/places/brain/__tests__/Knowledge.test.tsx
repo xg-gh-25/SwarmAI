@@ -18,6 +18,7 @@ vi.mock('../../../layout/LibraryTree', () => ({
 }));
 
 import { ApiError } from '../../../../services/api';
+import type { BrainHit } from '../../../../services/ddd';
 import { openOverlayAt, takeOverlayTarget } from '../../../../utils/overlayTarget';
 import { pageFiles } from '../../pageFiles';
 import { api, asked, backend, hit, item, resetBackend } from './backend';
@@ -218,6 +219,129 @@ describe('the search', () => {
     const e = await openEntry('The board').catch(() => entries()[0]);
     expect(e).not.toHaveTextContent('SwarmAI');
     expect(e).toHaveTextContent('Decision');
+  });
+});
+
+describe('what fits best', () => {
+  const field = () => screen.getByTestId('brain-search');
+  const type = (value: string) => fireEvent.change(field(), { target: { value } });
+  const further = () => asked.filter((a) => a.includes('/ddd/brain/search/further'));
+  const titles = (testid: string) => entries(screen.getByTestId(testid)).map((e) => e.querySelector('.lk-say > span')?.textContent?.slice(0, 2));     // without the words under it
+  const words = [hit('Wa'), hit('Wb'), hit('Wc')];
+  /** The further look answers when the test says so. */
+  let answer: (best: BrainHit[], rest?: BrainHit[]) => void = () => undefined;
+  beforeEach(async () => {
+    backend['/ddd/brain/search'] = (p: { q: string }) => ({ query: p.q, items: words, unread: [], further: true });
+    backend['POST /ddd/brain/search/further'] = (p: { q: string }) => new Promise((done) => {
+      answer = (best, rest = words) => done({ query: p.q, items: [...best, ...rest], unread: [], best: best.length, looked: true });
+    });
+    show();
+    await screen.findByTestId('honeycomb');
+  });
+
+  it('comes into its own card; what was found by the words stays as it is, what is open stays open', async () => {
+    type('看板');
+    const second = await openEntry('Wb');
+    const rows = entries(screen.getByTestId('brain-hits'));
+    expect(screen.getByTestId('brain-fits')).toHaveTextContent(/what you mean/);
+    await waitFor(() => expect(further()).toEqual(['POST /ddd/brain/search/further {"q":"看板"}']));
+    act(() => answer([hit('Fa'), hit('Fb'), hit('Wc'), hit('Fd')]));
+    await waitFor(() => expect(titles('brain-fits-hits')).toEqual(['Fa', 'Fb', 'Wc']));       // three in sight
+    expect(screen.getByTestId('brain-fits-hits-more')).toHaveTextContent('1');
+    expect(within(screen.getByTestId('brain-fits')).getByRole('status')).toHaveTextContent('4 entries fit best');
+    expect(screen.getByText('3 entries with your words')).toBeInTheDocument();
+    expect(entries(screen.getByTestId('brain-hits'))).toEqual(rows);                          // the same elements, in the same order
+    expect(second).toHaveTextContent('Wb, in full.');
+    expect(within(second).getAllByRole('button')[0]).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  const none = (looked: boolean) => (p: { q: string }) => ({ query: p.q, items: words, unread: [], best: 0, looked });
+  it.each([['fails', () => new Error('no answer'), /^Fits bestThe entries below, which have/], ['had no model', none(false), /^Fits bestThe entries below, which have/],
+    ['finds none about it', none(true), /No entry seems to answer it/]])(
+    'when the further look %s the entries of the words stay, and nothing says error', async (_how, says, card) => {
+      backend['POST /ddd/brain/search/further'] = says;
+      type('board');
+      await waitFor(() => expect(screen.getByTestId('brain-fits')).toHaveTextContent(card));
+      expect(titles('brain-hits')).toEqual(['Wa', 'Wb', 'Wc']);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(further()).toHaveLength(1);
+    });
+
+  it('is asked for once per finished search, and one that was replaced never shows', async () => {
+    type('boa');
+    await waitFor(() => expect(searches()).toHaveLength(1));
+    type('board');                       // went on before it was finished
+    await waitFor(() => expect(further()).toHaveLength(1));
+    expect(further()[0]).toContain('"board"');
+    const late = answer;
+    type('boards');
+    await act(async () => { late([hit('Too late')]); await new Promise((r) => { setTimeout(r, 50); }); });
+    expect(searches()).toHaveLength(3);          // the newer search is still to be asked for
+    expect(screen.queryByText('Too late')).toBeNull();
+    await waitFor(() => expect(further()).toHaveLength(2));
+    expect(screen.queryByText('Too late')).toBeNull();
+    act(() => answer([hit('In time')]));
+    expect(await screen.findByText('In time')).toBeInTheDocument();
+  });
+
+  it('a letter typed and taken back waits again, and the search read again moves nothing', async () => {
+    type('board');
+    await waitFor(() => expect(further()).toHaveLength(1));
+    type('boards');
+    type('board');
+    await act(() => new Promise((r) => { setTimeout(r, 200); }));
+    expect(further()).toHaveLength(1);
+    await waitFor(() => expect(further()).toHaveLength(2));
+    act(() => answer([hit('Fa')]));
+    await openEntry('Fa');
+    // an entry is withdrawn: the search is read again, says it is settled now, and then fails
+    for (const [first, says] of [['Wa', { query: 'board', items: words.slice(1), unread: [], further: false }], ['Wb', new Error('busy')]] as const) {
+      backend['/ddd/brain/search'] = says;
+      const before = searches().length;
+      const e = await openEntry(first);
+      fireEvent.click(within(e).getByTestId('entry-wrong'));
+      fireEvent.click(within(e).getByTestId('withdraw-yes'));
+      await waitFor(() => expect(searches().length).toBeGreaterThan(before));
+      await act(() => new Promise((r) => { setTimeout(r, 50); }));
+      expect(within(await entry('Fa')).getAllByRole('button')[0]).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.queryByTestId('brain-search-error')).toBeNull();
+    }
+    expect(titles('brain-hits')).toEqual(['Wc']);
+    expect(further()).toHaveLength(2);
+  });
+
+  it('is not asked for while a word is being composed', async () => {
+    fireEvent.compositionStart(field());
+    type('kan ban');
+    await waitFor(() => expect(searches()).toHaveLength(1));
+    await act(() => new Promise((r) => { setTimeout(r, 900); }));
+    expect(further()).toEqual([]);
+    fireEvent.compositionEnd(field());
+    await waitFor(() => expect(further()).toHaveLength(1));
+  });
+
+  it('has no card when the first entry carries exactly what was typed', async () => {
+    backend['/ddd/brain/search'] = (p: { q: string }) => ({ query: p.q, items: words, unread: [], further: false });
+    type('ship_ledger');
+    await screen.findByText('Wa');
+    await act(() => new Promise((r) => { setTimeout(r, 900); }));
+    expect(screen.queryByTestId('brain-fits')).toBeNull();
+    expect(further()).toEqual([]);
+  });
+
+  it('with no entry of the words, nothing is said to be known only when the further look is over', async () => {
+    backend['/ddd/brain/search'] = (p: { q: string }) => ({ query: p.q, items: [], unread: [], further: true });
+    type('看板');
+    await waitFor(() => expect(further()).toHaveLength(1));
+    expect(screen.queryByText(/Nothing about/)).toBeNull();
+    act(() => answer([hit('Fa')], []));
+    await waitFor(() => expect(titles('brain-fits-hits')).toEqual(['Fa']));
+    expect(screen.queryByText(/Nothing about/)).toBeNull();
+    type('xyzzy');
+    await waitFor(() => expect(further()).toHaveLength(2));
+    act(() => answer([], []));
+    expect(await screen.findByText('Nothing about “xyzzy”')).toBeInTheDocument();
+    expect(screen.queryByTestId('brain-fits')).toBeNull();
   });
 });
 

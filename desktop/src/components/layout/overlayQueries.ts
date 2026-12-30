@@ -39,7 +39,7 @@ import { askSummary } from '../../services/chatSummaries';
 import { searchService } from '../../services/search';
 import { agentsService } from '../../services/agents';
 import { radarService } from '../../services/radar';
-import { brainsWithPinnedQuery, getBrainRecent, getOneBrainRecent, searchBrains } from '../../services/ddd';
+import { askBrainFurther, brainsWithPinnedQuery, getBrainRecent, getOneBrainRecent, searchBrains } from '../../services/ddd';
 import { attentionService } from '../../services/attention';
 import { workspaceLocationsService } from '../../services/workspace';
 import { ingestionService, type HealthWindow, type IngestionWindow } from '../../services/ingestion';
@@ -478,6 +478,16 @@ export const overlayQuery = {
     queryKey: ['overlay', 'brain', 'search', brain ?? null, words] as const,
     queryFn: asks(() => searchBrains(words, brain)),
     staleTime: OVERLAY_STALE_MS,
+    retry: false,
+  }),
+  /** What answers a search best (a model looks further). Not under ['overlay', 'brain'] and never
+   *  stale: what the person is reading is not put in another order under them. Not kept once
+   *  left: asked again it is as fresh as the entries (the backend keeps the model's part). */
+  brainFurther: (words: string, brain?: string) => ({
+    queryKey: ['overlay', 'brain-further', brain ?? null, words] as const,
+    queryFn: ({ signal }: { signal?: AbortSignal }) => askBrainFurther(words, brain, signal),
+    staleTime: Infinity,
+    gcTime: 0,
     retry: false,
   }),
   needsYou: () => ({

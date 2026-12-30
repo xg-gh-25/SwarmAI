@@ -120,6 +120,7 @@
       "job_memory_health": "记忆检查",
       "chat_title": "给会话取名",
       "background_chat_title": "给会话取名",
+      "background_brain_search": "在 Brain 页面里搜索",
       "model_probe": "检查模型能否应答",
       "settings_model_probe": "检查模型能否应答",
       "unattributed": "不清楚"

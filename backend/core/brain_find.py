@@ -8,6 +8,8 @@ candidates. One corpus holds them all, so one scorer orders them (scores of two 
 compare). With *brain*
 only that Brain is searched: its units, the documents of its repositories, then its code.
 
+``languages()``: what the entries it searches are written in (core/brain_find_further asks).
+
 ``recent()`` reads the entries the Brain pages show (``core.brain_knowledge``) and the
 corrections of ``EVOLUTION.md``, those folded into a class entry included.
 
@@ -21,7 +23,7 @@ not read are left out (``cognition.stores_for``).
 Parsed files are kept by version (path, mtime, size): a Brain that did not change is not
 parsed again. Synchronous and CPU-bound: callers run it off the event loop.
 
-Public: ``search``, ``recent``, ``of_brain``, ``MAX_HITS``, ``RECENT_MAX``.
+Public: ``search``, ``languages``, ``recent``, ``of_brain``, ``MAX_HITS``, ``RECENT_MAX``.
 """
 from __future__ import annotations
 
@@ -50,6 +52,8 @@ _CODE_HITS = 8
 _INDEX_HITS = 200                # read from the full-text index, before what others already hold is dropped
 _INDEX_WAIT_MS = 3_000           # for a lock on it: then it is named as not searched
 _KEPT_MAX = 256
+_SAMPLE = 60                     # entries of a store that tell its language, and the characters read of each
+_SAMPLE_CHARS = 600
 
 _ENTRY = re.compile(r"^\s*-\s*\[([a-z]+)(?::[a-z_-]+)?\]\s*\*\*(.+?)\*\*\s*(?:—\s*)?", re.S)
 _CORRECTION = re.compile(r"^###\s+([CK])\d+\s*\|\s*(\d{4}-\d{2}-\d{2})[^\n]*\n"
@@ -294,6 +298,31 @@ def _code(query: str, brain: str) -> list[dict[str, Any]]:
         out.append(_item(title=str(r.get("name") or where), text=str(r.get("signature") or ""), kind="", store="code",
                          brain=brain, doc=where, path=None, line=r.get("line")))
     return out
+
+
+def languages(brain: Optional[str] = None) -> dict[str, float]:
+    """``{language: share}`` of what ``search`` looks through, by an even sample of the entries;
+    a store that cannot be read is left out (the search names it)."""
+    from core.knowledge_language import brain_languages
+    chosen, _why = cognition.stores_for("ddd,memory,evolution") if brain is None else (["ddd"], {})
+    texts: dict[str, str] = {}
+    for name in ([brain] if brain is not None else _names()) if "ddd" in chosen else []:
+        texts |= _sample(name, lambda name=name: _brain_units(name))
+    for store in ("memory", "evolution"):
+        if store in chosen:
+            texts |= _sample(store, lambda store=store: _context_units(store))
+    return brain_languages(texts)
+
+
+def _sample(key: str, read: Callable[[], list[Unit]]) -> dict[str, str]:
+    """{one name per entry: its text} of every so many entries that *read* gives."""
+    try:
+        units = read()
+    except Exception:  # noqa: BLE001 -- the search itself says which store could not be read
+        logger.debug("brain search: the language of %s not told", key, exc_info=True)
+        return {}
+    step = len(units) // _SAMPLE + 1
+    return {f"{key}:{n}": units[n].text[:_SAMPLE_CHARS] for n in range(0, len(units), step)}
 
 
 def search(workspace: Path, q: str, brain: Optional[str] = None) -> dict[str, Any]:

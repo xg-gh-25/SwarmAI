@@ -8,6 +8,7 @@
  * - `PlaceHead`     the page's first line answers its question ("6 made today"); the bar above
  *                   already says which page it is
  * - `PlaceSearch`   the search, plain or (`big`) the first thing on the page; Escape clears it
+ * - `useComposing`  whether a word is still being composed in it (Chinese, Japanese, Korean)
  * - `Kinds`         one choice of a few
  * - `Quiet`         what can wait: tiles at the end, one list at a time
  * - `Rows`          the card that rows stand in: `Entry`, `FileRow`, or the look's own rows
@@ -19,7 +20,7 @@
  */
 import '../bots/bots.css';
 import './place.css';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { usePageCanvas } from './PageCanvas';
 import { clearOnEscape } from '../bots/kit';
 import { Chevron, Icon, Open, Section, Tile, type Hue } from '../look';
@@ -77,13 +78,22 @@ export function PlaceHead({ title, sub, children }: { title: ReactNode; sub?: Re
   );
 }
 
+let composing = false;
+const composingHeard = new Set<() => void>();
+const compose = (on: boolean) => { composing = on; composingHeard.forEach((f) => f()); };
+/** True from the first letter of a word that an input method composes to the word it becomes:
+ *  until then the field holds letters nobody searches for. */
+export const useComposing = () => useSyncExternalStore((f) => { composingHeard.add(f); return () => { composingHeard.delete(f); }; }, () => composing);
+
 export function PlaceSearch({ value, onChange, label, big, testid }: {
   value: string; onChange: (v: string) => void; label: string; big?: boolean; testid: string;
 }) {
+  useEffect(() => () => compose(false), []);        // a field that goes away ends nothing itself
   return (
     <label className="pl-search" data-size={big ? 'big' : undefined}>
       <Icon n="search" size={big ? 'md' : 'sm'} />
       <input type="search" value={value} placeholder={label} aria-label={label} data-testid={testid}
+        onCompositionStart={() => compose(true)} onCompositionEnd={() => compose(false)}
         onChange={(e) => onChange(e.target.value)} onKeyDown={clearOnEscape(value, onChange)} />
     </label>
   );

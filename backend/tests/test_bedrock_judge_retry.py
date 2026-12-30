@@ -257,6 +257,53 @@ def test_failfast_retries_once_on_auth_with_fresh_throwaway_client():
     assert resp == _valid_converse_response()
 
 
+def test_a_failfast_client_asked_to_be_kept_is_built_once_and_again_after_an_auth_error(monkeypatch):
+    """keep_client: one client for the calls a person waits for; never the shared one."""
+    from jobs import bedrock
+
+    monkeypatch.setattr(bedrock, "_quick", {})
+    client = MagicMock()
+    ok = _valid_converse_response()
+    client.converse.side_effect = [ok, ok, _auth_error(), ok]
+    ask = dict(messages=[{"role": "user", "content": [{"text": "hi"}]}], system=[], inference_config={"maxTokens": 9},
+               model_id="us.anthropic.claude-sonnet-4-6", region="us-east-1", read_timeout=6)
+    with patch.object(bedrock, "build_timeout_client", return_value=client) as build, patch.object(bedrock, "get_client") as shared:
+        for _ in range(3):
+            assert bedrock.converse_with_retry(**ask, keep_client=True) is ok
+        assert build.call_count == 2                     # the first, and the one after the auth error
+        client.converse.side_effect = [ok, ok]
+        bedrock.converse_with_retry(**ask | {"read_timeout": 7}, keep_client=True)      # other timeouts: another client
+        bedrock.converse_with_retry(**ask)                                              # not asked to be kept: thrown away
+    assert build.call_count == 4 and not shared.called
+
+
+def test_a_kept_client_is_not_used_for_another_account(monkeypatch):
+    from core import aws_account
+    from jobs import bedrock
+
+    monkeypatch.setattr(bedrock, "_quick", {})
+    monkeypatch.setattr(bedrock, "_bedrock_key", lambda: None)
+    built = []
+    monkeypatch.setattr(bedrock, "build_timeout_client", lambda **_k: built.append(object()) or built[-1])
+    ask = lambda: bedrock._quick_client(read_timeout=6, max_attempts=0, region="us-east-1", force_new=False)  # noqa: E731
+    who = {"source": "keys", "account_id": "111122223333"}
+    monkeypatch.setattr(aws_account, "is_hive_mode", lambda: False)
+    monkeypatch.setattr(aws_account, "get_record", lambda: dict(who))
+    first = ask()
+    assert ask() is first
+    who["account_id"] = "444455556666"
+    assert ask() is not first and len(built) == 2
+
+
+def test_no_retry_sends_a_call_once():
+    from jobs import bedrock
+
+    with patch.object(bedrock, "_bedrock_key", return_value="a-key"):
+        client = bedrock.build_timeout_client(read_timeout=6, max_attempts=0, region="us-east-1")
+    config = client.meta.config
+    assert config.retries["total_max_attempts"] == 1 and config.connect_timeout == config.read_timeout == 6
+
+
 def test_failfast_non_auth_error_raises_immediately():
     """Fail-fast: a NON-auth error raises on the first attempt (no wasted retry)."""
     from jobs import bedrock

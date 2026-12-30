@@ -22,6 +22,9 @@ adding one fails CI (`scripts/sync-version.sh check`). Installers and full notes
   default. On, a project you have not marked public stays on your own machines, with its Brain,
   its files and corrections to its runs.
 - A document moved between `Knowledge/` folders keeps the history of its entries.
+- The search on the Brain page finds an entry in whatever language you type: what fits best comes
+  above the entries that have your words, a few seconds after them. It asks the background model
+  (two short calls per finished search).
 
 ### Changed
 

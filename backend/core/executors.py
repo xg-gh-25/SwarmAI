@@ -154,6 +154,10 @@ _POOL_SPECS: dict[str, int] = {
     "brain_search": 2,  # GET /api/ddd/brain/search: about half a second over every store, up to
                       # _INDEX_WAIT_MS more for the index's lock, and one starts at every pause
                       # in typing. On 'nav' two of them held Needs You and the Brain list.
+    "brain_model": 3,  # core/brain_find_further: the two short model calls behind a search on the
+                      # Brain page, which a person waits for. Apart from 'llm', whose calls hold a
+                      # thread for minutes. One that hangs gives its thread back after the few
+                      # seconds its socket waits (_CALL_S).
     "nav_action": 2,  # Left Nav ACTIONS that run seconds to minutes: Jobs "Run now" (a
                       # whole job: LLM calls / scripts, up to its timeout) and Hive account
                       # verify (5 AWS API calls). On 'nav' two of them held both threads

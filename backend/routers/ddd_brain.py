@@ -17,6 +17,8 @@ The read handlers:
   GET  /api/ddd/brains/{name}/distribution → Distribute: the last output + its freshness.
   GET  /api/ddd/brain/search               → the Brain page's search: every Brain, memory,
                                              corrections, Library, or one Brain (core/brain_find).
+  POST /api/ddd/brain/search/further       → the same search looked at by a model, best first,
+                                             in any language (core/brain_find_further).
   GET  /api/ddd/brain/recent               → what was decided and corrected in the last 7 days.
 
 The only change a person makes to what a Brain learned is the withdrawal route of the
@@ -1348,17 +1350,19 @@ def _brain_name(brain: str) -> Optional[str]:
 @router.get("/brain/search")
 async def search_brains(q: str = "", brain: Optional[str] = None) -> dict:
     """What Swarm knows about *q*: whole entries of every Brain, memory, the corrections and
-    the Library, best first (``{"query", "items", "unread"}``). With *brain* only what that
-    Brain holds; an unknown one is a 404. An empty *q* answers with nothing. Counted as
+    the Library, best first (``{"query", "items", "unread", "further"}``), found by the words
+    of *q*. ``further``: whether ``/brain/search/further`` may do better. With *brain* only what
+    that Brain holds; an unknown one is a 404. An empty *q* answers with nothing. Counted as
     ``brainhub_overlay`` in the recall metrics."""
     import time as _time
-    from core import brain_find
+    from core import brain_find, brain_find_further
 
     def _work() -> Optional[dict]:
         name = _brain_name(brain) if brain is not None else None
         if brain is not None and name is None:
             return None
-        return brain_find.search(_workspace_root(), q, name)
+        found = brain_find.search(_workspace_root(), q, name)
+        return found | {"further": bool(found["query"]) and not brain_find_further.settled(found["query"], found["items"])}
 
     t0 = _time.perf_counter()
     result = await executors.run_in("brain_search", _work)
@@ -1369,6 +1373,27 @@ async def search_brains(q: str = "", brain: Optional[str] = None) -> dict:
         record_recall_metric("brainhub_overlay", ("ddd",) if brain else ("ddd", "library", "context_files"),
                              (_time.perf_counter() - t0) * 1000.0, hit_count=len(result["items"]))
     return result
+
+
+class FurtherSearch(BaseModel):
+    q: str = ""
+    brain: Optional[str] = None
+
+
+@router.post("/brain/search/further")
+async def search_brains_further(body: FurtherSearch, request: Request) -> dict:
+    """The answer of ``/brain/search`` made better by a model, a few seconds later: ``{"query",
+    "items", "unread", "best", "looked"}``, the first ``best`` items the ones that answer *q*,
+    whatever language each is in. ``best`` 0: none does (``looked``), or the model could not be
+    asked and the items are as ``/brain/search`` gives them. The same search, so it is not
+    counted again. It changes nothing; a POST because it is paid for: a page of another site
+    can send a GET here, and not this (middleware/origin_guard)."""
+    from core import brain_find_further
+    brain = body.brain
+    name = await executors.run_nav(_brain_name, brain) if brain is not None else None
+    if brain is not None and name is None:
+        raise HTTPException(status_code=404, detail=f"No such DDD brain: {brain}")
+    return await brain_find_further.further(_workspace_root(), body.q, name, request.is_disconnected)
 
 
 @router.get("/brain/recent")

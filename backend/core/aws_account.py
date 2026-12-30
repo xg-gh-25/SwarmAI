@@ -1062,6 +1062,12 @@ def active() -> bool:
     return rec is not None and rec.get("source") in RESOLVABLE_SOURCES
 
 
+def identity() -> Optional[tuple]:
+    """Who the connected account is, for a client that is kept: another account, another client.
+    None: the default chain is used."""
+    return _identity_key(get_record()) if active() else None
+
+
 def _refreshable_botocore_session():
     import botocore.session
     from botocore.credentials import RefreshableCredentials

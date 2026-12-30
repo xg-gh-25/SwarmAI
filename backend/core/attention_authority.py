@@ -395,6 +395,7 @@ _TEXT_EN = {
     "caller_session_scoring": "session scoring",
     "caller_eval_judges": "OS Eval judges",
     "caller_chat_titles": "short titles for chats",
+    "caller_brain_search": "the Brain page's search in any language",
     "caller_cdf_batch": "the CDF batch evaluation",
     "caller_cdf": "Cognitive Distillation",
     # a correction class that keeps growing
@@ -541,6 +542,7 @@ _TEXT_ZH = {
     "caller_session_scoring": "会话评分",
     "caller_eval_judges": "OS Eval 评审",
     "caller_chat_titles": "会话短标题",
+    "caller_brain_search": "Brain 页面的跨语言搜索",
     "caller_cdf_batch": "CDF 批量评估",
     "caller_cdf": "认知沉淀",
     "repeat_title": "一类错误反复出现",
@@ -1596,6 +1598,7 @@ _CALLER_LABELS = {
     "eval.judge": "caller_eval_judges",
     "eval.cdf_batch": "caller_cdf_batch",
     "background.chat_title": "caller_chat_titles",
+    "background.brain_search": "caller_brain_search",
 }
 #: the label keys a credentials item names (a caller's own name is shown as it is)
 _CALLER_KEYS = frozenset({*_CALLER_LABELS.values(), "caller_cdf"})
