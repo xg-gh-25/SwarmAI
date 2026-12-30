@@ -106,6 +106,7 @@ Brain Hub 本身不存知识，是所有 DDD 的投影，已由 `knowledge map -
 "$SWARM_BACKEND_BIN" cognition map --projects | --project P [--brief]       # 不变
 "$SWARM_BACKEND_BIN" cognition find --query "<词>" [--in <库>[,<库>…]|all] [--project P] [--doc F] [--top N] [--json]
 "$SWARM_BACKEND_BIN" cognition get <id>|<path>:<line> [--project P] [--json]
+"$SWARM_BACKEND_BIN" cognition get msg:<id> [--around N] | session:<id> [--after msg:<id>] [--json]   # 2026-12-30 起
 ```
 
 - `--project P` 里的 P 可以是任何项目，也可以是 `General`（通用 Brain，大小写按 `project_agent.is_general_name`）。
@@ -228,7 +229,9 @@ Agent 不需要记住任何门，一条 `map` 就知道整个脑有什么。
 - 不改推送式 recall，不改 CDF 解析器，不加写能力（写仍走 s_persist / CDF）。
 - 不新建索引，不加向量检索，不把清单放进 system prompt，不合并跨库排序。
 - 不加"必须先查"的 gate，不拦直接 Read / Grep。
-- `get` 不支持 `session`、`code`（没有稳定单元）；`find` 在多库输出里给这两组的标题写明"find only"。
+- `get` 不支持 `code`（没有稳定单元）；`find` 在多库输出里给这一组的标题写明"find only"。
+  `session` 从 2026-12-30 起能 get（`core/session_reader.py`）：消息的存储 id 就是稳定的引用，`msg:<id>` 读整条消息，
+  `session:<id>` 按顺序列出这个会话里的用户消息，不是用户本人写的会标出来（`core/person_rows.py`）。
   `library` 没有单元表，但它的命中能 get（r5，见 §10）：按 id、按来源文件、按"没列出"一行里的 `<来源>#<标题>`，
   从同一个索引、用同一个整节取法读回。通用 Brain 有单元表，能 get、能引用。
 

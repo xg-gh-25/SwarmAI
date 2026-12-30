@@ -559,7 +559,8 @@ numbered text options ("reply with a number"). Only this question.
    - *You took it over* ("taken over from session …", on its line and in every later wake).
      Before anything else find out what that session did on it: `read <dispatch_id>` (every
      decision so far, with its reason) and `"$SWARM_BACKEND_BIN" cognition find --in session
-     --query "<dispatch_id>"` (what was said about it). If it was changing code, find its
+     --query "<dispatch_id>"` (what was said about it; `cognition get msg:<id>` reads one
+     message whole). If it was changing code, find its
      worktree or branch (`git worktree list`, `git branch`) and go on from there; do not land
      the version the Hive returned over that work. If it was waiting for the person's
      answer, ask them here. The plan the run belongs to is yours too (`plan show`).

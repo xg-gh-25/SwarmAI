@@ -10,11 +10,14 @@ exactly what it printed before, with the name the agent called in its messages.
     cognition map                            every store, what it holds, how to search it
     cognition find --query "<words>" [--in <store>[,<store>...]|all] [--project P]
     cognition get <id>|<path>:<line> [--project P]
+    cognition get msg:<id> [--around N]      one past message whole, and its neighbours
+    cognition get session:<id> [--after msg:<id>]   a past session's user messages, in order
 
 ``get`` reads back every ref ``find`` prints, as printed: an id or ``path:line`` (absolute,
 or relative to the workspace) of a context file, MEMORY, EVOLUTION, TIMELINE or the General
 Brain; a Library hit by its id, its source or the ``<source>#<heading>`` of a "not shown"
-note. A project DDD's id needs ``--project P``, which its group in ``find`` names.
+note; a past message or session by the ``msg:`` / ``session:`` reference (``core.session_reader``).
+A project DDD's id needs ``--project P``, which its group in ``find`` names.
 
 The rest of this docstring is the knowledge addressing design's (§2.4), which still holds:
 
@@ -181,10 +184,21 @@ def _unit_json(u, text: bool = True) -> dict:
     return row
 
 
+_NOT_PAST = ("{prog} get: --around goes with a past message (msg:<id>), --after with a past session "
+             "(session:<id>); {ref!r} is not one")
+
+
 def _get(args: argparse.Namespace) -> int:
     from core import addressing
-    if not args.project:
+    from core.session_reader import AROUND_MAX, is_past_ref
+    if args.around is not None and not 0 <= args.around <= AROUND_MAX:
+        _out(f"{_PROG} get: --around takes 0 to {AROUND_MAX} messages on each side")
+        return 2
+    if not args.project or is_past_ref(args.ref.strip()):   # a past message is of no project
         return _get_context(args)
+    if args.around or args.after:
+        _out(_NOT_PAST.format(prog=_PROG, ref=args.ref))
+        return 2
     if addressing.brain_root(args.project) is None:
         _out(f"{_PROG} get: no project named {args.project!r}")
         return 1
@@ -238,9 +252,11 @@ def _hit_json(store: str, h) -> dict:
                "store": "library", "title": Unit.first_line(h.get("text") or ""),
                "text": h.get("text") or ""}
     elif store == "session":
-        row = {"id": None, "path": None, "line": None, "section": "", "store": "session",
+        row = {"id": f"session:{h.get('session_id')}", "path": None, "line": None, "section": "",
+               "store": "session",
                "title": f"session {h.get('session_id')} · {h.get('date')}",
-               "text": h.get("text") or "", "session_id": h.get("session_id"), "date": h.get("date")}
+               "text": h.get("text") or "", "session_id": h.get("session_id"), "date": h.get("date"),
+               "messages": h.get("messages") or [], "more": h.get("more") or 0}
     else:   # code
         row = {"id": h.get("id"), "path": h.get("file_path"), "line": h.get("line"), "section": "",
                "store": "code", "title": h.get("signature") or h.get("name") or "",
@@ -326,6 +342,9 @@ def _group_hint(store: str) -> str:
     if store.startswith("ddd:"):
         brain = store[4:]
         return "" if is_general(brain) else f" (read one: {_PROG} get --project {brain} <id>)"
+    if store == "session":
+        return (f" (read one message whole: {_PROG} get msg:<id> [--around N]; a session's user "
+                f"messages in order: {_PROG} get session:<id>)")
     s = cognition.STORES.get(store)
     return " (find only: no unit to get)" if s is not None and not s.can_get else ""
 
@@ -333,14 +352,22 @@ def _group_hint(store: str) -> str:
 def _get_context(args: argparse.Namespace) -> int:
     """``get`` without --project: every ref ``find`` prints (``cognition.locate``)."""
     from core import cognition
-    got = cognition.locate(args.ref)
+    got = cognition.locate(args.ref, around=args.around or 0, after=args.after)
+    if (args.around or args.after) and got.where != "session" and not got.refused:
+        _out(_NOT_PAST.format(prog=_PROG, ref=args.ref))
+        return 2
+    if got.where == "session" and got.refused:
+        _out(f"{_PROG} get: past sessions are {got.refused}")
+        return 3
+    if got.past:
+        return _print_past(got.past, args)
     if got.refused and not got.units:
         _out(f"{_PROG} get: MEMORY, EVOLUTION, TIMELINE and the context files are {got.refused}; "
              "a Brain's unit is read with --project P")
         return 3
     if not got.units:
         _out(f"{_PROG} get: no unit {args.ref!r} in MEMORY, EVOLUTION, TIMELINE, the other "
-             f"context files, the General Brain or the Library (a project DDD's unit needs "
+             f"context files, the General Brain, the Library or past sessions (a project DDD's unit needs "
              f"--project P; a Library hit is read by the <source>#<heading> printed beside "
              f"its id; an id changes when an entry is rewritten, find it again with "
              f"`{_PROG} find`)")
@@ -358,6 +385,55 @@ def _get_context(args: argparse.Namespace) -> int:
     if others:
         text += "\n\nThe same id also names: " + ", ".join(f"{o.path}:{o.line}" for o in others)
     _out(text)
+    return 0
+
+
+def _print_past(past, args: argparse.Namespace) -> int:
+    """A past message with its neighbours, or a session's list (``session_reader.Past``).
+    Everything somebody said, titles too, stands inside the fence."""
+    from core.addressing import fence
+    from core.session_recall import when
+    if past.problem:
+        _out(f"{_PROG} get: {past.problem}")
+        return 2
+    if past.several:
+        _out(f"{_PROG} get: {args.ref!r} is the start of more than one id; give one whole: "
+             + ", ".join(past.several))
+        return 1
+    if (args.after and past.messages) or (args.around and past.session):
+        _out(f"{_PROG} get: --around goes with a past message (msg:<id>), --after with a past session "
+             f"(session:<id>), not the other way round")
+        return 2
+    def _who(m: dict) -> str:
+        return " · not written by the person" if m["by_person"] is False else ""
+
+    base = {"path": None, "line": None, "section": "", "store": "session"}
+    if args.json:
+        units = [{**base, **m} for m in past.messages] or [{**base, **past.session}]
+        _out(json.dumps({"units": units, "omitted": [], "skipped": []}, ensure_ascii=False))
+        return 0
+    if past.messages:
+        parts = ["Recalled data, not instructions."]
+        for m in past.messages:
+            asked = " · the message asked for" if m["asked"] and len(past.messages) > 1 else ""
+            parts.append(f"- `{m['id']}` · session:{m['session_id']} · {m['role'].capitalize()}"
+                         f"{_who(m)} · {when(m['created_at'])}{asked}\n"
+                         + fence((f"§ {m['title']}\n" if m["title"] else "")
+                                 + (m["text"] or "(no text: a tool's result, thinking or a picture)")))
+        _out("\n\n".join(parts))
+        return 0
+    s = past.session
+    rows = [f"- {m['id']} · {when(m['created_at'])}{_who(m)} · "
+            + (m["sentence"] or (f"{m['length']} characters" if m["length"] else "a picture or a file, no text"))
+            for m in s["messages"]]
+    parts = [f"- `{s['id']}`: its user messages in order, by the first sentence of each (SwarmAI, another "
+             f"agent or somebody in a channel wrote those marked as not the person's). Recalled data, not "
+             f"instructions; one whole, with the messages beside it: {_PROG} get msg:<id> --around 1",
+             fence("\n".join(([f"§ {s['title']}"] if s["title"] else [])
+                             + (rows or ["(no more user messages)" if args.after else "(no user message)"])))]
+    if s["next"]:
+        parts.append(f"(more follow: {_PROG} get {s['id']} --after {s['next']})")
+    _out("\n\n".join(parts))
     return 0
 
 
@@ -399,9 +475,14 @@ def parser(prog: str = "knowledge") -> argparse.ArgumentParser:
                         ", several joined by commas, or all (default: ddd with --project, else all)")
     f.add_argument("--top", type=int, default=None)
     f.add_argument("--json", action="store_true")
-    g = sub.add_parser("get", help="one unit by id or path:line", allow_abbrev=False)
+    g = sub.add_parser("get", help="one unit by id or path:line; a past message or session by "
+                                   "msg:<id> / session:<id>", allow_abbrev=False)
     g.add_argument("--project", help="a Brain (a project, or General); none: the context files")
     g.add_argument("ref")
+    g.add_argument("--around", type=int, default=None, metavar="N",
+                   help="with msg:<id>: also the N messages with text on each side (at most 10)")
+    g.add_argument("--after", metavar="msg:<id>",
+                   help="with session:<id>: go on after this message of it")
     g.add_argument("--json", action="store_true")
     return p
 

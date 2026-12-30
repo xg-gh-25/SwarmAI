@@ -42,7 +42,8 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
   store in one command — the Brains (a project's DDD with `--project <P>`, the General Brain
   `Knowledge/Library`), `Knowledge/`, MEMORY and EVOLUTION with their archives, TIMELINE (the events
   not injected too), SELF and the other context files, past sessions, the code graph; `--in <store>`
-  narrows it (whole units, `path:line`, an id to cite; `get` / `map`; SWARMAI.md § My Workspace).
+  narrows it (whole units, `path:line`, an id to cite; a past message too long to show is named, and
+  `get msg:<id>` reads it whole; `get` / `map`; SWARMAI.md § My Workspace).
   **Reach for it before saying "I don't recall / not in context",
   AND before judging anything about my own system** ("is it broken / why does this class keep
   failing / did the model get worse"). The second trigger slips: it feels like investigation, not a

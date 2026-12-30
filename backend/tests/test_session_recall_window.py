@@ -29,7 +29,7 @@ LONG_ROWS = 5000
 def _whole_session_window(conn, session_id, match_rowids, window=3):
     """The reference: read the whole session, then cut the windows out of it."""
     rows = conn.execute("""
-        SELECT rowid, role, content, created_at
+        SELECT rowid, id, role, content, created_at
         FROM messages
         WHERE session_id = ?
           AND (sent IS NULL OR sent != 0)
@@ -45,7 +45,8 @@ def _whole_session_window(conn, session_id, match_rowids, window=3):
         pos = rowid_to_pos.get(rid)
         if pos is not None:
             include.update(range(max(0, pos - window), min(len(rows), pos + window + 1)))
-    return [{"role": rows[i]["role"], "content": texts[i], "created_at": rows[i]["created_at"]}
+    return [{"id": rows[i]["id"], "role": rows[i]["role"], "content": texts[i],
+             "created_at": rows[i]["created_at"], "hit": rows[i]["rowid"] in match_rowids}
             for i in sorted(include)]
 
 

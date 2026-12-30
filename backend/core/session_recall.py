@@ -6,8 +6,7 @@ indexing with automatic sync via triggers.
 
 The FTS5 virtual table and sync triggers are created by the DB migration
 in ``database/sqlite.py``.  This module only *verifies* the table exists
-at init time and performs read-only searches.  Connections are opened with
-WAL mode and busy_timeout to match the main DB layer's settings.
+at init time and performs searches, on read-only connections.
 
 Key public symbols:
 
@@ -15,10 +14,14 @@ Key public symbols:
 - ``SessionMatch``   — Per-session match result.
 - ``RecallResult``   — Overall search result.
 - ``session_naming`` — The session whose messages name one output most.
+- ``read_only``      — The connection every reader of past messages opens.
+- ``MSG_REF`` / ``SESSION_REF`` — how a message and a session are named: what
+  ``cognition get`` opens (core/session_reader).
 """
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import sqlite3
 from collections.abc import Iterator
@@ -44,7 +47,8 @@ _SEARCH_ROW_LIMIT = 500
 class SessionMatch:
     session_id: str
     date: str           # from created_at
-    key_messages: list[dict] = field(default_factory=list)  # [{role, content, created_at}]
+    # [{id, role, content, created_at, hit}]; hit: the search itself matched this message
+    key_messages: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -52,8 +56,44 @@ class RecallResult:
     sessions: list[SessionMatch] = field(default_factory=list)
 
 
-# the "N more matching messages ... not shown" line of a session hit, at most
-_REST_LINE_MAX = 110
+# A past message is named by its stored id, whole: the primary key, so it names one message
+# for good. Not a rowid: the table has a TEXT key, so a VACUUM or a rebuild may renumber it.
+MSG_REF = "msg:"
+SESSION_REF = "session:"
+
+_TOOL_STEP = " · matched in a tool step"
+# the line naming a message that is not shown whole, without its sentence, at most
+_NAME_LINE_MAX = 125
+# the "N more matching messages ... not named" line of a session hit, at most
+_REST_LINE_MAX = 70
+# Finding a sentence reads the whole text (about 0.6 ms per 1,000 characters), and pasted
+# logs must not hold up a search for seconds: a session's best match is read up to the first
+# length, the others together up to the second. One not read is named without its sentence.
+_SCAN_BEST_MAX = 200_000
+_SCAN_OTHERS_MAX = 50_000
+
+
+def read_only(db_path: Path) -> sqlite3.Connection:
+    """A connection to the chat database that can neither change nor create it (SQLite may
+    still put its own empty -wal / -shm files beside a database nobody has open)."""
+    conn = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True)
+    conn.execute("PRAGMA busy_timeout=5000")
+    return conn
+
+
+def when(created_at: str) -> str:
+    """A message's stored time to the minute, as a reader writes it."""
+    return str(created_at or "")[:16].replace("T", " ")
+
+
+def readable(text: str) -> str:
+    """Words of a chat as they are printed for an agent: a credential somebody pasted is
+    masked by the same rule as in every other place that hands chat text on (the day log,
+    the other tabs' line). Applied to a whole message before a sentence is taken from it (a
+    cut key has no shape), and to the sentence again (its Markdown marks, now gone, may have
+    stood between "password" and the value)."""
+    from core.credential_patterns import redact_credentials
+    return redact_credentials(text)
 
 
 class SessionRecall:
@@ -64,11 +104,7 @@ class SessionRecall:
         self._verify_fts()
 
     def _open_conn(self) -> sqlite3.Connection:
-        """Open a connection with WAL mode and busy_timeout matching the main DB layer."""
-        conn = sqlite3.connect(str(self._db_path))
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=5000")
-        return conn
+        return read_only(self._db_path)
 
     def _verify_fts(self) -> None:
         """Verify that the FTS5 virtual table exists (created by DB migration).
@@ -77,7 +113,11 @@ class SessionRecall:
         of ``database/sqlite.py``.  Logs a warning if the table is missing
         so callers know search will return empty results.
         """
-        conn = self._open_conn()
+        try:
+            conn = self._open_conn()
+        except sqlite3.Error as exc:
+            logger.error("Failed to verify FTS5 table: %s", exc)
+            return
         try:
             row = conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='messages_fts'"
@@ -333,8 +373,9 @@ class SessionRecall:
 
     @staticmethod
     def _walk(conn: sqlite3.Connection, session_id: str, key: tuple[str, int],
-              back: bool) -> Iterator[sqlite3.Row]:
-        """Yield a session's sent rows outward from *key*, a (created_at, rowid).
+              back: bool, role: str | None = None) -> Iterator[sqlite3.Row]:
+        """Yield a session's sent rows outward from *key*, a (created_at, rowid); with
+        *role*, only that role's (``+role``: a plain one would take SQLite off that index).
 
         Backward starts at *key* itself, forward right after it. Rows come off
         idx_messages_session_created one at a time as the caller asks for them,
@@ -350,12 +391,12 @@ class SessionRecall:
         same = f"created_at = ? AND rowid {cmp}{'=' if back else ''} ?"
         for where, args in ((same, key), (f"created_at {cmp} ?", key[:1])):
             yield from conn.execute(f"""
-                SELECT rowid, role, content, created_at
+                SELECT rowid, id, role, content, created_at
                 FROM messages
                 WHERE session_id = ? AND {where}
-                  AND (sent IS NULL OR sent != 0)
+                  AND (sent IS NULL OR sent != 0){' AND +role = ?' if role else ''}
                 ORDER BY created_at {order}, rowid {order}
-            """, (session_id, *args))
+            """, (session_id, *args, *([role] if role else [])))
 
     def _load_context_window(
         self,
@@ -382,14 +423,15 @@ class SessionRecall:
         """
         from core.message_search_text import message_search_text
 
+        hits = {rowid for _at, rowid in match_keys}
         kept: list[dict] = []           # the result: text rows, in session order
         position: dict[int, int] = {}   # rowid -> index in kept
         read_to: tuple[str, int] | None = None  # last row the walks have covered
 
         def _keep(row: sqlite3.Row, text: str) -> None:
             position[row["rowid"]] = len(kept)
-            kept.append({"role": row["role"], "content": text,
-                         "created_at": row["created_at"]})
+            kept.append({"id": row["id"], "role": row["role"], "content": text,
+                         "created_at": row["created_at"], "hit": row["rowid"] in hits})
 
         for key in sorted(match_keys):
             if read_to is None or key > read_to:
@@ -431,15 +473,18 @@ class SessionRecall:
     def recall_about_hits(self, topic: str, max_sessions: int = 3, budget_chars: int = 3000,
                           exclude_session_id: str | None = None,
                           max_per_session: int | None = None) -> list[dict]:
-        """One ``{"session_id", "date", "text", "matched"}`` per matched session.
+        """One ``{"session_id", "date", "text", "messages", "more", "matched"}`` per
+        matched session.
 
         ``date`` is the YYYY-MM-DD of the session's best match, kept as a field
         so the relevance filter can judge age without parsing the text. The
         character budget is split across sessions (each at most *max_per_session*),
-        and each session's ``text`` stays within its share: its matched messages
-        WHOLE, best first, while they fit, then one line counting the rest -- a
-        message is never cut (CDF first principle). ``matched`` holds every matched
-        message whole, for the relevance gate only; it is never rendered.
+        and each session's ``text`` stays within its share (``_session_text``): its
+        matched messages WHOLE, best first, while they fit, the others named by the
+        reference ``cognition get`` opens -- a message is never cut (CDF first
+        principle). ``messages`` are the ones ``text`` shows or names, as data, and
+        ``more`` counts the rest. ``matched`` holds every matched message whole, for
+        the relevance gate only; it is never rendered.
         """
         result = self.search(topic, max_sessions=max_sessions,
                              exclude_session_id=exclude_session_id)
@@ -462,33 +507,124 @@ class SessionRecall:
         out: list[dict] = []
 
         for sess in result.sessions:
+            # What the index matched counts also when no term stands in it letter by
+            # letter (it reads "session_router" and "session router" as the same words).
             ranked = sorted(
-                (m for m in sess.key_messages if _term_hits(m.get("content", ""))),
-                key=lambda m: (-_term_hits(m.get("content", "")), len(m.get("content", ""))),
+                (m for m in sess.key_messages if m["hit"] or _term_hits(m["content"])),
+                key=lambda m: (-_term_hits(m["content"]), len(m["content"])),
             )
             if not ranked:
                 continue
-            # Each matched message WHOLE, best first, while they fit; the rest are
-            # counted (CDF first principle: a message is never cut). ``matched`` is
-            # every matched message's text, for the relevance gate, so a session
-            # whose best message is too long to show is judged by what it said.
-            from core.recall_filter import take_whole
-
-            def _line(m: dict) -> str:
-                return f"- {m.get('role', 'unknown').capitalize()}: {m.get('content', '')}"
-            lines = [f"**{sess.date} · session {sess.session_id[:8]}**"]
-            room = per_session - len(lines[0]) - _REST_LINE_MAX
-            shown, rest = take_whole(ranked, room, lambda m: len(_line(m)) + 1)
-            lines += [_line(m) for m in shown]
-            if rest:
-                lines.append(f"- ({len(rest)} more matching message"
-                             f"{'' if len(rest) == 1 else 's'} in this session not shown, so "
-                             f"that each one shown stays whole)")
-            out.append({"session_id": sess.session_id, "date": sess.date,
-                        "text": "\n".join(lines).strip(),
-                        "matched": "\n".join(m.get("content", "") for m in ranked)})
+            text, messages = self._session_text(sess, ranked, topic, per_session)
+            out.append({"session_id": sess.session_id, "date": sess.date, "text": text,
+                        "messages": messages, "more": len(ranked) - len(messages),
+                        "matched": "\n".join(m["content"] for m in ranked)})
 
         return out
+
+    def _session_text(self, sess: SessionMatch, ranked: list[dict], query: str,
+                      budget: int) -> tuple[str, list[dict]]:
+        """(what a reader sees of one matched session in *budget* characters, the messages
+        it shows or names).
+
+        *ranked* messages stand WHOLE, best first, while they fit; the first that does not
+        ends that walk (``take_whole``), and it and the ones after it are named: reference,
+        who, when, length, and the whole sentence that holds the words where it fits, best
+        first. When not even the names all fit, the best one's sentence comes first, then
+        as many names as fit, and the rest are counted. The best one is always named, so a
+        session never prints a bare count.
+        """
+        from core.recall_filter import take_whole
+
+        def _ref(m: dict) -> str:
+            return f"- {MSG_REF}{m['id']} · {str(m['role']).capitalize()} · {when(m['created_at'])}"
+
+        def _whole(m: dict) -> str:
+            return f"{_ref(m)}: {readable(m['content'])}"
+
+        def _name(m: dict) -> str:
+            return f"{_ref(m)} · {len(m['content'])} characters"
+
+        def _size(m: dict) -> int:      # a message longer than the budget is not read for it
+            return len(m["content"] if len(m["content"]) > budget else _whole(m)) + 1
+
+        def _row(m: dict, **what: object) -> dict:
+            return {"id": MSG_REF + m["id"], "role": m["role"], "created_at": m["created_at"],
+                    "length": len(m["content"]), "whole": False, "sentence": None,
+                    "tool_step": False, **what}
+
+        head = f"**{sess.date} · {SESSION_REF}{sess.session_id[:8]}**"
+        shown, rest = take_whole(ranked, budget - len(head), _size)
+        if rest:
+            head += " · `cognition get msg:<id>` reads one whole"
+            shown, rest = take_whole(ranked, budget - len(head) - _NAME_LINE_MAX - _REST_LINE_MAX, _size)
+        lines = [head] + [_whole(m) for m in shown]
+        messages = [_row(m, whole=True) for m in shown]
+        if not rest:
+            return "\n".join(lines), messages
+
+        def _bare(m: dict) -> int:      # its line, without a sentence
+            return len(_name(m)) + len(_TOOL_STEP) + 1
+
+        room = budget - sum(len(line) + 1 for line in lines)
+        best, others = rest[0], rest[1:]
+        for_others = sum(map(_bare, others))
+        if for_others + _bare(best) > room:     # not every name fits: what the best one says
+            for_others = 0                      # comes before the names of the others
+            room -= _REST_LINE_MAX
+        with contextlib.closing(self._open_conn()) as conn:
+            row = _row(best, **(self._said_in(conn, best["id"], query)
+                                if len(best["content"]) <= _SCAN_BEST_MAX else {}))
+            messages.append(row)
+            lines.append(_name(best) + self._says(row, room - for_others - len(_name(best)) - 1))
+            room -= len(lines[-1]) + 1
+            named, counted = take_whole(others, room, _bare)
+            spare = room - sum(map(_bare, named))
+            unread = _SCAN_OTHERS_MAX
+            for m in named:
+                row = _row(m)
+                if len(m["content"]) <= unread:
+                    unread -= len(m["content"])
+                    row.update(self._said_in(conn, m["id"], query))
+                messages.append(row)
+                says = self._says(row, spare + len(_TOOL_STEP))
+                spare += len(_TOOL_STEP) - len(says)
+                lines.append(_name(m) + says)
+        if counted:
+            lines.append(f"- ({len(counted)} more matching message{'' if len(counted) == 1 else 's'} "
+                         f"in this session not named here)")
+        return "\n".join(lines), messages
+
+    @staticmethod
+    def _says(row: dict, room: int) -> str:
+        """What the line naming a message adds: the whole sentence when it fits *room*, or
+        that a tool step matched."""
+        if row["sentence"]:
+            says = f" · says: {row['sentence']}"
+            return says if len(says) <= room else ""
+        return _TOOL_STEP if row["tool_step"] else ""
+
+    @staticmethod
+    def _said_in(conn: sqlite3.Connection, message_id: str, query: str) -> dict:
+        """The sentence of a message's own text that holds the words (``sentence``), or
+        that only the text of a tool step does (``tool_step``). Neither when no sentence
+        holds them as whole words."""
+        from core.message_search_text import message_search_text
+        from core.message_sentences import own_text, sentence_holding
+
+        r = conn.execute("SELECT content FROM messages WHERE id = ? "
+                         "AND (sent IS NULL OR sent != 0)", (message_id,)).fetchone()
+        try:
+            content = json.loads(r[0]) if r else []
+        except ValueError:
+            content = None
+        if not isinstance(content, (list, dict)):
+            content = r[0]              # an old row: plain text, no steps
+        said = sentence_holding(readable(own_text(content)), query)
+        steps = [b for b in content if isinstance(b, dict) and b.get("type") != "text"] \
+            if isinstance(content, list) and not said else []
+        return {"sentence": readable(said) if said else None,
+                "tool_step": sentence_holding(message_search_text(steps), query) is not None}
 
 
 # A session that merely talks about an output names it once or twice; the one that made it

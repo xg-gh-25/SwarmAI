@@ -632,7 +632,7 @@ def _omitted_rows(domain: str, omitted: list[dict]) -> list[dict]:
         items = []
         for h in group:
             if domain == "session":
-                loc = f"session {h.get('session_id') or ''} ({h.get('date') or ''})"
+                loc = f"session:{h.get('session_id') or ''} ({h.get('date') or ''})"
             elif trust:
                 loc = str(h.get("source") or "")       # untrusted: its location only
             else:

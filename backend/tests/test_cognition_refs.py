@@ -196,9 +196,12 @@ def test_find_only_groups_say_so(ws, capsys, monkeypatch):
     from core import recall_multi
     monkeypatch.setattr(recall_multi, "_recall_session", lambda q, ex=None: (
         [{"session_id": "abcdef1234", "date": "2026-11-01", "text": "numbat talk"}], "fts"))
-    code, out = _cli(["find", "--in", "session,memory", "--query", "numbat talk"], capsys)
-    head = next(ln for ln in out.splitlines() if ln.startswith("[Session]"))
-    assert "find only" in head
+    monkeypatch.setattr(recall_multi, "_codeintel_recall", lambda q, **k: [
+        {"id": "x", "repo": "r", "file_path": "a.py", "line": 1, "name": "numbat"}])
+    code, out = _cli(["find", "--in", "session,code", "--project", "P", "--query", "numbat talk"], capsys)
+    heads = {ln.split("]")[0][1:]: ln for ln in out.splitlines() if ln.startswith("[")}
+    assert "find only" in heads["Code"]
+    assert "find only" not in heads["Session"] and "cognition get msg:<id>" in heads["Session"]
 
 
 def test_get_refuses_paths_outside_every_store(ws, capsys):

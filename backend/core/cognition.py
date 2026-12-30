@@ -14,7 +14,9 @@ command) reads every store below, each cut into whole units with ``path:line`` a
 - ``memory`` / ``evolution`` / ``timeline`` / ``context`` — the workspace's ``.context/``
   files: MEMORY and its archives, EVOLUTION and its archives, TIMELINE, and the other
   governed files (SWARMAI, IDENTITY, SOUL, SELF, AGENT, USER, STEERING, TOOLS);
-- ``session`` — past sessions (the session recall leg), found only;
+- ``session`` — past sessions: the session recall leg names each matched message, and a
+  message (``msg:<id>``) or a session's user messages in order (``session:<id>``) read back
+  through ``core.session_reader``;
 - ``code`` — a project's code graph (the code-intel recall leg), found only.
 
 How a file is cut (§3.3): a file whose unit is a ``### `` block (EVOLUTION and its
@@ -25,8 +27,8 @@ document (entries, paragraphs, tables). Nothing between two units is left out, s
 line of a file can be read back by ``path:line``.
 
 ``locate`` reads back every ref ``find`` prints, without ``--project``: an id, a
-``path:line`` (absolute or relative to the workspace) or a Library location. Only a
-project DDD's id needs ``--project P``; ``find`` names it on that group.
+``path:line`` (absolute or relative to the workspace), a Library location, or a past
+message or session. Only a project DDD's id needs ``--project P``; ``find`` names it on that group.
 
 Each store is ranked on its own (BM25 over its own units, as ``addressing.find``); scores
 of two stores are never compared, so a big store cannot push a small one out.
@@ -44,9 +46,12 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from core.addressing import Unit
+
+if TYPE_CHECKING:
+    from core.session_reader import Past
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +82,9 @@ STORES: dict[str, Store] = {s.name: s for s in (
     Store("evolution", "EVOLUTION.md and its archives: corrections and their data points", None),
     Store("timeline", "TIMELINE.md: key events, including the ones not injected", None),
     Store("context", "the other context files: " + ", ".join(f[:-3] for f in CONTEXT_FILES), None),
-    Store("session", "past sessions (the matched messages of each)", "session", can_get=False),
+    Store("session", "past sessions: the matched messages of each, whole or named (one whole: "
+                     "cognition get msg:<id> [--around N]; a session's user messages in order: "
+                     "cognition get session:<id>)", "session"),
     Store("code", "a project's code graph: symbols with their callers (--project P)", "codeintel",
           needs_project=True, can_get=False, on_worker=True),
 )}
@@ -343,6 +350,7 @@ def find(where: str, query: str, *, project: Optional[str] = None, doc: Optional
 
 _STORE_RANK = {"memory": 0, "evolution": 1, "timeline": 2, "context": 3}
 _ID_RE = re.compile(r"[0-9a-f]{8}")
+_PAST_ID_RE = re.compile(r"[0-9a-f]{8}[0-9a-f-]{1,28}")    # a session's or message's id, bare
 _LOC_RE = re.compile(r"^(?P<path>.+):(?P<line>\d+)$")
 # a Library location as find prints it: "<source>.md", or "<source>.md#<heading>" in a
 # "not shown" note (recall_filter._pointer), with the note's " (N characters)" tail allowed
@@ -381,12 +389,14 @@ def get(ref: str) -> list[Unit]:
 
 @dataclass
 class Got:
-    """What ``locate`` found: ``where`` is ``context``, a Brain's name or ``library``;
-    ``units`` are ``Unit`` (context, Brain) or Library hit dicts; ``refused`` says why a
-    store the ref names is not read here (a worker Hive)."""
+    """What ``locate`` found: ``where`` is ``context``, a Brain's name, ``library`` or
+    ``session``; ``units`` are ``Unit`` (context, Brain) or Library hit dicts, ``past`` what
+    was read of past sessions (``session_reader.Past``); ``refused`` says why a store the
+    ref names is not read here (a worker Hive)."""
     where: str = ""
     units: list = field(default_factory=list)
     refused: str = ""
+    past: Optional["Past"] = None
 
 
 def _brain_of(path: Path) -> Optional[str]:
@@ -411,22 +421,46 @@ def _brain_of(path: Path) -> Optional[str]:
     return name
 
 
-def locate(ref: str) -> Got:
+def _past(ref: str, around: int, after: Optional[str]) -> Got:
+    """A past message or session (``core.session_reader``), refused where ``find`` does not
+    search sessions either. ``past`` is None when *ref* names nothing there."""
+    refused = worker_refusal("session")
+    if refused:
+        return Got("session", refused=refused)
+    import sqlite3
+    from core.session_reader import read_past
+    from jobs.paths import DB_PATH
+    try:
+        past = read_past(DB_PATH, ref, around=around, after=after)
+    except sqlite3.Error as exc:
+        logger.warning("cognition: past sessions could not be read", exc_info=True)
+        return Got("session", refused=f"not readable now ({type(exc).__name__})")
+    found = past.messages or past.session or past.several or past.problem
+    return Got("session", past=past if found else None)
+
+
+def locate(ref: str, *, around: int = 0, after: Optional[str] = None) -> Got:
     """The unit(s) any ref ``find`` prints names, read without ``--project``:
 
     - an id: the ``.context`` stores, then the General Brain, then the Library index
-      (a project's DDD is not searched: its group in ``find`` names ``--project P``);
+      (a project's DDD is not searched: its group in ``find`` names ``--project P``),
+      then past sessions;
+    - ``msg:<id>`` or ``session:<id>``, or such an id bare: a past message, with *around*
+      neighbours, or the user messages of a session, from *after* one of them;
     - ``<source>.md`` or ``<source>.md#<heading>``: the Library index (``library_get``);
     - ``<path>:<line>``: absolute, relative to the workspace, or relative to ``.context``
       (for a ``.context`` file only): a ``.context`` store file, or a file of a Brain
       (the General Brain, ``Projects/<P>``) read through ``addressing.matches``.
 
-    Nothing outside those files is read. On a worker Hive the ``.context`` stores are
-    refused (``refused``), the Brains and the Library inside ``Knowledge/Library`` are
-    read, as ``find`` there does."""
+    Nothing outside those files and the chat database is read. On a worker Hive the
+    ``.context`` stores and past sessions are refused (``refused``), the Brains and the
+    Library inside ``Knowledge/Library`` are read, as ``find`` there does."""
     from core import addressing
     from core.project_agent import GENERAL_BRAIN
+    from core.session_reader import is_past_ref
     ref = (ref or "").strip()
+    if is_past_ref(ref):
+        return _past(ref, around, after)
     refused = worker_refusal("memory") or ""
     if _ID_RE.fullmatch(ref):
         found = [] if refused else get(ref)
@@ -436,14 +470,16 @@ def locate(ref: str) -> Got:
         if found:
             return Got(GENERAL_BRAIN, found)
         found = library_get(unit_id=ref)
-        return Got("library", found) if found else Got(refused=refused)
+        if found:
+            return Got("library", found)
+        return Got(refused=refused) if refused else _past(ref, around, after)
     lib = _LIB_RE.match(ref)
     if lib and (lib.group("heading") is not None or not _LOC_RE.match(ref)):
         found = library_get(source=lib.group("src"), heading=lib.group("heading"))
         return Got("library", found) if found else Got()
     m = _LOC_RE.match(ref)
     if not m:
-        return Got()
+        return _past(ref, around, after) if _PAST_ID_RE.fullmatch(ref) else Got()
     from core.project_registry import get_swarmws
     raw = Path(m.group("path")).expanduser()
     line = int(m.group("line"))
@@ -643,7 +679,8 @@ def store_map() -> str:
             line += " (find only)"
         rows.append(line)
     rows += ["Brains: cognition map --projects; one Brain: cognition map --project P.",
-             "One unit: cognition get <id>|<path>:<line>|<Library source>[#<heading>]: every ref "
+             "One unit: cognition get <id>|<path>:<line>|<Library source>[#<heading>]|msg:<id>|"
+             "session:<id>: every ref "
              "find prints, as printed; a project DDD's id needs --project P (its group says so). "
              "Cite what you use by its id."]
     return "\n".join(rows)
@@ -658,7 +695,7 @@ def render_hit(store: str, h, render_unit: Callable) -> str:
         ext = " (external)" if h.get("external") else ""
         return f"- `{h.get('id')}` · {library_location(h)}{ext}\n" + addressing.fence(h.get("text") or "")
     if store == "session":
-        return f"- session {str(h.get('session_id') or '')[:8]} · {h.get('date') or ''}\n" + \
+        return f"- `session:{h.get('session_id') or ''}` · {h.get('date') or ''}\n" + \
             addressing.fence(h.get("text") or "")
     if store == "code":
         callers = h.get("callers") or []

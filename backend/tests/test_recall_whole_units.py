@@ -217,19 +217,35 @@ def test_context_recall_free_form_section_is_ranked_by_whole_blocks():
     assert "Filler line" not in out
 
 
-def test_past_session_messages_whole_and_matched_kept_for_the_gate():
-    from types import SimpleNamespace
+def _past_messages(tmp_path, sessions: dict) -> "SessionRecall":
+    """A chat database holding ``{session id: [(role, text)]}``, all from 2026-10-27."""
+    import sqlite3
     from core.session_recall import SessionRecall
-    long = "pipeline worktree " + "isolation detail " * 100
-    sess = SimpleNamespace(session_id="abcdef123456", date="2026-10-27", key_messages=[
-        {"role": "assistant", "content": long},
-        {"role": "user", "content": "pipeline worktree short"}])
-    sr = SessionRecall.__new__(SessionRecall)
-    sr.search = lambda *a, **k: SimpleNamespace(sessions=[sess])
+    path = tmp_path / "data.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript("""
+            CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, content TEXT,
+                                   content_seg TEXT, created_at TEXT, sent INTEGER DEFAULT 1);
+            CREATE VIRTUAL TABLE messages_fts USING fts5(content_seg, content=messages, content_rowid=rowid);
+        """)
+        for sid, said in sessions.items():
+            conn.executemany("INSERT INTO messages VALUES (?, ?, ?, ?, ?, '2026-10-27T10:00:00', 1)",
+                             [(f"{sid}-{i}", sid, role, text, text) for i, (role, text) in enumerate(said)])
+        conn.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+    return SessionRecall(path)
+
+
+def test_past_session_messages_whole_and_matched_kept_for_the_gate(tmp_path):
+    long = ("pipeline worktree " + "isolation detail " * 100).strip()
+    sr = _past_messages(tmp_path, {"abcdef123456": [("assistant", long), ("user", "pipeline worktree short")]})
     [hit] = sr.recall_about_hits("pipeline worktree isolation", max_sessions=1, budget_chars=800)
-    assert long not in hit["text"] and "isolation detail isolation" not in hit["text"]
-    assert "- User: pipeline worktree short" not in hit["text"]       # ranks below the long one
-    assert "2 more matching messages in this session not shown" in hit["text"]
+    assert "isolation detail isolation" not in hit["text"]
+    # the long one ranks first: it is named (its one sentence is too long to stand here),
+    # and the short one below it does not take its place
+    lines = hit["text"].splitlines()
+    assert lines[1] == f"- msg:abcdef123456-0 · Assistant · 2026-10-27 10:00 · {len(long)} characters"
+    assert lines[2] == ("- msg:abcdef123456-1 · User · 2026-10-27 10:00 · 23 characters"
+                        " · says: pipeline worktree short")
     assert long in hit["matched"]
     assert recall_filter._hit_text("session", hit) == hit["matched"]
 
@@ -349,22 +365,17 @@ def test_notes_are_not_tscc_hits():
     assert len(flat) == len(kept) - 1 and all("not shown" not in h["text"] for h in flat)
 
 
-def test_a_session_hit_fits_its_share_of_the_session_budget():
-    from types import SimpleNamespace
-    from core.session_recall import SessionRecall
-    msgs = [{"role": "assistant", "content": f"pipeline worktree {i} " + "w " * (40 + 30 * i)}
-            for i in range(8)]
-    sessions = [SimpleNamespace(session_id=f"s{j}abcdefgh", date="2026-10-27", key_messages=msgs)
-                for j in range(3)]
-    sr = SessionRecall.__new__(SessionRecall)
+def test_a_session_hit_fits_its_share_of_the_session_budget(tmp_path):
+    msgs = [("assistant", f"pipeline worktree {i} " + "w " * (40 + 30 * i)) for i in range(8)]
+    sr = _past_messages(tmp_path, {f"s{j}abcdefgh": msgs for j in range(3)})
     for n in (1, 2, 3):
-        sr.search = lambda *a, n=n, **k: SimpleNamespace(sessions=sessions[:n])
-        hits = sr.recall_about_hits("pipeline worktree", max_sessions=3,
+        hits = sr.recall_about_hits("pipeline worktree", max_sessions=n,
                                     budget_chars=recall_filter.DOMAIN_CHAR_CAPS["session"],
                                     max_per_session=recall_filter.FOLLOWUP_CHAR_CAPS["session"])
+        assert len(hits) == n
         assert sum(len(h["text"]) for h in hits) <= recall_filter.DOMAIN_CHAR_CAPS["session"]
         assert all(len(h["text"]) <= recall_filter.FOLLOWUP_CHAR_CAPS["session"] for h in hits)
-        assert all("not shown" in h["text"] for h in hits)
+        assert all("- msg:" in h["text"] and h["more"] + len(h["messages"]) == 8 for h in hits)
 
 
 def test_a_note_over_several_untrusted_sources_is_labelled_neutrally():

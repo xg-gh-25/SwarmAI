@@ -272,7 +272,8 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
   store (the Brains, `Knowledge/`, MEMORY, EVOLUTION, TIMELINE, the context files, past
   sessions); `--project <name>` adds that project's DDD and code graph, `--in <store>` narrows
   it. Whole entries with `path:line` and an id; `cognition get <id>|<path>:<line> [--project
-  <name>]` reads one; `cognition map` lists every store, `cognition map --projects` every Brain
+  <name>]` reads one (a past message by its `msg:<id>`, a past session's user messages by
+  `session:<id>`); `cognition map` lists every store, `cognition map --projects` every Brain
   (the General Brain, `Knowledge/Library`, first). I never read TECH / IMPROVEMENT whole. There
   is no injected project list: the active project's DDD comes with `[DDD:<project>]`.
 
