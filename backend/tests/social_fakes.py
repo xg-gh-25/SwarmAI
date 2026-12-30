@@ -13,6 +13,8 @@ from types import MappingProxyType, SimpleNamespace
 
 import bot_plugins.social as plugin
 from bot_plugins.social import channels, checks, move, notes, posts, service, store as store_module
+# loaded here, not by the service when it is first asked: loaded under a ``Clock`` it kept that clock for every test after
+from bot_plugins.social import making as real_making
 from bot_plugins.social.notes import ChannelStore
 from bot_plugins.social.store import Social
 
@@ -183,9 +185,8 @@ class Making:
 
 
 def install_making(monkeypatch) -> Making:
-    from bot_plugins.social import making as real
     played = Making()
-    fake = SimpleNamespace(make=played.make, due=real.due)      # whether a day has a post is not played
+    fake = SimpleNamespace(make=played.make, due=real_making.due)      # whether a day has a post is not played
     monkeypatch.setitem(sys.modules, "bot_plugins.social.making", fake)
     monkeypatch.setattr(plugin, "making", fake, raising=False)
     return played
@@ -199,7 +200,7 @@ def let_pass(monkeypatch, problems=()) -> None:
 class Clock:
     def __init__(self, monkeypatch) -> None:
         self.set(9)
-        for module in (service, store_module, posts, notes):
+        for module in (service, store_module, posts, notes, real_making):
             monkeypatch.setattr(module, "now", lambda: self.at)
 
     def set(self, hour: int, minute: int = 0, day: int = 4) -> None:
