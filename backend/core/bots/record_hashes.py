@@ -4,8 +4,9 @@
 
 The records a wake reads and the person sets (``KINDS``):
 
-- a Bot's ``goal.jsonl``, ``accepted.json``, ``state.json`` (paused, resumed) and
-  ``watch.json`` (``core.bots.store``, in its protected store);
+- a Bot's ``goal.jsonl``, ``accepted.json``, ``state.json`` (paused, resumed),
+  ``watch.json`` and ``publish.json`` (whether a review Bot publishes its comments;
+  ``core.bots.store``, in its protected store);
 - the Bot's definition ``Bots/<id>/bot.yaml`` in the workspace, once the Bot has an
   acceptance (a draft's is not a running Bot's: the enable form checks it by its sha).
 
@@ -14,7 +15,9 @@ but is no record a wake reads: a change made elsewhere turns automatic replies o
 and stops no Bot.
 
 Rows of the ``policy`` and ``visibility`` kinds that earlier versions wrote are left in the
-table and never checked: no Bot reads those files any more (core.bots.actions).
+table and stop no Bot. ``policy.json`` is read for one value only, a review Bot's publish
+choice (``core.bots.store.publishes``), and counts only while it is the file its last row
+says (``standing``).
 
 They are written only by the caller-checked Bot routes and the product template's seed --
 all through ``core.bots.store`` (the definition
@@ -43,16 +46,17 @@ files as they are then); after that a missing row means the row could not be wri
 without it -- each waits for the person's confirm. A missing file is not a change for a
 record whose absence starts nothing or narrows what the Bot does (no goal: its default
 goal; no acceptance or definition: the Bot is not started; no watch list: nothing extra
-is told), but it is for ``state`` once a row says
+is told), but it is for ``state`` and ``publish`` once a row says
 it existed (a removed ``state.json`` would resume a paused Bot; every acceptance writes one
-when there is none, so an accepted Bot always has it). A file that cannot be read (its permissions, a disk error) makes the check
+when there is none, so an accepted Bot always has it. A removed ``publish.json`` is a
+choice taken away). A file that cannot be read (its permissions, a disk error) makes the check
 ``RecordsUnchecked`` -- the Bot does not wake that time and nothing says it was changed --
 until it has been unreadable for ``UNREADABLE_BOUND_S``: then it is reported as changed, so
 the person sees it in Needs You. When the database cannot be read, ``RecordsUnchecked`` is
 raised.
 
 Public: ``KINDS``, ``STORE_KINDS``, ``RecordsUnchecked``, ``WRITE_LOCK``,
-``record_path``, ``note``, ``standing``, ``changed``, ``confirm``, ``baseline``, ``baseline_v32``,
+``record_path``, ``note``, ``ever_noted``, ``standing``, ``changed``, ``confirm``, ``baseline``, ``baseline_v32``,
 ``WORDS``, ``UNREADABLE_BOUND_S``.
 """
 from __future__ import annotations
@@ -68,21 +72,24 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 #: the protected records (module docstring)
-KINDS = ("goal", "accepted", "state", "watch", "definition")
+KINDS = ("goal", "accepted", "state", "watch", "publish", "definition")
 #: a Bot's own records in its protected store (what a failed enable puts back)
-STORE_KINDS = ("goal", "accepted", "state", "watch")
+STORE_KINDS = ("goal", "accepted", "state", "watch", "publish")
 #: the kinds of schema v31 still checked (``baseline``); v32 added the others (``baseline_v32``)
 V31_KINDS = ("goal", "accepted")
 _FILES = {"goal": "goal.jsonl", "accepted": "accepted.json",
-          "state": "state.json", "watch": "watch.json",
+          "state": "state.json", "watch": "watch.json", "publish": "publish.json",
+          "policy": "policy.json",      # an older version's: ``standing`` only
           "auto_reply": "auto_reply.json"}
 #: a missing file of these kinds is a change once a row says it existed (a removed
-#: ``state.json`` would resume a paused Bot; every acceptance writes one, ``store.accept``)
-_MISSING_IS_CHANGE = frozenset({"state"})
+#: ``state.json`` would resume a paused Bot; every acceptance writes one, ``store.accept``;
+#: a removed ``publish.json`` is a choice taken away, ``store.publishes``)
+_MISSING_IS_CHANGE = frozenset({"state", "publish"})
 #: how the Bot page and Needs You name a record
 WORDS = {"goal": "its goal",
          "accepted": "what you accepted (SOP, inputs)",
          "state": "whether it is paused", "watch": "the people and projects it watches",
+         "publish": "whether it publishes its comments",
          "definition": "its definition (bot.yaml)"}
 #: how long a record file may be unreadable before it is reported as changed
 UNREADABLE_BOUND_S = 15 * 60
@@ -161,6 +168,20 @@ def _latest(conn: sqlite3.Connection, bot_id: str) -> dict[str, str]:
     return {str(k): str(s) for k, s in rows}
 
 
+def ever_noted(bot_id: str, kind: str) -> bool:
+    """Whether any row of *kind* was written, a confirmed removal's too; True when that cannot
+    be read."""
+    try:
+        conn = _connect()
+        try:
+            return kind in _latest(conn, bot_id)
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        logger.warning("bots: the rows of %s cannot be read (%s)", bot_id, type(exc).__name__)
+        return True
+
+
 def standing(bot_id: str, kind: str) -> str:
     """Whether the file of *kind* is what its latest row says: ``ours``, ``none`` (no file and no
     row), ``changed`` (another content, a removed file, a file with no row), or ``unchecked``
@@ -221,7 +242,7 @@ def changed(bot_id: str) -> list[str]:
             _UNREADABLE.pop(key, None)
             if sha is None:
                 if kind in _MISSING_IS_CHANGE and accepted and latest.get(kind):
-                    out.append(kind)    # removed from an accepted Bot, which always has it
+                    out.append(kind)    # removed from an accepted Bot
                 continue        # no such record: the Bot is not started anyway
             if sha != latest.get(kind):
                 out.append(kind)

@@ -1,7 +1,7 @@
 """The GitHub code-review source (design docs/design/2026-12-08-bots-review.md §3.1, §3.7, §4,
 §8) over a faked ``gh``: discovery and stability, the fetch layout, drafts as one pending
-review, no path to any review event (a pending review is the person's to submit), the
-public flag."""
+review, the pending-review exactness check before publishing, no path to any event but
+COMMENT, the public flag."""
 from __future__ import annotations
 
 import base64
@@ -356,6 +356,78 @@ async def test_post_drafts_refuses_a_file_the_pull_request_does_not_change(tmp_p
 # -- no APPROVE path ---------------------------------------------------------------------
 
 
+def _submit_route(world, seen):
+    def submit(body):
+        seen.append(body)
+        return {"id": 500, "state": "COMMENTED"}
+    return {("POST", f"repos/{REPO}/pulls/8/reviews/500/events"): submit}
+
+
+async def test_publish_submits_with_comment_only_when_the_pending_review_is_exactly_the_refs(tmp_path):
+    world = World()
+    seen = []
+    gh = world.fake(_submit_route(world, seen))
+    src = _source(gh, tmp_path)
+    refs = await src.post_drafts(_thread(), COMMENTS)
+    assert await src.publish_drafts(_thread(), refs) == "published"
+    assert seen == [{"event": "COMMENT", "body": "Summary: two findings.\n\n`src/x.py:40`: Not in the diff."}]
+
+
+async def test_publish_does_nothing_when_the_pending_review_holds_a_comment_the_bot_did_not_write(tmp_path):
+    world = World()
+    seen = []
+    src = _source(world.fake(_submit_route(world, seen)), tmp_path)
+    refs = await src.post_drafts(_thread(), COMMENTS)
+    world.review_comments[500].append({"id": 950, "path": "src/x.py", "line": 1})   # the person's own draft
+    result = await src.publish_drafts(_thread(), refs)
+    assert result.startswith("not done:") and seen == []
+    # one ref missing from what the Bot recorded: not done either
+    world.review_comments[500].pop()
+    result = await src.publish_drafts(_thread(), refs[:2])
+    assert result.startswith("not done:") and seen == []
+
+
+async def test_publish_reports_a_comment_added_after_the_check_and_an_unreadable_recheck(tmp_path):
+    world = World()
+    path = ("POST", f"repos/{REPO}/pulls/8/reviews/500/events")
+
+    def submit(_body):
+        world.review_comments[500].append({"id": 951, "path": "src/x.py", "line": 1})
+        return {"id": 500, "state": "COMMENTED"}
+    src = _source(world.fake({path: submit}), tmp_path)
+    refs = await src.post_drafts(_thread(), COMMENTS)
+    out = await src.publish_drafts(_thread(), refs)
+    assert out.startswith("unknown:") and "1 comment(s) the Bot did not write" in out
+
+    world.review_comments[500].pop()
+    real, reads = src._review_comments, []
+
+    async def second_read_fails(*a):
+        reads.append(a)
+        if len(reads) > 1:
+            raise SourceUnavailable("no answer")
+        return await real(*a)
+    src._review_comments = second_read_fails
+    world.reviews[0]["state"] = "PENDING"
+    out = await src.publish_drafts(_thread(), refs)
+    assert out.startswith("unknown:") and "could not be read again" in out
+
+
+async def test_publish_does_nothing_when_the_persons_pending_review_is_another_one(tmp_path):
+    world = World()
+    seen = []
+    src = _source(world.fake(_submit_route(world, seen)), tmp_path)
+    world.reviews = [{"id": 501, "state": "PENDING", "user": dict(ME), "body": ""},
+                     {"id": 500, "state": "PENDING", "user": {"login": "someone", "id": 7}, "body": ""}]
+    world.review_comments[500] = [{"id": 900}]
+    result = await src.publish_drafts(_thread(), ["review:500/comment:900"])
+    assert result == "not done: your pending review on this pull request is not the one the Bot wrote"
+    assert seen == []
+
+
+# -- no APPROVE path ---------------------------------------------------------------------
+
+
 async def test_no_code_path_sends_an_event_other_than_comment(tmp_path):
     gh = FakeGh([("POST", "repos/", {"id": 1, "state": "APPROVED"})])
     src = _source(gh, tmp_path)
@@ -364,11 +436,21 @@ async def test_no_code_path_sends_an_event_other_than_comment(tmp_path):
         with src._gate.allow_writes("review_create"), pytest.raises(ValueError):
             await src._api("review_create", f"repos/{REPO}/pulls/8/reviews", method="POST",
                            body={"commit_id": SHA1, "event": event}, write=True)
-    # submitting a pending review is no write this source has
-    assert "review_submit" not in src.WRITE_TOOLS
+    # a pending review is submitted only inside publish_drafts, as COMMENT, and only that one
+    path = f"repos/{REPO}/pulls/8/reviews/500/events"
     with pytest.raises(ReadToolRefused):
-        await src._api("review_submit", f"repos/{REPO}/pulls/8/reviews/500/events", method="POST",
-                       body={"event": "COMMENT"}, write=True)
+        await src._api("review_submit", path, method="POST", body={"event": "COMMENT"}, write=True)
+    with src._gate.allow_writes("review_submit"):
+        with pytest.raises(ValueError):
+            await src._api("review_submit", path, method="POST", body={"event": "COMMENT"}, write=True)
+        token = gh_review._SUBMIT_SCOPE.set(path)
+        try:
+            for where, event in ((path, "APPROVE"), (path, "REQUEST_CHANGES"), (path, None),
+                                 (path.replace("500", "501"), "COMMENT"), (path.replace("/8/", "/9/"), "COMMENT")):
+                with pytest.raises(ValueError):
+                    await src._api("review_submit", where, method="POST", body={"event": event}, write=True)
+        finally:
+            gh_review._SUBMIT_SCOPE.reset(token)
     assert gh.calls == []
     # GraphQL is never a write (addPullRequestReview / submitPullRequestReview could approve)
     with pytest.raises(ValueError):

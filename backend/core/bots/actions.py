@@ -8,7 +8,10 @@ approved there, so it is left for the person, as in any unattended session. For 
 is the actions that reach outside as the person (§3.1 item 5, ``OUTWARD``): sending a reply
 (``send_reply``: the draft waits for the person to send it in the app; an automatic reply is
 sent by a program after its own checks, ``core.inbox.auto_reply``, never by a Bot's session), publishing a
-review's drafted comments (``publish_review``: the drafts stay unpublished for the person)
+review's drafted comments (``publish_review``: the drafts stay unpublished for the person,
+unless the person chose, for this Bot, that its comments are published once its review is
+done: ``facts["publish"]``, read by the executor from the protected store,
+``core.bots.store.publishes``; that one yes/no is the person's approval given beforehand)
 and resolving comments on the change (``resolve_review``: kept for the person). Every other
 action runs: drafting a reply or a review's comments (drafts only the person sees),
 closing an aware item, the person's own message, tracking an item, and the proposals
@@ -46,7 +49,8 @@ REVIEW_ACTIONS = frozenset({"draft_review", "publish_review", "resolve_review"})
 #: actions that act on one thread of the facts
 THREAD_ACTIONS = frozenset({"draft_reply", "close_aware_item", "send_reply", "track_item",
                             *REVIEW_ACTIONS})
-#: the actions that reach outside as the person: left for the person (module docstring)
+#: the actions that reach outside as the person: left for the person (module docstring;
+#: ``publish_review`` runs only with the person's own choice for the Bot)
 OUTWARD = frozenset({"send_reply", "publish_review", "resolve_review"})
 #: the escalation kind each proposal records (``ledger`` ``escalation.asks``); an SOP
 #: proposal of an older ledger says ``policy-change-request``
@@ -81,6 +85,8 @@ def decide(action: Any, facts: Any) -> Decision:
         if (name in REVIEW_ACTIONS) != (fact.get("work") == "review"):
             return Decision(REFUSE, "a review action acts only on a change under review, "
                                     "and nothing else acts on one")
+    if name == "publish_review" and facts.get("publish") is True:
+        return Decision(ALLOW, "you chose that this Bot publishes its comments")
     if name in OUTWARD:
         return Decision(HOLD, _HELD[name])
     if name in PROPOSALS:

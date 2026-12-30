@@ -45,6 +45,12 @@ Per Bot (``<bots>/<id>/``):
 - ``watch.json``    ``{"people": [...], "projects": [...], "at"}`` — the people (ids or
   names) and projects (Brain ids) the person wants to hear about (design §8.2 D), set on
   the Bot page;
+- ``publish.json``  ``{"publish": bool, "at"}`` — a review Bot's one choice: publish its
+  comments once a review is done, or keep them as drafts for the person (``publishes``,
+  ``set_publish``; ``PUT /{id}/publish``). While none was ever made here the answer is the person's own
+  choice under an older version, when there is one: ``policy.json``'s
+  ``act.publish_review: auto``, as that version recorded it (its hash row,
+  ``record_hashes.standing``); else drafts;
 - ``proposals/<id>.json`` an SOP change the Bot proposed (written by the executor),
   shown whole on the Bot page until the person accepts it; accepting names the hash of the
   text shown, and the SOP is written by a rename, never through a link;
@@ -52,11 +58,11 @@ Per Bot (``<bots>/<id>/``):
 
 A Bot has no permission settings of its own (core.bots.actions): a ``policy.json`` in a
 Bot's folder and a ``brain_visibility.json`` here, written by earlier versions, are left as
-they are and never read.
+they are and never read, but for that one value of ``policy.json`` (``publish.json`` above).
 
 Files are replaced whole (temp file + rename), so a reader never sees half of one.
-Each write of ``goal.jsonl``, ``accepted.json``, ``state.json`` and
-``watch.json`` here also records the file's sha256
+Each write of ``goal.jsonl``, ``accepted.json``, ``state.json``, ``watch.json`` and
+``publish.json`` here also records the file's sha256
 (``core.bots.record_hashes.note``, under its ``WRITE_LOCK``), and so does every acceptance
 and input change for the Bot's ``bot.yaml`` (through ``core.bots.definition_io``): a wake
 that finds any other content does not run until the person confirms it on the Bots page
@@ -65,7 +71,7 @@ that finds any other content does not run until the person confirms it on the Bo
 Public: ``bots_root``, ``bot_store_dir``, ``has_records``, ``get_goal``,
 ``set_goal``, ``check_goal``, ``GoalError``, ``get_accepted``, ``accept``, ``add_input``,
 ``remove_input``, ``AcceptError``,
-``get_watch``, ``set_watch``, ``WatchError``,
+``get_watch``, ``set_watch``, ``WatchError``, ``publishes``, ``set_publish``,
 ``is_paused``, ``set_paused``, ``resumed_at``, ``add_proposal``, ``list_proposals``
 (each with the ``sha`` of its text).
 """
@@ -151,7 +157,8 @@ def _write_json(path: Path, value: Any) -> None:
 
 #: the files of a Bot's protected store, any of which makes the Bot the person's (an
 #: older version's ``policy.json`` too: core.bots.templates)
-_RECORD_FILES = ("policy.json", "goal.jsonl", "accepted.json", "state.json", "watch.json")
+_RECORD_FILES = ("policy.json", "goal.jsonl", "accepted.json", "state.json", "watch.json",
+                 "publish.json")
 
 
 def has_records(bot_id: str) -> bool:
@@ -564,6 +571,45 @@ def set_watch(bot_id: str, raw: Any) -> dict:
         _write_json(bot_store_dir(bot_id) / "watch.json", {**out, "at": _now()})
         record_hashes.note(bot_id, "watch")
     return out
+
+
+# ── publishing a review's comments ───────────────────────────────────────────
+
+def publishes(bot_id: str) -> bool:
+    """Whether the person chose that this review Bot publishes its comments once a review is
+    done (module docstring, ``publish.json``). False (drafts) for anything that cannot be
+    read as that choice. Blocking."""
+    try:
+        data = json.loads((bot_store_dir(bot_id) / "publish.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return _published_before(bot_id)
+    except (OSError, ValueError):
+        logger.warning("bots store: the publish choice of %s is unreadable: drafts only", bot_id)
+        return False
+    return isinstance(data, dict) and data.get("publish") is True
+
+
+def _published_before(bot_id: str) -> bool:
+    """The choice the person made under an older version: its ``policy.json`` says
+    ``act.publish_review: auto`` and is the file that version recorded (a copy written or
+    edited around it is nobody's choice), and they made none since (a removed
+    ``publish.json`` never brings this one back). Nothing else of the file is read."""
+    from core.bots import record_hashes
+    if record_hashes.ever_noted(bot_id, "publish"):
+        return False
+    value = _read_json(bot_store_dir(bot_id) / "policy.json")
+    for key in ("policy", "act", "publish_review"):
+        value = value.get(key) if isinstance(value, dict) else None
+    return value == "auto" and record_hashes.standing(bot_id, "policy") == "ours"
+
+
+def set_publish(bot_id: str, publish: bool) -> bool:
+    """The person's choice (``publishes``), written whole. Called by its route only."""
+    from core.bots import record_hashes
+    with record_hashes.WRITE_LOCK:
+        _write_json(bot_store_dir(bot_id) / "publish.json", {"publish": publish is True, "at": _now()})
+        record_hashes.note(bot_id, "publish")
+    return publish is True
 
 
 # ── paused ───────────────────────────────────────────────────────────────────

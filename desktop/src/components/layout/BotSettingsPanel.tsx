@@ -9,7 +9,9 @@
  *    goal, its date and 修改, which opens the box.
  * 2. 运行 — the status and why it is not working, Pause / Resume (when it
  *    could run); a review Bot's published comments folded under it (what stops it).
- * 3. 它审什么 — a review Bot's packages (folded) and its bar (ReviewBarLine).
+ * 3. 它审什么 — a review Bot's packages (folded), whether it publishes its comments once a
+ *    review is done or leaves them as drafts (the one place this is chosen), and its bar
+ *    (ReviewBarLine).
  * 4. 它看什么 — the accepted inputs (each removable after a confirmation, never the last,
  *    never the Inbox Bot's Inbox), inputs named but not accepted, inputs it can add, when it
  *    wakes, and the people and projects it watches (each added or removed in place).
@@ -24,6 +26,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { botsService, type BotCard, type BotDetail } from '../../services/bots';
 import { fmtTs } from './overlayShell';
+import { Switch } from '../look';
 import { SectionLabel } from '../overlay';
 import { PublishedComments, ReviewBarLine, isReviewBot } from './BotsReview';
 import { statusReason, type T } from './botsText';
@@ -260,6 +263,13 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
             <ul className="columns-2 gap-6 font-mono text-small @max-[640px]:columns-1" data-testid="bot-scope-list">
               {scope.map((p) => <li key={p}>{p}</li>)}
             </ul>
+          )}
+          {bot.publish !== undefined && (
+            <span className="flex items-center gap-2 text-body">
+              <Switch on={bot.publish} disabled={busy} aria-label={t('ui.BotSettings.publishOn')} data-testid="bot-publish-toggle"
+                onClick={() => { void run(() => botsService.setPublish(bot.id, !bot.publish)); }} />
+              <span data-testid="bot-publish-state">{t(bot.publish ? 'ui.BotSettings.publishOn' : 'ui.BotSettings.publishOff')}</span>
+            </span>
           )}
           {bot.review && <ReviewBarLine bar={bot.review} t={t} />}
         </Row>

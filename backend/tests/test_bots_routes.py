@@ -27,6 +27,7 @@ def client(tmp_path, monkeypatch):
 CHANGES = [
     ("put", f"/api/bots/{BOT}/goal", {"said": "Nobody who needs my reply is missed."}),
     ("put", f"/api/bots/{BOT}/watch", {"people": ["Sam"], "projects": []}),
+    ("put", f"/api/bots/{BOT}/publish", {"publish": True}),
     ("post", f"/api/bots/{BOT}/accept", {}),
     ("post", f"/api/bots/{BOT}/pause", None),
     ("post", f"/api/bots/{BOT}/resume", None),

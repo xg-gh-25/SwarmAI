@@ -21,7 +21,12 @@ order. Each thread:
    the change's title, and the other changes of the same source sharing a package with it
    that this Bot reviewed in the last 7 days or that this wake reviews (``other_changes``:
    id, title, what; fenced too), so a duplicate can be named. The person's own facts never
-   enter it.
+   enter it. A review whose comments will be published (5.) goes out unread, and the
+   change's author writes part of what the session reads: it gets no more of the person's
+   knowledge than the change's readers are about, only the Brains that bind one of the
+   change's packages (``method.brains_binding``), none at all for a change anyone can
+   read (``BotThread.public``), and no ticket: the author picks those by the title, and one
+   may be a ticket only the person can read.
 4. **The REVIEW block** (``parse_review``), checked here, every check deterministic
    (§3.3): a block naming another change or revision is void as a whole; a finding on a
    file the change does not touch, or with a line that is not a positive whole number, is
@@ -54,10 +59,18 @@ order. Each thread:
    writes the review-level comment and the comments as drafts on exactly this revision
    (``post_drafts``), and the refs it returns are recorded at once (a ``review`` record,
    ``stage: drafted``), so a review run again after a crash never drafts twice: it reuses
-   those refs. ``publish_review`` is held: publishing posts in the person's name, which no
-   unattended session does, so the drafts stay unpublished for the person to publish (an
-   older record may say a Bot published them, or tried: ``stage: publishing``). Nothing
-   anywhere approves a change. Every comment ends with a signature line naming the Bot.
+   those refs. ``publish_review`` is held, the drafts staying for the person to publish,
+   unless the person chose that this Bot publishes them (``store.publishes``, a yes/no only
+   they can set). Then (``_publish``) the choice must have been on when the review began
+   (kept with the drafts, ``publish_on``: drafts an older version or a Bot without the choice
+   wrote are never published) and is read again right before, with the paused state and the
+   protected records (``_still_publishable``), in the one backend that runs the Bots; the
+   source's ``publish_drafts`` publishes only when the person's own unpublished comments on
+   that revision are exactly those refs. It is tried once: the attempt is recorded before the
+   call (``stage: publishing``), and whatever comes of it (published, refused, an error, a
+   crash) it is never tried again; what was not published stays a draft and the person is
+   told why. A change merged meanwhile gets its comments too. Nothing anywhere approves a
+   change. Every comment ends with a signature line naming the Bot.
 6. **The record**: one ``review`` ledger record (``stage: done``) per thread with
    ``outcome`` ``done`` / ``failed``, holding what the source says of the change
    (``source_facts``: ``title``, ``author``, ``created_at``, ``packages`` and the thread's
@@ -684,6 +697,19 @@ def settled_refs(folder: Path, refs: list[str]) -> list[str]:
     return [r for r in refs if r not in rows or rows[r].get("fixed") is True]
 
 
+def _without_tickets(folder: Path) -> None:
+    """Take the fetched tickets out of *folder* before a session reads it (module docstring,
+    3.). Raises ReviewFailed when they are still there."""
+    root = folder / TICKETS_DIR
+    try:
+        if root.is_symlink():
+            root.unlink()
+        elif root.exists():
+            shutil.rmtree(root)
+    except OSError as exc:
+        raise ReviewFailed(f"the tickets could not be taken out of the review ({type(exc).__name__})") from None
+
+
 def _tickets(folder: Path) -> dict[str, str]:
     """``{ticket id: text}`` of every plain file under ``tickets/`` the input wrote (links
     never followed). Raises ReviewFailed when one cannot be read: a ticket that cannot be
@@ -1175,13 +1201,14 @@ def _message(*, bot_name: str, goal: str, sop: str, method_text: str, thread: Bo
 async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted: dict,
                    catalog: dict, folder: Path,
                    own_refs: Optional[list[str]] = None,
-                   others: Optional[list[dict]] = None) -> tuple[Any, dict, list[dict], list[dict], list[str]]:
+                   others: Optional[list[dict]] = None, publish_on: bool = False) -> tuple[Any, dict, list[dict], list[dict], list[str]]:
     """Fetch into *folder*, run the review session; returns ``(run, context, files, own,
     settled)``, *own* the Bot's open comments shown to it (``own_comments`` of *own_refs*),
     *settled* those of *own_refs* already fixed or gone there (``settled_refs``). Raises
     ReviewFailed."""
     from core import executors, unattended
     from core.bots.definition import bot_dir
+    from core.bots.method import brains_binding
     from core.bots.research import _read_brain, recall
     from core.project_agent_session import brain_dir
     from core.inbox.sources.common import ItemUnreadable
@@ -1191,12 +1218,19 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
         raise ReviewFailed(f"the change cannot be read: {exc}", unreadable=True) from None
     except Exception as exc:  # noqa: BLE001 — recorded; this change is tried again
         raise ReviewFailed(f"the change could not be fetched ({type(exc).__name__})") from None
+    if publish_on:
+        await executors.run_in("bots", _without_tickets, folder)
     files = await executors.run_in("bots", _inventory, folder)
     description = await executors.run_in("bots", _description, folder)
     own = await executors.run_in("bots", own_comments, folder, list(own_refs or ())) if own_refs else []
     settled = await executors.run_in("bots", settled_refs, folder, list(own_refs or ())) if own_refs else []
-    # every Brain of the workspace: a Bot reads what its session can read
+    # every Brain of the workspace: a Bot reads what its session can read. Unless nobody
+    # reads its comments before they go out (module docstring, 3.)
     brains = tuple(sorted(catalog))
+    if publish_on:
+        binding = set() if thread.public else set(await executors.run_in(
+            "bots", brains_binding, ctx.workspace, (thread.ref or {}).get("packages")))
+        brains = tuple(b for b in brains if b in binding)
     units, calls = await executors.run_in("bots", recall, brains, [thread])
     roots = [str(folder)]
     brain_roots: dict[str, str] = {}
@@ -1387,14 +1421,19 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
                earlier: list[dict], catalog: dict,
                records: Optional[list[dict]] = None, others: Optional[list[dict]] = None) -> dict:
     from core import executors
-    from core.bots.actions import ALLOW, HOLD, decide
+    from core.bots import store
+    from core.bots.actions import ALLOW, decide
     # the records so far, shared by the wake's threads: what this one writes is appended, so
     # a later thread of the same change sees what it drafted and tried to resolve
     records = records if records is not None else []
     bar = _bar(ctx)
     follow_up = is_follow_up(thread)
     facts = ctx.decision_facts()
-    prior = next((r for r in reversed(earlier) if r.get("refs")), None)
+    # the record that holds the drafts: a publish attempt names their refs too, not the rest
+    prior = next((r for r in reversed(earlier) if r.get("refs") and r.get("stage") != "publishing"), None)
+    # the person's choice as the review begins, or as it was when these drafts were written
+    publish_on = prior.get("publish_on") is True if prior is not None \
+        else await executors.run_in("bots", store.publishes, ctx.bot_id)
     prefixes = [str((thread.ref or {}).get("url") or "")]
     outcome: Optional[ReviewOutcome] = None
     context: dict = {}
@@ -1430,7 +1469,7 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
             run, context, files, shown, settled = await _session(
                 ctx=ctx, thread=thread, adapter=adapter, goal=goal, accepted=accepted,
                 catalog=catalog, folder=folder,
-                own_refs=open_refs(records, change_key(thread)), others=others)
+                own_refs=open_refs(records, change_key(thread)), others=others, publish_on=publish_on)
             # the tickets read before the folder goes: no comment may quote one (§3.3)
             tickets = await executors.run_in("bots", _tickets, folder)
             # off the event loop: its checks are plain CPU work over model-written text
@@ -1481,17 +1520,14 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
                                   findings=n_comments, for_you=told,
                                   resolve=plan, replies_seen=replies_seen,
                                   top_ref=refs[0] if refs else None, comments=written, **noted,
-                                  first_seen=first_seen, wake=ctx.wake_id)
+                                  publish_on=publish_on, first_seen=first_seen, wake=ctx.wake_id)
                 draft["result"] = f"{len(refs)} draft(s)"
     # publishing (§3.5)
     publish = {"verdict": "", "reason": "", "result": ""}
     reason = ""
     if refs:
-        # held: the drafts stay unpublished for the person (module docstring, 5.)
-        decision = decide({"action": "publish_review", "thread": thread.id}, facts)
-        publish.update(verdict=decision.verdict, reason=decision.reason)
-        reason = "drafts only: you publish them" if decision.verdict == HOLD \
-            else f"drafts only: {decision.reason}"
+        tried = any(r.get("stage") == "publishing" for r in earlier)
+        publish, reason = await _publish(ctx, thread, adapter, refs, facts=facts, on=publish_on, tried=tried)
     elif silent:
         reason = SILENT_REASON
     elif follow_up:
@@ -1500,6 +1536,7 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
         reason = f"nothing written: {draft['reason']}"
     elif not refs and prior is None:
         reason = "nothing written: the input returned no drafts"
+    published, unclear = publish["result"] == PUBLISHED, publish["result"].startswith(UNKNOWN)
     # the Bot's own comments it judged fixed or answered (module docstring)
     resolved = _resolve(thread, plan, facts=facts, records=records)
     if follow_up:
@@ -1512,27 +1549,97 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
         actions.append({"action": "resolve_review", "verdict": "", "reason": "",
                         "result": f"{len(resolved)} kept for you"})
     _note(records, await _final(ctx, thread, outcome="done", reason=reason[:300], refs=refs, view=view,
-                 findings=n_comments, for_you=told, published=False, actions=actions,
+                 findings=n_comments, for_you=told, published=published, actions=actions,
                  publish=publish["result"] or None, files=files, context=context,
                  dropped=(outcome.dropped if outcome else {}), first_seen=first_seen,
                  drafted_at=datetime.now(timezone.utc).isoformat() if refs else None,
                  resolved=resolved, replies_seen=replies_seen, own_open=len(shown), settled=settled,
                  top_ref=refs[0] if refs else None,
                  follow=_follow_n(thread) or None, **noted,
-                 comments=[{**c, "published": False} for c in written]))
+                 comments=[{**c, "published": bool(published and c.get("ref"))} for c in written]))
     held = sum(1 for r in resolved if r["result"].startswith("kept for you"))
-    # the person hears of a review that waits for them: drafts to publish, findings only for
-    # them, resolving kept for them
+    # the person hears of what a review wrote on the change (published, drafts to publish, or
+    # a publish whose outcome is not known), of findings only for them, and of resolving kept
+    # for them
     if refs or told or held:
         ctx.review_told.append({"thread": thread.id, "author": (thread.facts or {}).get("author") or "",
                                 "change": (thread.ref or {}).get("change"),
                                 "revision": _revision(thread), "comments": n_comments,
-                                "for_you": len(told), "published": False,
+                                "for_you": len(told), "published": published,
+                                "unclear": unclear,
+                                # why comments they chose to have published stayed drafts
+                                "not_sent": (publish["result"].removeprefix("not done: ") or publish["reason"])
+                                if refs and publish_on and not published and not unclear else "",
                                 "drafted": bool(refs), "why": reason,
                                 "resolve_held": held})
-    return _row(thread, outcome="done", view=view, findings=n_comments, published=False,
+    return _row(thread, outcome="done", view=view, findings=n_comments, published=published,
                 reason=reason[:300], for_you=len(told), refs=len(refs), resolved=0,
-                follow=_follow_n(thread) or None)
+                follow=_follow_n(thread) or None, **({"unclear": True} if unclear else {}))
+
+
+#: what a source's ``publish_drafts`` answers when the comments went out
+PUBLISHED = "published"
+#: how its answer begins when nobody can say whether they did
+UNKNOWN = "unknown"
+
+
+async def _publish(ctx, thread: BotThread, adapter: Any, refs: list[str], *, facts: dict,
+                   on: bool, tried: bool) -> tuple[dict, str]:
+    """Publish the drafts *refs* when the person chose so, at most once (module docstring, 5.).
+    *on*: their choice when the drafts were written; *tried*: an attempt is on record. Returns
+    ``({"verdict", "reason", "result"}, why they are drafts or "")``."""
+    from core.bots.actions import ALLOW, HOLD, decide
+    if tried:
+        # the Bot stopped after the attempt was recorded: they may be out or not
+        return ({"verdict": HOLD, "reason": "publishing was tried before", "result": f"{UNKNOWN}: tried before"},
+                "publishing was tried once, its outcome is not known and it is never tried again: "
+                "look at the change")
+    decision = await _still_publishable(ctx, thread, facts) if on else \
+        decide({"action": "publish_review", "thread": thread.id}, facts)
+    row = {"verdict": decision.verdict, "reason": decision.reason, "result": ""}
+    if decision.verdict != ALLOW:
+        return row, "drafts only: you publish them" if not on else f"drafts only: {decision.reason}"
+    # the attempt before the call: whatever happens from here, it is never tried again
+    await ctx.arecord("review", stage="publishing", thread=thread.id, key=change_key(thread),
+                      revision=_revision(thread), refs=refs, wake=ctx.wake_id)
+    try:
+        row["result"] = str(await adapter.publish_drafts(thread, list(refs)))[:300]
+    except Exception as exc:  # noqa: BLE001 — it may have gone out: never tried again
+        logger.warning("bots review: %s publishing on %s failed", ctx.bot_id, thread.id, exc_info=True)
+        row["result"] = f"{UNKNOWN}: {type(exc).__name__}"
+    if row["result"] == PUBLISHED:
+        return row, ""
+    if row["result"].startswith(UNKNOWN):
+        return row, f"its outcome is not known, look at the change ({row['result']})"
+    return row, f"drafts only: {row['result']}"
+
+
+async def _still_publishable(ctx, thread: BotThread, facts: dict) -> Any:
+    """``publish_review`` decided with the protected records as they are now: a choice taken
+    back, a Bot paused or a record changed outside the Bots page while it reviewed is not
+    published, nor is anything in a backend that does not run the Bots (a second one, another
+    machine's)."""
+    from core import executors
+    from core.bots import record_hashes, store, triggers
+    from core.bots.actions import HOLD, Decision, decide
+    if not triggers.running_here():
+        return Decision(HOLD, "comments are published only where your Bots run")
+
+    def read() -> tuple[bool, bool, list[str]]:
+        # the values before their hashes, as a wake reads them (``runner._load``)
+        return store.publishes(ctx.bot_id), store.is_paused(ctx.bot_id), record_hashes.changed(ctx.bot_id)
+    try:
+        chosen, paused, changed = await executors.run_in("bots", read)
+    except Exception:  # noqa: BLE001 — cannot tell (RecordsUnchecked too): not published
+        logger.warning("bots review: the choice of %s is unreadable before publishing", ctx.bot_id, exc_info=True)
+        return Decision(HOLD, "your choice could not be read again")
+    if changed:
+        return Decision(HOLD, "its records were changed outside the Bots page while it reviewed")
+    if paused:
+        return Decision(HOLD, "the Bot was paused while it reviewed")
+    if not chosen:
+        return Decision(HOLD, "you turned publishing off while it reviewed")
+    return decide({"action": "publish_review", "thread": thread.id}, {**facts, "publish": True})
 
 
 async def _folder(ctx, thread: BotThread) -> Path:
@@ -1613,8 +1720,8 @@ def measures(records: list[dict], states: dict[str, bool], now: datetime,
 async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict:
     """``measures`` for *bot_id* from its ledger, the comment states read from each
     source (the ``fixed`` of its ``comment_details``, optional; a source that cannot say,
-    or keeps no state for a comment, gives none). The Bot leaves its comments as drafts and
-    the person publishes them, so whether one is published is the source's to say
+    or keeps no state for a comment, gives none). A draft is often published later by the
+    person, so whether one is published is the source's to say
     (``published``), never the record's: a draft is not counted. A source whose login
     expired is not asked again. Which changes merged since is what the Work page's stored
     reads saw (``review_live``); what this read says is published is stored there too, for

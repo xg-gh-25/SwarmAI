@@ -298,7 +298,9 @@ implementations in `security_hooks.py`). By category:
    options carry), and a product entry only for the server SwarmAI started under that
    name. A Bot has no permission settings
    of its own: it is a session nobody watches, so what it would send or publish as the person is
-   left as a draft for them (`core/bots/actions.py`). Everything else a Bash command does on
+   left as a draft for them (`core/bots/actions.py`). The one exception is the person's own
+   yes/no per review Bot, to publish its comments once a review is done (`core/bots/store.publishes`,
+   `PUT /api/bots/{id}/publish`, the person only; safeguards in `core/bots/review.py`). Everything else a Bash command does on
    this machine is decided without asking (design §3.2): allowed, saved first and allowed, or
    refused with what to do instead. Every agent CLI spawn (`core/exec_shims.agent_env`:
    `PromptBuilder.build_options`, each SessionUnit spawn, the job executor's

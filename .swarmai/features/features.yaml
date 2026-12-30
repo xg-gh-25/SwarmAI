@@ -691,6 +691,17 @@ features:
       - desktop/src/components/bots/reviewGroups.ts
       - .swarmai/features/fixtures/review_bot/
     spec: specs/bots-review-work-page-t6vn.spec.ts
+  - id: bots-review-sends-comments-n6xj
+    title: A review Bot sends its comments to the author when the person turns it on
+    reach: Click Bots in the left nav, then the review Bot, then the gear; under What it reviews use the switch
+    expect: It starts at only writing drafts; turned on, it says the comments go to the author once a review is done, and says so again when the page is opened again
+    target: app
+    owns:
+      - backend/core/bots/store.py
+      - backend/routers/bots.py
+      - desktop/src/components/layout/BotSettingsPanel.tsx
+      - .swarmai/features/fixtures/review_bot/
+    spec: specs/bots-review-sends-comments-n6xj.spec.ts
   - id: bots-inbox-follows-q3zd
     title: What was already answered is out of the way, and groups are only told about
     reach: Click Bots in the left nav, then Inbox; look at Groups lately; open "You already answered", then an entry, and press Still open; press Seen on a group

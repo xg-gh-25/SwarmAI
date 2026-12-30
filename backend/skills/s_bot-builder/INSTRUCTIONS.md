@@ -35,7 +35,7 @@ it cannot be built").
   passes the bar) and `stable_after_s` (0-1800, default 600: how long a new revision stays
   unchanged before it is reviewed; smaller suits packages that merge within minutes). None
   of them is looser than the default: they only make the Bot quieter or earlier. After the
-  Bot's comments are published (by the person) it follows the change until it is merged,
+  Bot's comments are published it follows the change until it is merged,
   abandoned or approved: each later revision's review sees its own open comments, and an
   author's reply under one wakes a follow-up that tells the person when one looks fixed.
   The `REVIEW` block has three optional fields that are kept only in the Bot's record,
@@ -53,10 +53,15 @@ it cannot be built").
   `notify_self` (a direct message to the person), `track_item`, `close_item`, asking the
   person (`escalate`) and proposing a new SOP, and for a review Bot writing its comments as
   drafts on the change, which only the person sees. A Bot is a SwarmAI session nobody
-  watches and follows the system's own rules, with no settings of its own: what reaches
-  outside as the person waits for them. Its replies are prepared for the person to send in
-  the app, its review comments stay drafts for the person to publish, and comments that
-  look fixed are named for the person to resolve. No Bot approves a change.
+  watches and follows the system's own rules: what reaches outside as the person waits for
+  them. Its replies are prepared for the person to send in the app, and comments that look
+  fixed are named for the person to resolve. A review Bot's comments stay drafts for the
+  person to publish, unless they turn on "Sends its comments to the author once a review is
+  done" in its settings, once it is enabled: then each review's comments are published as
+  the person, once, and only when they have no other draft on that revision, and such a
+  review reads only the Brains that bind the change's packages (none for a public
+  repository) and no ticket. That switch is
+  theirs; `bot.yaml` has no key for it. No Bot approves a change.
 - **Reads beyond its inputs**: the Brains a thread names (research picks them), and the
   person's own facts the input gives (the Inbox: whether the person wrote to that
   participant lately). A review reads the Brains, never personal facts; the packages it
@@ -89,7 +94,8 @@ back as if they were theirs.
    will not wake on it until then.
 3. **When it wakes.** New input, a time of day, or both.
 4. **What it does.** The actions it needs, from the list above; say that anything it would
-   send or publish waits for them.
+   send or publish waits for them (a review Bot's comments can be sent to the author by
+   itself, a switch in its settings).
 5. **How to tell it does well.** One or two of its inputs' own measures, when they bring
    any. The weekly report lists the ones the person picks first.
 6. **How it works.** Write the SOP from the answers (what it looks at on each wake, what
@@ -164,6 +170,7 @@ yourself):
 Then say, in one or two sentences, what they will check there: the goal and the SOP,
 and that the Bot does nothing until they press Enable.
 
-Whether the internal review source also reviews the person's own changes is set in the
-review Bot's settings (the gear on its page). Enabling a Bot and accepting its SOP or method stay on the
+Whether the internal review source also reviews the person's own changes, and whether the
+Bot sends its comments to the author by itself, are set in the review Bot's settings (the
+gear on its page). Enabling a Bot and accepting its SOP or method stay on the
 Bots page: the person reads the whole text there.

@@ -5,7 +5,7 @@
  * goal, acceptance, the SOP as it is now with its hash, status, what is open in its ledger,
  * open loops and its watch list), its wakes by page, its weekly report, and a review Bot's published
  * comments and its reviewed changes (the person's own read, sent with the caller key).
- * Changes (goal, the watch list, accept with the hash shown, declining a proposed SOP,
+ * Changes (goal, the watch list, whether a review Bot publishes its comments, accept with the hash shown, declining a proposed SOP,
  * adding or removing an input, closing what the Bot asked, an open loop or something it
  * keeps track of, pause/resume) are the person's: the backend checks
  * that the caller is this desktop app (its caller key), not a process SwarmAI started.
@@ -91,6 +91,8 @@ export interface ReviewRow {
   view: string;
   findings: number;
   published: boolean;
+  /** a publish was tried and nobody can say whether the comments went out */
+  unclear?: boolean;
   reason: string;
 }
 
@@ -365,6 +367,9 @@ export interface BotDetail extends BotCard {
   review_scope?: string[];
   /** a review Bot only: its review bar (bot.yaml `review`) */
   review?: ReviewBar;
+  /** an enabled Bot that reads code reviews only: the person's choice, its comments published
+   *  once a review is done (true) or left as drafts for them */
+  publish?: boolean;
   /** a wake of late reviewed a change (also once its review input was taken away) */
   reviewed?: boolean;
   definition: {
@@ -384,7 +389,7 @@ export interface BotDetail extends BotCard {
   offers?: string[];
   paused: boolean;
   /** The protected records changed outside the Bots page (backend core/bots/record_hashes.KINDS). */
-  records_changed?: Array<'goal' | 'accepted' | 'state' | 'watch' | 'definition'>;
+  records_changed?: Array<'goal' | 'accepted' | 'state' | 'watch' | 'publish' | 'definition'>;
   /** The accepted SOP whole, only when the acceptance is one of those records. */
   accepted_sop?: string | null;
   /** bot.yaml whole, only when the definition is one of those records. */
@@ -449,6 +454,9 @@ export const botsService = {
   },
   async setWatch(id: string, watch: WatchList): Promise<void> {
     await api.put(`/bots/${enc(id)}/watch`, watch);
+  },
+  async setPublish(id: string, publish: boolean): Promise<void> {
+    await api.put(`/bots/${enc(id)}/publish`, { publish });
   },
   /** Accept what the page showed: the SOP by the hash of ``current`` (``sop_sha``), or a
    *  proposed SOP by the hash of its text. The backend refuses (409) when it is not what was

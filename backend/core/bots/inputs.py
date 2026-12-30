@@ -87,7 +87,10 @@ says which. A review input's thread is one revision of one change
 url}``, ``facts = {author, status, files, source, created_at}``, ``created_at`` the change's
 creation time as an ISO time when the source gives it, and ``title`` the change's title) and its adapter has, besides
 ``pending``: ``fetch(thread, into)``, ``post_drafts(thread, comments)`` (a list of
-``ReviewComment``: unpublished drafts only the person sees), ``POLL_EVERY_S`` and
+``ReviewComment``: unpublished drafts only the person sees), ``publish_drafts(thread,
+refs)`` -> ``"published"``, ``"not done: <why>"`` or ``"unknown: <why>"`` (publishes only when
+the person's own unpublished comments on that revision are exactly *refs*; called only by
+the executor and only when the person chose it, ``core.bots.review``), ``POLL_EVERY_S`` and
 optionally ``comment_details(thread, refs, text=True)`` -> ``{ref: {"fixed": bool | None,
 "published": bool | None, "content": str, "location": str | None,
 "replies": [{"author", "text"}]}}`` (each of the
@@ -546,6 +549,9 @@ class ReviewSources:
 
     async def post_drafts(self, thread: BotThread, comments: list[ReviewComment]) -> list[str]:
         return [str(r) for r in await self._source(thread).post_drafts(thread, comments)]
+
+    async def publish_drafts(self, thread: BotThread, refs: list[str]) -> str:
+        return str(await self._source(thread).publish_drafts(thread, refs))
 
     async def followups(self, bot_id: str, follow: dict) -> tuple[list[BotThread], dict[str, dict]]:
         """Each source's follow-up threads and stops for the changes in *follow* (keys

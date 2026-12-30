@@ -21,7 +21,10 @@ card also says how many things wait for the person (``attention_count``),
 reply threads, read once for the whole list (design 2026-12-01-bots-entry-closeout §5.3).
 
 Changes, one route each: ``PUT /{id}/goal``, ``PUT /{id}/watch`` (the
-people and projects the person wants to hear about), ``POST /{id}/accept``
+people and projects the person wants to hear about), ``PUT /{id}/publish`` (whether a review
+Bot publishes its comments once a review is done or leaves them as drafts,
+``core.bots.store.publishes``; 409 for a draft or a Bot that reviews nothing),
+``POST /{id}/accept``
 (the SOP whose hash the page showed, or a proposed SOP whose text hash the page showed; a
 body without it is refused with 422, another text with 409), ``POST /{id}/escalations/{escalation}/close`` (the person answered what the Bot
 asked), ``POST /{id}/loops/{item}/close`` (the person closed an open loop, design §8.2 C),
@@ -46,8 +49,8 @@ agent CLI, job or script SwarmAI started can change a Bot, and a route that reco
 decided passes the caller's label (``person``) to the executor. What they write is the
 protected store (``core.bots.store``), which no session can write either. Each save of the
 crux options is logged, and so is its refusal, so a save that never arrived can be told
-from one that was refused. A Bot has no permission settings (core.bots.actions): there is
-no route for any.
+from one that was refused. A Bot has no other permission setting (core.bots.actions): there
+is no route for any.
 
 One route is a chat session's, not the person's: ``POST /{id}/draft`` (the skill
 ``s_bot-builder`` asks for the draft of the Bot it wrote in the workspace,
@@ -65,7 +68,7 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from core import caller_identity
 
@@ -92,6 +95,10 @@ class AcceptIn(BaseModel):
 class WatchIn(BaseModel):
     people: list[str] = Field(default_factory=list, max_length=50)
     projects: list[str] = Field(default_factory=list, max_length=50)
+
+
+class PublishIn(BaseModel):
+    publish: StrictBool
 
 
 class CloseIn(BaseModel):
@@ -394,13 +401,18 @@ def _method_view(defn, accepted: dict) -> Optional[dict]:
 
 def _review_view(defn, accepted: dict) -> dict:
     """``method``, ``review_scope`` and ``review`` (its bar, bot.yaml ``review``) of a Bot
-    that reviews (it names a method or reads ``code_review``); nothing for any other Bot."""
+    that reviews (it names a method or reads ``code_review``), and for an enabled one that
+    reads ``code_review`` ``publish`` (the person's choice, ``store.publishes``); nothing for
+    any other Bot."""
+    from core.bots import drafts, store
     from core.bots.inputs import CODE_REVIEW
     if not defn.method and CODE_REVIEW not in defn.inputs:
         return {}
     return {"method": _method_view(defn, accepted),
             "review_scope": list(accepted.get("review_scope") or []),
-            "review": defn.review.to_dict()}
+            "review": defn.review.to_dict(),
+            **({"publish": store.publishes(defn.id)}
+               if CODE_REVIEW in defn.inputs and not drafts.is_draft(_workspace(), defn.id) else {})}
 
 
 def _detail(bot_id: str, ready: frozenset = frozenset(),
@@ -756,6 +768,30 @@ async def put_watch(bot_id: str, body: WatchIn, request: Request) -> dict:
     except store.WatchError as exc:
         raise HTTPException(status_code=422, detail={"code": "invalid_watch", "message": str(exc)})
     return {"watch": watch}
+
+
+def _set_publish(bot_id: str, publish: bool) -> Optional[bool]:
+    """Record the choice; None for a Bot it means nothing for (a draft, or one that reviews
+    nothing). Blocking."""
+    from core.bots import drafts, store
+    from core.bots.definition import load_bot
+    from core.bots.inputs import CODE_REVIEW
+    ws = _workspace()
+    if drafts.is_draft(ws, bot_id) or CODE_REVIEW not in load_bot(ws, bot_id).inputs:
+        return None
+    return store.set_publish(bot_id, publish)
+
+
+@router.put("/{bot_id}/publish")
+async def put_publish(bot_id: str, body: PublishIn, request: Request) -> dict:
+    _the_person(request, "choosing whether a Bot publishes its review comments")
+    await _nav(_bot_or_404, bot_id)
+    chosen = await _nav(_set_publish, bot_id, body.publish)
+    if chosen is None:
+        raise HTTPException(status_code=409, detail={"code": "not_a_review_bot",
+                                                     "message": "this Bot reviews no changes"})
+    logger.info("bots: %s %s its review comments from now on", bot_id, "publishes" if chosen else "drafts")
+    return {"publish": chosen}
 
 
 class _NotShown(Exception):

@@ -12,7 +12,8 @@ runner, executor checks, actions and ledger, and a fake review session:
 4. a REVIEW block naming another change or revision is void; a finding on a file the change
    does not touch is dropped; links and images pointing elsewhere are taken out;
 5. under confidence 7 nothing is written as a comment; nothing approves;
-6. ``publish_review`` is held: the drafts stay for the person, nothing publishes;
+6. ``publish_review`` is held: the drafts stay for the person, nothing publishes (a Bot the
+   person chose to let publish: tests/test_bots_review_publish.py);
 8. one revision is drafted once, deduplicated by the refs in the ledger, after a crash too;
    a new revision is reviewed again;
 9. only a failed change is tried again;
@@ -123,7 +124,7 @@ class FakeReview:
         self.posted.append((thread.id, list(comments)))
         return refs
 
-    async def publish_drafts(self, thread, refs):   # drafts only: nothing may ever call it
+    async def publish_drafts(self, thread, refs):   # drafts only: nothing here may call it
         self.published.append((thread.id, list(refs)))
         return "published"
 

@@ -10,7 +10,7 @@
   wake's ``{"kind": "review", ...}`` rows): ``reviewed`` the revisions of changes reviewed
   to the end (``outcome: done``); of the comments the Bot wrote in the window (the refs of its ``review``
   records), ``published`` the published ones and ``kept`` the drafts left on the change
-  for the person to publish. The person publishes them later, so which is which is what the
+  for the person to publish. The person may publish them later, so which is which is what the
   review system said at the last look, a wake's or the background round's, stored by
   ``core.bots.review_live``: opening the report reads no source, and a comment not looked up
   yet, or that the source does not tell of, is in neither;

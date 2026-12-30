@@ -24,6 +24,7 @@
   "findings_other": "{{count}} 条发现",
   "noFindings": "没有发现",
   "published": "已发布",
+  "unclear": "可能已发布：{{reason}}",
   "drafted": "只写了草稿：{{reason}}",
   "draftedNoReason": "只写了草稿",
   "publishedTitle": "以你的名义发布的评论",

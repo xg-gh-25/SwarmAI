@@ -27,11 +27,14 @@ What is tested:
   ``importance: 1`` for blocking ones, its argument names read from ``tools/list``),
   returns refs in order, refuses a line outside the changed files before any call, and
   on a failure after a write or with no clear answer raises ``DraftsPartlyWritten``;
+- ``publish_drafts`` publishes only when the person's own unpublished comments are
+  exactly the refs (one that does not say whether it is published refuses), returns
+  ``unknown`` on an unclear outcome or when a draft the Bot did not write went out too;
 - ``comment_details`` maps refs to fixed, content, location and the replies under them
   (``parentRef``, oldest first, each text capped);
 - the MCP client: one server for concurrent first calls, closed by ``set_alias``'s probe
   and when ``install`` replaces an adapter;
-- the call allowlist: anything else (``publish-comments`` too) raises ``CallRefused``
+- the call allowlist: anything else (``publish-comments`` outside ``publish_drafts`` too) raises ``CallRefused``
   before any I/O;
 - the auth mapping: an expired login is ``SourceAuthError(fix="run mwinit -f")``;
 - identity and host: the alias and the review host come from the options only, and
@@ -141,6 +144,8 @@ class FakeServer:
         self.tickets: dict[str, dict] = {}
         self.auth_expired = False
         self.post_errors: dict[int, Exception] = {}
+        self.publish_error: Exception | None = None
+        self.before_publish = None
         self.posts = 0
         self.next_post = 10
         self.tools = [
@@ -218,7 +223,7 @@ class FakeServer:
             if tid in self.tickets:
                 return wrap(self.tickets[tid])
             raise McpToolError(f"task {tid} not found")
-        if name in ("CRAddComment", "CodeReviewWriteActions"):
+        if name in ("CRAddComment", "CodeReviewWriteActions") and args.get("action") != "publish-comments":
             cr = args.get("crId") or args.get("cr")
             self.posts += 1
             if self.posts in self.post_errors:
@@ -232,6 +237,15 @@ class FakeServer:
                 "createdAt": NOW})
             return wrap({"message": f"Draft comment created on {cr} revision {args['revision']}",
                          "revision": args["revision"], "ref": ref, "post": self.next_post})
+        if name == "CodeReviewWriteActions" and args["action"] == "publish-comments":
+            if self.publish_error:
+                raise self.publish_error
+            if self.before_publish:
+                self.before_publish()
+            for c in self.comments.get((args["cr"], args["revision"]), []):
+                if c["author"] == ALIAS:
+                    c["published"] = True
+            return wrap({"content": {"status": "success", "data": {"published": True}}})
         raise AssertionError(f"unexpected call {name} {args}")
 
 
@@ -705,8 +719,109 @@ async def test_create_comment_is_refused_with_a_location_or_half_a_file_target(s
                 await source._call("CodeReviewWriteActions", {**base, **extra})
 
 
-# -- comments -----------------------------------------------------------------
+# -- publish ------------------------------------------------------------------
 
+def _publishes(server):
+    return [a for n, a in server.calls if n == "CodeReviewWriteActions" and a.get("action") == "publish-comments"]
+
+
+async def test_publish_drafts_when_own_drafts_are_exactly_the_refs(source, server):
+    server.comments[("CR-100000001", 2)] = [_comment("r2p1"), _comment("r2p2"),
+                                            _comment("r2p3", author="someone"), _comment("r2p4", published=True)]
+    assert await source.publish_drafts(thread_for(), ["r2p2", "r2p1"]) == "published"
+    assert _publishes(server) == [{"action": "publish-comments", "cr": "CR-100000001", "revision": 2}]
+
+
+async def test_publish_drafts_refuses_an_extra_own_draft(source, server):
+    server.comments[("CR-100000001", 2)] = [_comment("r2p1"), _comment("r2p2"), _comment("r2p9")]
+    out = await source.publish_drafts(thread_for(), ["r2p1", "r2p2"])
+    assert out.startswith("not done:") and "r2p9" in out
+    assert _publishes(server) == []
+
+
+async def test_publish_drafts_refuses_a_missing_own_draft(source, server):
+    server.comments[("CR-100000001", 2)] = [_comment("r2p1"), _comment("r2p2", published=True)]
+    out = await source.publish_drafts(thread_for(), ["r2p1", "r2p2"])
+    assert out.startswith("not done:") and "r2p2" in out
+    assert _publishes(server) == []
+
+
+async def test_publish_drafts_unclear_outcome_is_unknown(source, server):
+    from core.mcp_stdio_client import McpTimeout
+    server.comments[("CR-100000001", 2)] = [_comment("r2p1")]
+    server.publish_error = McpTimeout("no answer")
+    out = await source.publish_drafts(thread_for(), ["r2p1"])
+    assert out.startswith("unknown:")
+    assert len(_publishes(server)) == 1
+
+
+async def test_publish_refuses_when_a_comment_does_not_say_whether_published(source, server):
+    c = _comment("r2p1")
+    del c["published"]
+    server.comments[("CR-100000001", 2)] = [c]
+    out = await source.publish_drafts(thread_for(), ["r2p1"])
+    assert out.startswith("not done:")
+    assert _publishes(server) == []
+
+
+async def test_publish_refuses_when_another_own_comment_does_not_say_whether_published(source, server):
+    mine = _comment("r2p9")
+    mine["published"] = None
+    server.comments[("CR-100000001", 2)] = [_comment("r2p1"), mine]
+    out = await source.publish_drafts(thread_for(), ["r2p1"])
+    assert out.startswith("not done:") and _publishes(server) == []
+
+
+async def test_publish_reports_a_draft_written_after_the_check(source, server):
+    server.comments[("CR-100000001", 2)] = [_comment("r2p1")]
+    server.before_publish = lambda: server.comments[("CR-100000001", 2)].append(_comment("r2p8"))
+    out = await source.publish_drafts(thread_for(), ["r2p1"])
+    assert out.startswith("unknown:") and "r2p8" in out
+
+
+async def test_publish_reports_a_bot_draft_still_unpublished(source, server):
+    server.comments[("CR-100000001", 2)] = [_comment("r2p1"), _comment("r2p2")]
+
+    def keep_one():
+        for c in server.comments[("CR-100000001", 2)]:
+            if c["ref"] == "r2p2":
+                c["author"] = "held"
+    server.before_publish = keep_one
+    out = await source.publish_drafts(thread_for(), ["r2p1", "r2p2"])
+    assert out.startswith("unknown:") and "still unpublished: r2p2" in out
+
+
+async def test_publish_without_a_reread_is_unknown(source, server, monkeypatch):
+    server.comments[("CR-100000001", 2)] = [_comment("r2p1")]
+    real = server.call_tool
+    published = []
+
+    async def fail_after_publish(name, args, *, timeout=None):
+        if published and name == "CodeReviewReadActions":
+            raise McpToolError("service unavailable")
+        if args.get("action") == "publish-comments":
+            published.append(1)
+        return await real(name, args, timeout=timeout)
+    monkeypatch.setattr(server, "call_tool", fail_after_publish)
+    out = await source.publish_drafts(thread_for(), ["r2p1"])
+    assert out.startswith("unknown:") and "could not be read again" in out
+
+
+async def test_publish_is_refused_outside_publish_drafts_and_on_another_revision(source, server):
+    call = {"action": "publish-comments", "cr": "CR-100000001", "revision": 2}
+    with pytest.raises(CallRefused):
+        source._check("CodeReviewWriteActions", call)
+    with source._scope(crux._WRITE_SCOPE, ("CR-100000001", 2, "draft")), pytest.raises(CallRefused):
+        source._check("CodeReviewWriteActions", call)
+    with source._scope(crux._WRITE_SCOPE, ("CR-100000001", 2, "publish")):
+        source._check("CodeReviewWriteActions", call)
+        for other in ({**call, "revision": 3}, {**call, "cr": "CR-100000002"}, {**call, "extra": 1},
+                      {**call, "action": "resolve-comment"}):
+            with pytest.raises(CallRefused):
+                source._check("CodeReviewWriteActions", other)
+
+
+# -- comments -----------------------------------------------------------------
 def _comment(ref, author=ALIAS, published=False, rev=2):
     return {"ref": ref, "revision": rev, "post": 1, "author": author, "content": "c", "location": "TOP",
             "importance": 0, "published": published, "fixed": False, "createdAt": NOW}

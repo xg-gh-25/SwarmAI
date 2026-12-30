@@ -47,7 +47,8 @@ keeps its rows, and rows that cannot be deleted stay behind files that are gone,
 later enable still runs (``_held`` looks only at files that are not what their rows say).
 Then ``draft.json`` goes: it is a Bot like any other. A Bot
 has no permission settings to enable (core.bots.actions): what it sends or publishes is
-left for the person.
+left for the person (whether a review Bot publishes its comments is chosen in its settings
+once it is enabled).
 
 Public: ``DRAFT_FILE``, ``CHAT``, ``GOAL_FROM``, ``DraftError``,
 ``templates_root``, ``list_templates``, ``add_from_template``, ``make_chat_draft``,

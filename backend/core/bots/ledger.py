@@ -60,8 +60,8 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   ``policy-change-request`` with no ``proposal``: the Bot policy it asked to change is gone);
 - ``review`` — one revision of one change a review Bot took up (core/bots/review):
   ``{thread, key, revision, stage}`` with ``stage`` ``drafted`` (the refs of the drafts just
-  written, before anything else), ``publishing`` (an older version's, written right before
-  its one publish attempt) and ``done`` (``outcome`` ``done`` | ``failed``, ``reason``, ``refs``, ``view``,
+  written, before anything else), ``publishing`` (written right before its one publish
+  attempt, when the person chose that the Bot publishes) and ``done`` (``outcome`` ``done`` | ``failed``, ``reason``, ``refs``, ``view``,
   ``findings``, ``for_you``, ``published``, ``publish``, ``actions``, ``files`` (name and
   sha256 of each file fetched, never its text), ``context``, ``source``, ``change``,
   ``url``, ``status``, ``pending_at``, ``first_seen``, ``drafted_at``, the source's

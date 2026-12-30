@@ -91,6 +91,7 @@
   "sopUnreadable": "这个文件读不出来。",
   "record_state": "它是否暂停",
   "record_watch": "你关注的人和项目",
+  "record_publish": "它是否把评审评论发给作者",
   "record_definition": "它的定义（bot.yaml：Source、何时醒、在哪跑、周报）",
   "changedDefinition": "现在的 bot.yaml",
   "reportWeekPicker": "周",

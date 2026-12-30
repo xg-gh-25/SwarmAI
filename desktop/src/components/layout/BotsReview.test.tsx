@@ -19,6 +19,8 @@
  *     read again when the page shows a later wake; a Bot that never published shows none;
  *     one whose input was taken away still shows what it published; a read that fails says
  *     so with a retry;
+ *   - 它审什么 has the one switch that says whether it publishes its comments; it shows the
+ *     choice in words and saves the other one; a Bot the backend gives no choice shows none;
  *   - a method without a hash or a row without a view shows no empty label.
  */
 process.env.TZ = 'UTC';
@@ -38,6 +40,7 @@ const svc = vi.hoisted(() => ({
   detail: vi.fn<(id: string) => Promise<BotDetail>>(),
   draft: vi.fn<(id: string) => Promise<DraftView>>(),
   enable: vi.fn(),
+  setPublish: vi.fn<(id: string, publish: boolean) => Promise<void>>(),
   publishedComments: vi.fn<(id: string) => Promise<PublishedComment[]>>(),
   wakes: vi.fn<(id: string, before?: string) => Promise<WakePage>>(),
   report: vi.fn<(id: string) => Promise<BotReport>>(),
@@ -225,6 +228,46 @@ describe('a review Bot page', () => {
     fireEvent.click(await screen.findByTestId('bot-gear-runs'));
     await screen.findByTestId('bot-wakes');
     expect(screen.getByTestId('bot-review-view-alice/tools#42@3').textContent).toBe('');
+  });
+
+  it('a publish nobody can say the outcome of is neither published nor a draft', async () => {
+    const rows = HISTORY.wakes[1].actions!.map((a) => ({ ...a, published: false, unclear: true, reason: 'its outcome is not known' }));
+    svc.wakes.mockResolvedValue({ wakes: [{ ...HISTORY.wakes[1], actions: rows }], more: false });
+    svc.list.mockResolvedValue([reviewCard]);
+    svc.detail.mockResolvedValue(PAGE);
+    svc.publishedComments.mockResolvedValue([]);
+    renderBots('settings');
+    fireEvent.click(await screen.findByTestId('bot-gear-runs'));
+    await screen.findByTestId('bot-wakes');
+    expect(screen.getByTestId('bot-review-state-alice/tools#42@3').textContent).toBe('May be published: its outcome is not known');
+  });
+
+  it.each([
+    [false, 'Only writes drafts; you publish them'],
+    [true, 'Sends its comments to the author once a review is done'],
+  ])('one switch says whether it publishes (%s) and saves the other choice', async (publish, words) => {
+    svc.list.mockResolvedValue([reviewCard]);
+    svc.detail.mockResolvedValue({ ...PAGE, publish });
+    svc.publishedComments.mockResolvedValue([]);
+    svc.setPublish.mockResolvedValue(undefined);
+    renderBots('settings');
+    const row = await screen.findByTestId('bot-settings-review');
+    const toggle = within(row).getByTestId('bot-publish-toggle');
+    expect(toggle.getAttribute('aria-checked')).toBe(String(publish));
+    expect(within(row).getByTestId('bot-publish-state').textContent).toBe(words);
+    svc.detail.mockResolvedValue({ ...PAGE, publish: !publish });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(svc.setPublish).toHaveBeenCalledWith('cr-review', !publish));
+    await waitFor(() => expect(screen.getByTestId('bot-publish-toggle').getAttribute('aria-checked')).toBe(String(!publish)));
+  });
+
+  it('shows no switch where the backend gives no choice', async () => {
+    svc.list.mockResolvedValue([reviewCard]);
+    svc.detail.mockResolvedValue(PAGE);
+    svc.publishedComments.mockResolvedValue([]);
+    renderBots('settings');
+    await screen.findByTestId('bot-settings-review');
+    expect(screen.queryByTestId('bot-publish-toggle')).toBeNull();
   });
 
   it('lists what it published in your name beside Pause, newest first', async () => {

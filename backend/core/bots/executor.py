@@ -9,7 +9,8 @@ of the action and the reader's facts) and then:
 - ``hold``: runs nothing; the action is recorded as prepared for the person. These are the
   actions that reach outside as the person (``actions.OUTWARD``: ``send_reply``, whose
   draft the person sends in the app, and a review's publish and resolve): a Bot's session
-  is unattended, so nobody can approve them there;
+  is unattended, so nobody can approve them there (a review's publish runs when the person
+  chose it for that Bot beforehand);
 - ``refuse``: runs nothing; recorded with the reason (not an action, or a thread the Bot
   was not shown).
 
@@ -59,7 +60,7 @@ person's direct message (``core.bots.dm``: fields and a link; the recipient from
 needs the person today, design §8.2 A), then the open-loop reminders due
 (``WakeContext.reminders``: who, what, due, the action and a link), then the reviews
 that wait for the person (``WakeContext.review_told``: the change, how many comments were
-drafted for them to publish, the findings only for them, the comments that look fixed for
+published or drafted for them to publish and why, the findings only for them, the comments that look fixed for
 them to resolve, or that its review failed its last try and is not tried again; numbers and ids, never a comment's
 text), then each thread
 to know: the ones ``notify_self`` named and the ones the person watches (``WakeContext.watched``, §8.2 D). A thread is told
@@ -133,7 +134,7 @@ class WakeContext:
     #: the escalations open when the wake began (one already asked is not asked again)
     open_escalations: list[dict] = field(default_factory=list)
     #: the reviews the wake's message tells (``core.bots.review``): each ``{thread,
-    #: author, change, revision, comments, for_you, published, why}``, numbers and ids only
+    #: author, change, revision, comments, for_you, published, unclear, not_sent, why}``, numbers and ids only
     review_told: list[dict] = field(default_factory=list)
 
     def record(self, kind: str, **fields: Any) -> dict:
@@ -259,14 +260,15 @@ def _weekly_dm_items(ctx: WakeContext, weekly: dict) -> list:
 
 def _review_dm_items(ctx: WakeContext, reviews: list[dict]) -> list:
     """The message's lines for the reviews it tells (``core.bots.review``): the change, how
-    many comments were drafted for you to publish, how many findings only you hear about,
+    many comments were published or drafted for you to publish, how many findings only you hear about,
     the comments that look fixed for you to resolve, and why; numbers and ids, never a comment's text (the person reads
     those in the review system, and the findings for them on the Bot page)."""
     from core.bots.dm import DMItem, open_link
     from core.ui_language import text
     items = []
     for r in reviews:
-        state = "given_up" if r.get("given_up") else "drafted" if r.get("drafted") else "none"
+        state = "given_up" if r.get("given_up") else "published" if r.get("published") else \
+            "unclear" if r.get("unclear") else "drafted" if r.get("drafted") else "none"
         what = text(_REVIEW_EN, _REVIEW_ZH, state,
                     change=_dm_text(r.get("change")), rev=r.get("revision"),
                     n=int(r.get("given_up") or r.get("comments") or 0))
@@ -274,26 +276,35 @@ def _review_dm_items(ctx: WakeContext, reviews: list[dict]) -> list:
             what += text(_REVIEW_EN, _REVIEW_ZH, "for_you", n=int(r["for_you"]))
         if r.get("resolve_held"):
             what += text(_REVIEW_EN, _REVIEW_ZH, "resolve_held", n=int(r["resolve_held"]))
-        if r.get("why"):
+        action = text(_REVIEW_EN, _REVIEW_ZH, "action")
+        if r.get("not_sent"):       # a field of its own: the message cuts each one short (core.bots.dm)
+            action = text(_REVIEW_EN, _REVIEW_ZH, "not_sent", why=_dm_text(str(r["not_sent"])[:200]))
+        elif r.get("why"):
             what += " · " + _dm_text(str(r["why"])[:200])
         items.append(DMItem(who=_dm_text(r.get("author")) or "", what=what, due="",
-                            action=text(_REVIEW_EN, _REVIEW_ZH, "action"),
+                            action=action,
                             link=open_link(ctx.bot_id, str(r.get("thread")))))
     return items
 
 
 _REVIEW_EN = {"drafted": "review of {change} rev {rev}: {n} comment(s) drafted for you to publish",
+              "published": "review of {change} rev {rev}: {n} comment(s) published",
+              "unclear": "review of {change} rev {rev}: {n} comment(s) written, published or not is unclear",
               "none": "review of {change} rev {rev}: no comment written",
               "given_up": "review of {change} rev {rev}: failed {n} times, not tried again "
                           "until you resume the Bot",
               "for_you": "; {n} finding(s) for you only (lower confidence)",
               "resolve_held": "; {n} of its own comment(s) look fixed: resolve them yourself",
+              "not_sent": "not sent: {why}",
               "action": "look at it in the review system and on the Bot page"}
 _REVIEW_ZH = {"drafted": "{change} 第 {rev} 版的评审：写好 {n} 条草稿评论，等你发布",
+              "published": "{change} 第 {rev} 版的评审：已发布 {n} 条评论",
+              "unclear": "{change} 第 {rev} 版的评审：写好 {n} 条评论，发没发出去不清楚",
               "none": "{change} 第 {rev} 版的评审：没写评论",
               "given_up": "{change} 第 {rev} 版的评审：失败 {n} 次，恢复 Bot 之前不再重试",
               "for_you": "；另有 {n} 条只给你看（置信度较低）",
               "resolve_held": "；它自己的 {n} 条评论看来已解决，请你去标为已解决",
+              "not_sent": "没发出去：{why}",
               "action": "在评审系统和 Bot 页上看"}
 
 

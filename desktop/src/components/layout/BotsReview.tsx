@@ -11,8 +11,8 @@
  *   and how long a new revision waits. In the enable form and on the Bot's page; never
  *   marked looser (it only makes the Bot quieter or earlier).
  * - `ReviewRows`: under a wake, one row per change it reviewed: the change's link, the Bot's
- *   view (the model's, said as the Bot's), the findings count, and published or only drafted
- *   with the reason.
+ *   view (the model's, said as the Bot's), the findings count, and published, only drafted
+ *   with the reason, or a publish nobody can say the outcome of.
  * - `PublishedComments`: in 设置 beside Pause, every comment it published in the person's
  *   name in the last 30 days, newest first (GET /bots/{id}/published-comments); shown only
  *   when it has published.
@@ -125,6 +125,7 @@ export function ReviewRows({ wake, rows, t }: { wake: string; rows: ReviewRow[];
       {rows.map((r, i) => {
         const id = `${r.change}@${r.revision}`;
         const state = r.published ? t('ui.BotsReview.published')
+          : r.unclear ? t('ui.BotsReview.unclear', { reason: r.reason })
           : r.reason ? t('ui.BotsReview.drafted', { reason: r.reason }) : t('ui.BotsReview.draftedNoReason');
         return (
           // the key: a change name is unique per source, not across two sources; the order is the wake's

@@ -2,7 +2,8 @@
 §3.1, "Bot 不另设权限"; core/bots/actions.py).
 
 The one behaviour that remains is the unattended session's: what reaches outside as the
-person (sending a reply, publishing or resolving review comments) is left for the person;
+person (sending a reply, publishing or resolving review comments) is left for the person
+(publishing review comments unless they chose it for that Bot: tests/test_bots_review_publish.py);
 everything else a Bot does itself, with no policy stored. Old stored policies, Brain
 visibility marks, record hashes and reply-class proposals load harmlessly and stay as
 they are. No route, CLI command, hook, setting or screen of the removed layer is left.
@@ -168,6 +169,13 @@ def test_invalid_actions_are_refused():
     assert actions.decide({"action": "draft_review", "thread": "cr"}, facts).verdict == actions.ALLOW
     for name in ("publish_review", "resolve_review"):
         assert actions.decide({"action": name, "thread": "cr"}, facts).verdict == actions.HOLD
+    # the person's own choice lets the comments out, and nothing else
+    chosen = {**facts, "publish": True}
+    assert actions.decide({"action": "publish_review", "thread": "cr"}, chosen).verdict == actions.ALLOW
+    assert actions.decide({"action": "publish_review", "thread": "t1"}, chosen).verdict == actions.REFUSE
+    assert actions.decide({"action": "publish_review", "thread": "cr"}, {**facts, "publish": "auto"}).verdict == actions.HOLD
+    assert actions.decide({"action": "resolve_review", "thread": "cr"}, chosen).verdict == actions.HOLD
+    assert actions.decide({"action": "send_reply", "thread": "t1"}, chosen).verdict == actions.HOLD
     assert actions.decide({"action": "send_reply", "thread": "t1"}, facts).verdict == actions.HOLD
     assert actions.decide({"action": "close_item", "args": {"item": "x"}}, facts).verdict == actions.ALLOW
     assert actions.OUTWARD == {"send_reply", "publish_review", "resolve_review"}
@@ -330,10 +338,10 @@ def test_review_drafts_and_leaves_publishing_and_resolving_to_the_person(tmp_pat
     assert src.calls == []
 
 
-def test_no_review_source_can_publish_or_resolve():
+def test_no_review_source_can_resolve_or_publish_on_its_own():
     from core.bots import inputs
     from core.bots.review_sources import crux, github
-    for name in ("publish_drafts", "resolve_comments", "own_drafts", "can_resolve"):
+    for name in ("resolve_comments", "can_resolve"):
         assert not hasattr(inputs.ReviewSources, name), name
         assert not hasattr(crux.CruxReviewSource, name), name
         assert not hasattr(github.GitHubReviewSource, name), name
@@ -341,7 +349,6 @@ def test_no_review_source_can_publish_or_resolve():
     for action in ("publish-comments", "resolve-comment"):
         with pytest.raises(crux.CallRefused):
             src._check("CodeReviewWriteActions", {"action": action, "cr": "CR-1", "revision": 2})
-    assert "review_submit" not in github.GitHubReviewSource.WRITE_TOOLS
 
 
 def test_crux_own_changes_still_saved():

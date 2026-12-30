@@ -20,6 +20,8 @@
   "how": "它怎么做",
   "howHint": "你接受过的做法",
   "fullText": "查看全文",
+  "publishOn": "审完直接把评论发给作者",
+  "publishOff": "只写草稿，由你发布",
   "publishedFold": "以你的名义发布的评论",
   "goalDefault": "你还没写：它按默认目标工作——“{{goal}}”。写下你自己的目标就会替换它。"
 }

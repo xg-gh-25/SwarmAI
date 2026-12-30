@@ -72,7 +72,7 @@ The model itself, in 27 moving slides: [Autonomous Factory](#autonomous-factory-
 
 **Also in the app:**
 
-- **Bots** work on what comes in by themselves: your Slack and mail inbox, code reviews, GitHub, watched feeds and scheduled jobs. A publishing Bot writes a post a day from your own material, for you to publish (Xiaohongshu first). They draft; a reply goes out when you send it, unless you turned automatic replies on.
+- **Bots** work on what comes in by themselves: your Slack and mail inbox, code reviews, GitHub, watched feeds and scheduled jobs. A publishing Bot writes a post a day from your own material, for you to publish (Xiaohongshu first). They draft; a reply or a review comment goes out when you send it, unless you turned that on.
 - **Outputs** keeps everything SwarmAI made, by day, with pictures and the way back to the chat that made it.
 - **Computer use and voice** (macOS): SwarmAI can operate your Mac's own apps, and a shortcut lets you say what you want. Password managers and system settings are off limits; sending, deleting and paying need your confirmation.
 - **Chats go on by themselves** after a restart or when the model could not be reached, and each one says plainly whether the work is finished and what is still open.

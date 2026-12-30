@@ -91,6 +91,7 @@
   "sopUnreadable": "This file cannot be read.",
   "record_state": "whether it is paused",
   "record_watch": "who and what you watch",
+  "record_publish": "whether it sends its review comments to the author",
   "record_definition": "its definition (bot.yaml: sources, triggers, where it runs, report)",
   "changedDefinition": "bot.yaml as it is now",
   "reportWeekPicker": "Week",

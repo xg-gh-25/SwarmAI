@@ -19,10 +19,11 @@ and the ``name`` of each ``governed_assets`` entry of kind ``code-repo``). A pac
 Brain binds later is not reviewed until the person accepts again, and one no Brain binds
 any more is out at once (``review.reviewable`` narrows the accepted scope to what the
 Brains bind at each wake); a change with a package outside the scope is not reviewed at
-all (``in_scope``).
+all (``in_scope``). ``brains_binding`` is the other direction: the Brains that bind one of a
+change's packages, all a review whose comments go out unread may read (``core.bots.review``).
 
 Public: ``MethodError``, ``MAX_METHOD_BYTES``, ``skill_roots``, ``read_method``, ``drift``,
-``review_scope``, ``in_scope``.
+``review_scope``, ``brains_binding``, ``in_scope``.
 """
 from __future__ import annotations
 
@@ -122,13 +123,12 @@ def _names_of(doc: Any) -> list[str]:
     return out
 
 
-def review_scope(workspace: Path) -> list[str]:
-    """The packages or repositories the workspace's Brains bind (module docstring), sorted,
-    each once. Blocking (file reads)."""
+def _bound(workspace: Path) -> dict[str, list[str]]:
+    """``{Brain: the packages or repositories it binds}``. Blocking (file reads)."""
     import yaml
     from core.bots.research import brain_catalog
     from core.project_agent_session import brain_dir
-    names: set[str] = set()
+    out: dict[str, list[str]] = {}
     for brain in sorted(brain_catalog(Path(workspace))):
         try:
             path = brain_dir(Path(workspace), brain) / "bindings.yaml"
@@ -138,8 +138,20 @@ def review_scope(workspace: Path) -> list[str]:
         except Exception as exc:  # noqa: BLE001 — a Brain whose bindings cannot be read binds nothing
             logger.warning("bots: bindings of %s unreadable (%s)", brain, type(exc).__name__)
             continue
-        names.update(_names_of(doc))
-    return sorted(names, key=str.casefold)
+        out[brain] = _names_of(doc)
+    return out
+
+
+def review_scope(workspace: Path) -> list[str]:
+    """The packages or repositories the workspace's Brains bind (module docstring), sorted,
+    each once. Blocking (file reads)."""
+    return sorted({n for names in _bound(workspace).values() for n in names}, key=str.casefold)
+
+
+def brains_binding(workspace: Path, packages: Any) -> list[str]:
+    """The Brains that bind at least one of *packages* (case-insensitive), sorted. Blocking."""
+    wanted = {str(p).casefold() for p in packages or ()}
+    return sorted(b for b, names in _bound(workspace).items() if wanted & {n.casefold() for n in names})
 
 
 def in_scope(packages: Any, scope: Any) -> bool:

@@ -24,6 +24,7 @@
   "findings_other": "{{count}} findings",
   "noFindings": "no findings",
   "published": "Published",
+  "unclear": "May be published: {{reason}}",
   "drafted": "Draft only: {{reason}}",
   "draftedNoReason": "Draft only",
   "publishedTitle": "Published in your name",

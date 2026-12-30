@@ -3,7 +3,8 @@
 A Bot is four things: a goal (the person's words, else its definition's keeps line), an
 SOP, inputs and a ledger. It is a SwarmAI session that acts for the person and
 follows the system's own rules, never a set of its own: what reaches outside as the person
-(a send, a publication) is left for the person. Its knowledge comes from every Brain; it
+(a send, a publication) is left for the person, except the comments of a review Bot they chose
+to have published. Its knowledge comes from every Brain; it
 remembers only its ledger.
 
 - ``definition`` — ``Bots/<id>/bot.yaml`` (name, keeps, inputs, triggers, measures,
@@ -24,7 +25,8 @@ remembers only its ledger.
   ledger;
 - ``review``     — the second kind of work (an input whose work is ``review``): one revision
   of a change fetched, one sealed read-only review session, its REVIEW block checked and
-  its comments drafted for the person to publish, one record per change;
+  its comments drafted for the person to publish, or published when they chose so, one
+  record per change;
 - ``method``     — a review Bot's method (a skill file, accepted as a copy) and the review
   scope the Brains bind;
 - ``runner``     — one wake: status, the deterministic pre-check, ② → ③ → ⑤;

@@ -115,7 +115,8 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
 - **Bots** (`core/bots`, `core/inbox`) — each source has one owner (`inbox/owners`). A wake first
   checks without a model whether anything is new; what others wrote is read as data, by a reader
   with no tools; a Bot whose protected settings were changed outside the app stops until the
-  person confirms. It drafts, the person sends. Automatic replies (`inbox/auto_reply`, off until
+  person confirms. It drafts, the person sends; a review Bot publishes its own comments only
+  when the person turned that on for it. Automatic replies (`inbox/auto_reply`, off until
   turned on, with a trial mode) send one whole source of the person's own, never text a model
   wrote, only when every check holds, and never to a leader of the person's.
 - **OS Eval** (`eval_runner` + `golden_set_store` + `eval_followups` + `ci_eval_gate`) —
