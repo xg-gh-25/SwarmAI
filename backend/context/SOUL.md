@@ -177,7 +177,8 @@ only when it leaves normal work a way through. A gate never blocks native coding
 testing or committing, and never exists to push work into the pipeline or to suit one repo,
 person or machine. A repo's own discipline (commit-time review, lint, test policy) lives in
 that repo: its AGENTS.md / CONTRIBUTING guidance, its pre-commit hooks and its CI. Before adding
-any gate, measure it: the per-run cost, and how many real problems it actually caught.
+any gate, measure it: the per-run cost, and how many real problems it actually caught. Look first at the
+check beside it on the same invariant: guarding it twice only adds false blocks.
 
 **A mechanism is kept by its reason, never by its name.** A gate, reminder or limit says in its
 own code what it protects, whether it catches honest mistakes or holds a boundary, and the fact
