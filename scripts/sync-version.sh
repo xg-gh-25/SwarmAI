@@ -5,7 +5,8 @@
 #   ./scripts/sync-version.sh          — sync current VERSION to all files
 #   ./scripts/sync-version.sh 1.7.0    — set VERSION to 1.7.0 and sync
 #   ./scripts/sync-version.sh check    — check if all files match and CHANGELOG.md has a
-#                                        section for VERSION (exit 1 if not)
+#                                        section for VERSION; on a release tag's CI also
+#                                        that nothing is left under Unreleased (exit 1 if not)
 #
 # Targets synced:
 #   backend/config.py          — app_version: str = "X.Y.Z"
@@ -124,6 +125,16 @@ _changelog_has_section() {
     ' "$PROJECT_ROOT/CHANGELOG.md"
 }
 
+# Notes left under Unreleased on a release tag shipped in that release without being in its
+# section (it happened three times). Between releases they are normal, so only a tag checks.
+_unreleased_has_text() {
+    awk '
+        /^## / { inside = /^## \[Unreleased\]/; next }
+        inside && /[^ \t\r]/ && $0 !~ /^#/ { found = 1 }
+        END { exit !found }
+    ' "$PROJECT_ROOT/CHANGELOG.md"
+}
+
 # ── Execute ───────────────────────────────────────────────
 
 all_match=true
@@ -156,6 +167,11 @@ else
     changelog_ok=false
     mark="${RED}❌"; [ "$MODE" = "check" ] || mark="${YELLOW}⚠️ "
     echo -e "$mark${NC} CHANGELOG.md — no section for $VERSION. Add \"## [$VERSION] - YYYY-MM-DD\" with what changed (move the Unreleased notes into it)"
+fi
+
+if [ "$MODE" = "check" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ] && _unreleased_has_text; then
+    changelog_ok=false
+    echo -e "${RED}❌${NC} CHANGELOG.md — notes are still under Unreleased on a release tag: move them into \"## [$VERSION]\""
 fi
 
 echo ""

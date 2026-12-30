@@ -3,6 +3,7 @@
 CHANGELOG.md once stayed at 2.1.0 while VERSION reached 2.10.1. CI's version-check job runs
 this command on every push and on the tagged commit of a release.
 """
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -18,7 +19,7 @@ TARGETS = {
 }
 
 
-def _check(root: Path, changelog: str) -> subprocess.CompletedProcess:
+def _check(root: Path, changelog: str, ref_type: str = "branch") -> subprocess.CompletedProcess:
     (root / "scripts").mkdir()
     shutil.copy(REPO / "scripts" / "sync-version.sh", root / "scripts")
     (root / "VERSION").write_text("2.1.0\n")
@@ -29,6 +30,7 @@ def _check(root: Path, changelog: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["bash", str(root / "scripts" / "sync-version.sh"), "check"],
         capture_output=True, text=True, timeout=30,
+        env={**os.environ, "GITHUB_REF_TYPE": ref_type},
     )
 
 
@@ -49,3 +51,13 @@ def test_no_real_section_for_the_version_fails(tmp_path, changelog):
     r = _check(tmp_path, changelog)
     assert r.returncode == 1
     assert "CHANGELOG.md — no section for 2.1.0" in r.stdout
+
+
+def test_a_release_tag_leaves_nothing_under_unreleased(tmp_path):
+    left = "## [Unreleased]\n\n- Shipped, not moved.\n\n## [2.1.0] - 2026-09-07\n\n- A thing.\n"
+    moved = "## [Unreleased]\n\n## [2.1.0] - 2026-09-07\n\n- A thing.\n"
+    for name, text, ref, code in (("a", left, "tag", 1), ("b", moved, "tag", 0), ("c", left, "branch", 0)):
+        (tmp_path / name).mkdir()
+        r = _check(tmp_path / name, text, ref)
+        assert r.returncode == code, r.stdout
+        assert ("under Unreleased" in r.stdout) is (code == 1)

@@ -1,5 +1,5 @@
 """Security tests for the base_path workspace-tree allowlist and validate_path
-containment (TT V2265734761 — Cataphract Critical RCE chain, fix 1 + fix 2).
+containment, two links of a remote code execution chain.
 
 The RCE chain's first link was ``get_workspace_root(agent_id, base_path)``
 returning ``Path(base_path)`` verbatim, allowing a caller to write ANY disk

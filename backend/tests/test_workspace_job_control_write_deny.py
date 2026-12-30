@@ -1,5 +1,5 @@
 """Security test: the workspace write API must not overwrite job-system control
-files (TT V2265734761, fix 3 — root-cause form).
+files (the root-cause form of the fix).
 
 The RCE chain's write link was: a workspace write route overwrites
 Services/swarm-jobs/user-jobs.yaml → the scheduler loads it → executor runs a

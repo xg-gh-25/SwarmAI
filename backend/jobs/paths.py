@@ -37,7 +37,7 @@ STATE_DIR = APP_DATA_DIR / "state"
 def is_protected_job_file(path) -> bool:
     """True if ``path`` resolves to a job-system control file the scheduler executes.
 
-    Security (TT V2265734761 — Cataphract Critical, fix 3): the workspace write
+    Security: the workspace write
     endpoints must NOT overwrite these files, because the scheduler turns them
     into shell execution — the RCE chain's write link (user-jobs.yaml → a
     type=script job reaching ``subprocess.run(shell=True)``; config.yaml →

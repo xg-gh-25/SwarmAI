@@ -1924,7 +1924,7 @@ async def put_workspace_file(
     target, is_external = _resolve_file_path(path, workspace_root)
     actor = await asyncio.to_thread(write_actor, http, target)
 
-    # Security (TT V2265734761 — Cataphract Critical, fix 3): deny overwriting the
+    # Security: deny overwriting the
     # job-system control files (RCE chain write link). This endpoint is a SECOND
     # write path alongside workspace.py::write_file — the guard MUST run here too
     # (R27: a contract enforced at one writer but not its sibling is not enforced).
@@ -2030,7 +2030,7 @@ async def create_file(request: FolderCreateRequest, http: Request):
     target = _validate_relative_path(request.path, expanded_path)
     actor = await asyncio.to_thread(write_actor, http, target)
 
-    # Security (TT V2265734761 — Cataphract Critical, fix 3): deny CREATING a
+    # Security: deny CREATING a
     # job-control file too. The exists()→409 below stops overwriting an existing
     # user-jobs.yaml, but on a fresh install (file absent) create would otherwise
     # let a caller plant the initial malicious job definition. Third writer of

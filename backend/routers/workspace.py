@@ -132,7 +132,7 @@ def get_workspace_root(agent_id: str, base_path: str | None = None) -> Path:
     Raises:
         HTTPException(403): If ``base_path`` resolves outside the workspace tree.
 
-    Security (TT V2265734761 — Cataphract Critical, fix 1): ``base_path`` used to
+    Security: ``base_path`` used to
     be returned verbatim as ``Path(base_path)``, so an (unauthenticated) caller
     could pass ``base_path=/`` and write anywhere on disk (``~/.aws/credentials``,
     launchd plists, cross-user files) — the first link of an RCE chain. We now
@@ -188,7 +188,7 @@ def validate_path(workspace_root: Path, requested_path: str) -> Path:
     # (a deliberate feature; do NOT resolve full_path or those files break).
     full_path = workspace_root / normalized
 
-    # Containment check (TT V2265734761 — Cataphract Critical, fix 2): the old
+    # Containment check: the old
     # check OR'd `str(full_path).startswith(str(workspace_root))`, which is
     # trivially true when workspace_root == "/" — every path "starts with" "/".
     # Combined with an unconstrained base_path (fix 1), that let workspace_root
