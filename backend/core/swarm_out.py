@@ -760,6 +760,22 @@ def _work_repos(declared: list[dict], returns: Optional[str] = None) -> list[dic
     return out
 
 
+async def _send_files(deadline: Any, client: httpx.AsyncClient, hive: str, work_id: str, text: str,
+                      brain: Optional[str], also: Optional[list[str]] = None,
+                      synced: bool = True) -> tuple[str, dict[str, Any]]:
+    """``task_files.send`` within the dispatch's time, its failure as a dispatch's. A text that
+    names no path takes no step."""
+    from core import task_files
+    if not also and not task_files._names(text):
+        return "", {"sent": [], "left": []}
+    try:
+        return await _within(deadline, f"sending the files the task names to Hive {hive}",
+                             task_files.SEND_TIMEOUT_S,
+                             lambda: task_files.send(client, work_id, text, brain, also, synced))
+    except task_files.SendError as e:
+        raise SwarmOutError(f"{e}; nothing was sent") from None
+
+
 async def _prepare_work(client: httpx.AsyncClient, inst: dict[str, Any], work_id: str,
                         repos: list[dict[str, Any]],
                         checks: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -939,6 +955,15 @@ async def dispatch(title: str, task: str, origin: str = "swarm-out",
             raise
         from core import hive_workspace
         declared = hive_workspace.task_repos_of(order)
+        try:
+            # what the task names in this workspace goes with it (core/task_files)
+            files_said, files_row = await _send_files(
+                deadline, client, name, dispatch_id, f"{task}\n{(agent or {}).get('acceptance') or ''}",
+                (agent or {}).get("brain"))
+        except BaseException:
+            await _release_work(client, dispatch_id)
+            raise
+        extra = {**(extra or {}), "task_files": files_row}
         taken: list = []                  # set once the Hive answered the request with 200
         session_step = f"starting the session on Hive {name}"
         started = time.monotonic()
@@ -946,7 +971,8 @@ async def dispatch(title: str, task: str, origin: str = "swarm-out",
             # the window held back for it, or what is left when that is less
             wait = deadline.budget(session_step, SESSION_ID_WAIT_S)
             session_id = await asyncio.wait_for(
-                _start_session(client, task_message(segment + task, order, (agent or {}).get("returns")), dispatch_id,
+                _start_session(client, task_message(segment + task, order, (agent or {}).get("returns"))
+                               + files_said, dispatch_id,
                                _pin_request(agent, task), on_accepted=lambda: taken.append(True)),
                 wait)
         except SwarmOutSessionRefused as e:
@@ -3965,7 +3991,9 @@ async def _rerun(dispatch_id: str, text: str, origin: Optional[str], deadline: _
     deadline.begin(step)
     try:
         async with registry.client_for(conn) as client:
-            sid = await _start_session(client, message, project_agent=pin, session_id=session,
+            files_said, _row = await _send_files(deadline, client, str(conn.get("name") or ""), dispatch_id, text,
+                                                  (row.get("project_agent") or {}).get("brain"), synced=False)
+            sid = await _start_session(client, message + files_said, project_agent=pin, session_id=session,
                                        **({"origin": origin} if origin else {}))
     except SwarmOutSessionRefused as e:
         raise SwarmOutError(f"the Hive did not take the correction: {e.reason}; nothing was sent "
@@ -4114,7 +4142,23 @@ async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: Run
             checks = row.get("work_checks") if isinstance(row.get("work_checks"), dict) else None
             order = await _within(deadline, f"preparing the workspace on Hive {conn['name']}", PREPARE_TIMEOUT_S,
                                   lambda: _prepare_work(client, conn, dispatch_id, work, checks))
+        # a fresh round's machine has none of the files the task was sent with: they go again.
+        # Named by this machine's record (a run of before that record: its own task text),
+        # never by the last round's report in the message
+        kept_files = row.get("task_files")
+        named = text if not fresh or isinstance(kept_files, dict) else f"{row.get('round_task') or ''}\n{text}"
+        before = [*(kept_files.get("sent") or []), *(kept_files.get("left") or [])] \
+            if fresh and isinstance(kept_files, dict) else None
+        try:
+            files_said, _row = await _send_files(deadline, client, str(conn["name"]), dispatch_id, named,
+                                                 (agent or {}).get("brain"), before, synced=fresh)
+        except BaseException:
+            if fresh:
+                await _release_work(client, dispatch_id)
+            raise
+        if fresh:
             message = task_message(message, order, (agent or {}).get("returns"))
+        message += files_said
         session_step = f"starting the session on Hive {conn['name']}"
         started = time.monotonic()
         try:

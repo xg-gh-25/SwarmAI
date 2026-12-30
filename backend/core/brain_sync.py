@@ -75,7 +75,7 @@ import threading
 import time
 import zlib
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import yaml
 
@@ -380,66 +380,6 @@ def installed_files(root: Path, general: bool) -> dict[str, bytes]:
     return out
 
 
-#: a path in a task's text: at least one ``/``, ended by a space, a quote or a mark of the text
-#: (also a full-width one)
-_NAMED_PATH = re.compile(r"(?<![\w:/.~-])(?:~/|/)?[\w.@+-]+(?:/[\w.@+-]+)+/?")
-_LEFT_BEHIND_MAX = 10
-
-
-def _spelled_so(p: Path, below: Path) -> bool:
-    """True when each part of *p* under *below* has this very case on disk: on a disk that ignores
-    case, a repository's ``knowledge/README.md`` would else be the workspace's ``Knowledge/``."""
-    at = below
-    for part in p.relative_to(below).parts:
-        if part not in os.listdir(at):
-            return False
-        at = at / part
-    return True
-
-
-def left_behind(text: str, ws: Path, root: Path, general: bool = False) -> list[str]:
-    """The files and folders of this workspace that *text* (a task's) names and that do not
-    travel with the Brain at *root* (of the workspace *ws*), as the text names them, at most ``_LEFT_BEHIND_MAX``. A
-    Hive gets the allowlisted files only, so a mockup under ``deliverables/`` or a report under
-    ``Knowledge/`` is not there when the task looks for it: said before the dispatch, since a
-    task that found out there built without it and had to do the work again. A path is read
-    from the workspace, the Brain or the home folder; one that is not here, lies outside the
-    workspace or starts with a dot (``.git/config``: a repository's) is not judged."""
-    ws, root = Path(ws).resolve(), Path(root).resolve()
-    ignored = hive_ignore_patterns(root)
-
-    def travels(p: Path) -> bool:
-        if not p.is_relative_to(root):
-            return False
-        if p.is_dir():
-            return p == root or any(q.is_file() and travels(q) for q in p.rglob("*"))
-        rel = p.relative_to(root).as_posix()
-        return allowlisted(rel, general, internal=True) and not is_ignored(rel, ignored)
-
-    out: list[str] = []
-    for named in dict.fromkeys(m.rstrip("./") for m in _NAMED_PATH.findall(text)
-                               if not m.startswith(".")):
-        for base in (ws, root):
-            try:
-                p = (base / Path(named).expanduser()).resolve()
-                there = p.exists() and p.is_relative_to(ws) and p != ws and _spelled_so(p, ws)
-            except (OSError, RuntimeError, ValueError):
-                continue
-            if there:
-                if not travels(p):
-                    out.append(named)
-                break
-    return out[:_LEFT_BEHIND_MAX]
-
-
-def left_behind_note(named: list[str]) -> str:
-    """What to do about *named* (``left_behind``), for whoever is about to send the task."""
-    return (f"Not on the Hive: the task names {', '.join(named)}, which stay on this machine (a Hive gets "
-            "the Brain's documents, 3-gates and 4-capabilities, and the repositories). If the task has "
-            "to read one, copy it into the Brain's 3-gates/ and name it there, or put what it says into "
-            "the task; else leave it.")
-
-
 def pack(files: dict[str, bytes]) -> bytes:
     """A deterministic tar.gz of *files* (sorted, no times, owners or modes)."""
     buf = io.BytesIO()
@@ -454,10 +394,12 @@ def pack(files: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
-def unpack(data: bytes, general: bool, digest: str) -> dict[str, bytes]:
+def unpack(data: bytes, general: bool, digest: str,
+           accept: Optional[Callable[[str], bool]] = None) -> dict[str, bytes]:
     """The files of a package (Hive side), after every check; raises SyncError.
     The internal toolchain skills it carries stay where this Hive keeps them
-    (``keeps_internal_here``); otherwise they are dropped after the digest check."""
+    (``keeps_internal_here``); otherwise they are dropped after the digest check. *accept*:
+    the rule for a member's path when the package is no Brain (core/task_files)."""
     internal = keeps_internal_here()
     if len(data) > MAX_PACKAGE_BYTES:
         raise SyncError("the package is larger than 20 MB", 413)
@@ -477,7 +419,10 @@ def unpack(data: bytes, general: bool, digest: str) -> dict[str, bytes]:
                 if i >= MAX_MEMBERS:
                     raise SyncError("the package has too many files", 413)
                 rel = m.name               # allowlisted() refuses "", ".", "..", "/x", "a\\b"
-                if m.isreg() and not general and not internal and stays_home(rel) \
+                if accept is not None:
+                    if not m.isreg() or not accept(rel):
+                        raise SyncError(f"the package has a member that is not accepted: {m.name[:120]!r}")
+                elif m.isreg() and not general and not internal and stays_home(rel) \
                         and not any(x in ("", ".", "..") for x in rel.split("/")):
                     home.add(rel)
                 elif not m.isreg() or not allowlisted(rel, general, internal):

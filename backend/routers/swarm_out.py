@@ -514,7 +514,7 @@ async def spec(body: SpecBody) -> dict[str, Any]:
     what the confirmation shows. Nothing is sent. ``decisions``: what the Brain already
     decided about this (``_decisions``). ``one_run``: for a task that returns commits, the
     question whether it is several (task_spec.ONE_RUN). ``left_behind``: what the task names
-    that stays on this machine (core/brain_sync.left_behind)."""
+    that cannot go to the Hive with it (core/task_files)."""
     _require_desktop()
     import asyncio
     from core import task_spec
@@ -549,18 +549,15 @@ async def spec(body: SpecBody) -> dict[str, Any]:
 
 
 def _left_behind(brain: str, text: str) -> Optional[str]:
-    """What *text* names that stays on this machine, as advice, or None. It never stops a dispatch."""
-    from core import brain_sync
-    from core.project_agent import GENERAL_BRAIN
-    from core.project_agent_session import brain_dir
-    from core.project_registry import get_swarmws
+    """What *text* names in this workspace that cannot go to the Hive with it (the rest does:
+    core/task_files), as advice, or None. It never stops a dispatch."""
+    from core import task_files
     try:
-        ws = get_swarmws()
-        named = brain_sync.left_behind(text, ws, brain_dir(ws, brain), brain == GENERAL_BRAIN)
+        _ws, _files, left = task_files.select_for(text, brain)
     except (OSError, ValueError) as e:
         logger.warning("swarm-out: what stays behind of a task for %s cannot be told: %s", brain, e)
         return None
-    return brain_sync.left_behind_note(named) if named else None
+    return task_files.left_note(left) if left else None
 
 
 @router.get("/hives")

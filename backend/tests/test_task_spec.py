@@ -735,12 +735,14 @@ def test_the_spec_shows_what_the_brain_already_decided_and_goes_on_without_it(ws
     said = TestClient(app).post("/api/swarm-out/spec", json={**body, "returns": "answer", "execution": "native"})
     assert said.status_code == 200 and "one_run" not in said.json()
 
-    # a mockup the task names does not travel with the Brain: said before the task goes out
-    assert "left_behind" not in out
+    # a mockup the task names goes with it (core/task_files): only what cannot is said here
+    from core import task_files
     (b / "deliverables").mkdir()
-    (b / "deliverables" / "mock.html").write_text("x")
-    named = TestClient(app).post("/api/swarm-out/spec", json={**body, "task": "Build deliverables/mock.html"}).json()
-    assert "deliverables/mock.html" in named["left_behind"] and "3-gates" in named["left_behind"]
+    (b / "deliverables" / "mock.html").write_text("x" * 40)
+    named = {**body, "task": "Build deliverables/mock.html"}
+    assert "left_behind" not in TestClient(app).post("/api/swarm-out/spec", json=named).json()
+    monkeypatch.setattr(task_files, "MAX_BYTES", 10)
+    assert "deliverables/mock.html" in TestClient(app).post("/api/swarm-out/spec", json=named).json()["left_behind"]
 
     def broken(*_a, **_k):
         raise OSError("the DDD cannot be read")

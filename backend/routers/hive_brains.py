@@ -44,6 +44,8 @@ machine's disk is nearly full. Answers what each provider freed, and ``scratch``
 ``POST /api/hive/work`` / ``POST /api/hive/work/{id}/release``: prepare a dispatched
 task's workspace before its session starts, and remove it when the Host settled the
 task (core/hive_workspace).
+``PUT /api/hive/work/{id}/files``: the files of the person's workspace the task or a
+correction names, kept in the task's own directory (core/task_files).
 
 ``GET /api/hive/exec`` · ``POST /api/hive/exec`` · ``GET|DELETE /api/hive/exec/{id}`` ·
 ``POST /api/hive/exec/{id}/stop`` · ``GET /api/hive/exec/{id}/files/{n}``: one command of the
@@ -354,6 +356,24 @@ async def prepare_work(body: WorkBody) -> dict:
         logger.warning("hive work: code graphs of %s not requested: %s", body.work_id,
                        type(exc).__name__)
     return order
+
+
+@router.put("/work/{work_id}/files")
+async def put_task_files(work_id: str, request: Request) -> dict:
+    """Keep the files a task names in the task's own directory (core/task_files): body = a
+    package, header ``X-Files-Digest`` = its content digest. Hive only."""
+    _hive_only()
+    from core import hive_workspace, task_files
+    if not hive_workspace.WORK_ID_RE.fullmatch(work_id or ""):
+        raise HTTPException(status_code=422, detail="not a work id")
+    data = await _read_body(request)
+    try:
+        n = await asyncio.to_thread(task_files.install, _workspace(), work_id, data,
+                                    request.headers.get("x-files-digest", ""))
+    except brain_sync.SyncError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+    logger.info("hive work: kept %d file(s) %s names", n, work_id)
+    return {"files": n}
 
 
 @router.get("/work/{work_id}")

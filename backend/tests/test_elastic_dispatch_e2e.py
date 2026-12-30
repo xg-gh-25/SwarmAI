@@ -38,7 +38,7 @@ import pytest
 from botocore.credentials import ReadOnlyCredentials
 from botocore.exceptions import ClientError
 
-from core import hive_bundle, hive_records, hive_repo_inbox
+from core import brain_sync, hive_bundle, hive_records, hive_repo_inbox
 from core import swarm_out as so
 from core.carriers import agentcore as ac
 from core.carriers import registry
@@ -139,6 +139,8 @@ class World:
         self.fail: dict[tuple[str, str], int] = {}           # (method, path prefix) -> status
         self.brains: dict[int, dict] = {}
         self.bundles: list[tuple[int, str]] = []
+        self.files: list = []
+        self.keep_files = 200
         self.orders: list[tuple[int, dict]] = []
         self.messages: list[tuple[int, dict]] = []
         self.made: dict[str, int] = {}
@@ -177,6 +179,12 @@ class World:
             return httpx.Response(200, json={"bundle": hive_repo_inbox.bundle_rel(sha), "bytes": len(request.content)})
         if path == "/api/hive/work" and method == "POST":
             self.orders.append((rnd, json.loads(request.content)))
+        if path.startswith("/api/hive/work/") and path.endswith("/files") and method == "PUT":
+            got = brain_sync.unpack(request.content, True, request.headers["x-files-digest"], accept=lambda rel: True)
+            if self.keep_files != 200:
+                return httpx.Response(self.keep_files, json={})
+            self.files.append((rnd, sorted(got)))
+            return httpx.Response(200, json={"files": len(got)})
         if _work.answer(request) is not None:
             return _work.answer(request)
         if path == "/api/chat/stream":
@@ -262,10 +270,10 @@ def _no_credential(text: str, cred: dict) -> None:
         assert secret not in text, secret
 
 
-def _dispatch(w):
+def _dispatch(w, task="fix the signer"):
     from core.project_agent import revision
     rev = revision(w.ws / "Projects" / "Lib")
-    return asyncio.run(so.dispatch_spec(None, "fix it", "Lib", "fix the signer", "tests pass",
+    return asyncio.run(so.dispatch_spec(None, "fix it", "Lib", task, "tests pass",
                                         execution="native", returns="commits", seen_revision=rev, dispatched_by="person"))
 
 
@@ -439,6 +447,34 @@ def test_a_session_that_may_have_taken_the_task_is_kept_and_addressable(world, m
 
 
 # ── 5. a correction after the session ended opens round 2 ──
+
+def test_the_files_a_task_names_go_with_it_and_again_to_a_new_machine(world):
+    mock = world.ws / "Projects" / "Lib" / "deliverables" / "mock"
+    mock.mkdir(parents=True)
+    for name in ("index.html", "later.html"):
+        (mock / name).write_text(name)
+    rel = "Projects/Lib/deliverables/mock"
+    out = _dispatch(world, f"Build the page of `{rel}/index.html`")
+    did = out["dispatch_id"]
+    assert world.files == [(1, [f"{rel}/index.html"])]
+    steps = [p for _r, _m, p in world.seen]
+    assert steps.index("/api/hive/work") < steps.index(f"/api/hive/work/{did}/files") < steps.index("/api/chat/stream")
+    [(_r, msg)] = world.messages
+    assert f"Hive/work/{did}/files/" in msg["message"] and out["task_files"]["sent"] == [f"{rel}/index.html"]
+    # the machine is gone: the new one has neither the task's file nor the correction's
+    _close_round(world, ac.session_id_for(did, 1), "chat-round-1")
+    assert asyncio.run(so.rerun(did, "follow deliverables/mock/later.html too"))["round"] == 2
+    assert world.files[1] == (2, [f"{rel}/index.html", f"{rel}/later.html"])
+
+
+def test_a_task_whose_files_the_hive_did_not_keep_is_not_sent(world):
+    (world.ws / "Projects" / "Lib" / "deliverables").mkdir(parents=True)
+    (world.ws / "Projects" / "Lib" / "deliverables" / "m.html").write_text("m")
+    world.keep_files = 500
+    with pytest.raises(so.SwarmOutError, match="did not keep the files the task names"):
+        _dispatch(world, "see deliverables/m.html")
+    assert not world.messages
+
 
 def test_a_correction_after_the_session_ended_opens_round_two(world):
     from core import swarm_out_settle

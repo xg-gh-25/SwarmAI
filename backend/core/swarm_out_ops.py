@@ -316,6 +316,8 @@ _STATIC: "tuple[Op, ...]" = (
     # SSH machine's disk is nearly full (core/carriers/ssh ``reclaim_soon``)
     _op("hive.serve.reclaim", "POST", f"{_HV}/reclaim", (HOST,), "change"),
     _op("hive.serve.work", "POST", f"{_HV}/work", (HOST,), "change"),
+    # the files of the person's workspace a task names (core/task_files)
+    _op("hive.serve.work_files", "PUT", f"{_HV}/work/{{work_id}}/files", (HOST,), "change"),
     _op("hive.serve.work_order", "GET", f"{_HV}/work/{{work_id}}", (HOST,), "read"),
     # a work order's check record (scripts/task_checks), read by the Host for the
     # checks' statuses

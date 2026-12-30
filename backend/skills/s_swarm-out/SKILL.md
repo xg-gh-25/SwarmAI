@@ -92,7 +92,8 @@ of the work, send it out now, whatever its size, and record the part that has to
 all of it, so they need both `--here` (the part that needs this machine or the person) and
 `--rest` (where the rest goes: the run ids, or why nothing else stands alone); without them
 `stay` is refused. Work that has to be seen here is split the same way: a mockup, screenshots or a sample
-of real data go with the task as files in the Brain, the writing goes out, and what stays is the
+of real data go with the task (name their path in this workspace, in the task or a correction:
+each file named goes along, and `spec` says what cannot), the writing goes out, and what stays is the
 look at the result on real data.
 
 **What this chat executes is counted.** Its shell commands and sub-agents add up, reviewers
