@@ -6,14 +6,32 @@ adding one fails CI (`scripts/sync-version.sh check`). Installers and full notes
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-30
+
+[Full notes](docs/releases/v2.11.0.md).
+
 ### Upgrade notes
 
+- **An older version cannot open the knowledge store after this update.** The store is
+  backed up before it is upgraded; do not go back to 2.10.1 on the same data.
 - **`.hive-ignore` is no longer read.** A Brain that has one goes to no EC2 Hive and no Elastic
   Workers until you move what it lists to `Knowledge/Internal` or `Knowledge/Personal` and
   delete the file.
 
 ### Added
 
+- Bots: a page for every Bot and an overview of what waits. A publishing Bot, first for
+  Xiaohongshu, that prepares one post a day and leaves the publishing to you.
+- A review Bot can review every change you are asked to review, and can send its comments to
+  the author once a review is done (off until you turn it on).
+- The Inbox Bot can answer a question of fact from your own sources by itself (off until you
+  turn it on; Trial sends nothing).
+- Canvas: comments on HTML pages, pictures and changed lines; a word fixed where it stands;
+  earlier versions; an outline and a find; any file of this computer, read-only outside the
+  workspace.
+- Search of past chats, and one search over all Swarm knows, which finds an entry in whatever
+  language you type (on the Brain page it asks the background model).
+- Daily backups of chats, sessions, ToDos and knowledge records, restored from Settings.
 - Content levels: where a thing is kept decides where it may go. A project is public, internal
   or private (under its name on its Brain page); `Knowledge/Library` is public,
   `Knowledge/Internal` (new) internal, `Knowledge/Personal` (new) private. What is private goes
@@ -21,19 +39,39 @@ adding one fails CI (`scripts/sync-version.sh check`). Installers and full notes
 - Settings, Who may do what: "EC2 Hives and Elastic Workers take only public content". Off by
   default. On, a project you have not marked public stays on your own machines, with its Brain,
   its files and corrections to its runs.
-- A document moved between `Knowledge/` folders keeps the history of its entries.
-- The search on the Brain page finds an entry in whatever language you type: what fits best comes
-  above the entries that have your words, a few seconds after them. It asks the background model
-  (two short calls per finished search).
+- `swarm_out exec` runs one command, such as tests or a build, on a Hive.
+- Text an agent sends to a public GitHub repository is checked for internal information first.
 
 ### Changed
 
+- The left nav is six places and Settings; Needs You, All Chats, Outputs, Swarm Out, Bots,
+  Brain and Settings are redrawn. Up to six chats at once, where memory allows (was three).
+- Every Bot is a plugin; one that breaks stops only itself (`docs/bot-plugins.md`).
+- A task goes to your own machine first, then to Elastic Workers, then to an EC2 Hive, and
+  comes back on the newest main, ready to land.
+- An approval is judged when the command runs, on its real arguments, not by reading its text.
 - What SwarmAI learns outside any project, and the links and standards it keeps, is filed in
   `Knowledge/Internal`, never in `Knowledge/Library`: that is the library you curate. What is
   there already stays.
 - A public project no longer collects what was learned about you, the agent or the world in its
   sessions: that goes to `Knowledge/Internal`.
 - Only a public project can be packaged for a destination outside your organization.
+- A document moved between `Knowledge/` folders keeps the history of its entries.
+
+### Fixed
+
+- A long job no longer holds up the other scheduled jobs.
+- A save in the Canvas never overwrites a file that changed on disk meanwhile.
+- A working session is no longer ended for using much memory, and a task whose machine died no
+  longer shows as running.
+- Slack: a long task shows its real progress, and a message sent meanwhile is answered at once.
+- An expired sign-in is one card, and what waited goes on once you signed in.
+- A damaged image no longer ends a session.
+
+### Removed
+
+- The East Money and web-search feed types, Bots on other machines, the Send button in Slack
+  messages and the weekly loops health job.
 
 ## [2.10.1] - 2026-12-25
 
