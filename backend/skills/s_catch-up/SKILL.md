@@ -12,4 +12,5 @@ In this order:
 1. **Look**, with commands that only read.
 2. **When work they asked for is left that you can do yourself**, tell the person in two sentences
    where things stand and what you do now, then do it. Nothing is changed or run before that.
+   Work of more than a few minutes only gets started, to run by itself.
 3. **The answer** ends the turn, with the state as it is then.

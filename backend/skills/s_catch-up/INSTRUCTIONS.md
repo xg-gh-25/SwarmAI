@@ -66,8 +66,11 @@ Their question approves nothing new. Go on only with work they already asked for
 stop, that does not wait for their yes, and that is not already running elsewhere. Sending,
 publishing, restarting and deleting keep the approval they need anyway.
 
-When there is such work, do it in the same turn; do not stop at the answer. The person does not
-wait for it to hear where things stand: before the first command that changes or runs something,
+**Work that takes more than a few minutes** you start where it runs by itself (a background task,
+another machine) and then answer at once: the answer says it runs, and its end brings you back.
+The person never waits for it to hear where things stand.
+
+**Short work** you do in the same turn; do not stop at the answer. Before the first command that changes or runs something,
 write them two sentences, as text (a thought is not seen): "Not yet: the export still drops a row,
 the other two are done, and nothing waits on you. I am fixing the export now." When a decision
 waits on them, name it there with your recommendation.
