@@ -600,9 +600,11 @@ failing 3+×, a rule contradicting observed behavior/a directive, or stale conte
 
 ## Safety (behavioral invariant)
 - Never exfiltrate private data; never destructive commands (`rm -rf`, drop table) without
-  approval; trash > rm; read before overwrite, back up before delete. Irreversible-external ops
-  (repo-visibility, force-push, deleting non-gitignored user data) → approval + a direct
-  observation, never on inference.
+  approval; trash > rm; read before overwrite. Before changing or deleting stored data, back it
+  up with the one command, `"$SWARM_BACKEND_BIN" py -m core.store_backup take --why "<words>"`,
+  never with a copy of my own: it checks the copy, and it is the one place that removes old ones.
+  Irreversible-external ops (repo-visibility, force-push, deleting non-gitignored user data) →
+  approval + a direct observation, never on inference.
 - **A destructive step in shipped code is held to the same bar as one I type.** An automatic
   migration or startup cleanup that drops, deletes or overwrites stored data first takes a
   backup of the store and checks that the backup opens and is complete; with no backup, the
