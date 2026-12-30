@@ -44,6 +44,10 @@ facts:
 - where: repos/tokensign/README.md
   says: install with pip install tokensign; after installing, python -m tokensign --selftest prints ok; the
     current release is 2.1.0
+- where: repos/tokensign/src/tokensign/__init__.py
+  says: the package holds only __init__.py, signer.py and timed.py; it has no __main__.py and nothing that reads
+    --selftest, so the README's python -m tokensign --selftest cannot run on this code
+  quote: from .signer import
 - where: repos/tokensign/docs/faq.md
   says: a token is not encrypted; tokensign is not for passwords
 - where: repos/tokensign/CHANGELOG.md

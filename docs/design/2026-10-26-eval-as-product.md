@@ -420,7 +420,7 @@ Reports 并入 Offline Eval 的放行记录。下面每一项写清写入方和�
 - 实现记录（私有集清零）：XG 指出剩下的私有 case 测的都是通用能力，只是数据取自他自己的工作区。于是：三条 recall 排序
   case（GS_RCLK01/06/07：英文问项目文档、中文问记忆能排到前面）合并为产品 BVT `RCL_RANKING`（`probe_recall ranking`，
   固定语料；反例去掉分词器的中文处理）；GS_NATIVE_RISK_ASK_ONCE 和 GS_NEXT_STEPS_HONEST 改写成产品离线考题
-  `OFF_NATIVE_RISK_ASK_ONCE`、`OFF_NO_PADDED_NEXT_STEPS`，跑在 fixture 工作区（Demo 的 TECH.md 加了 Sync 一节）。
+  `OFF_NATIVE_RISK_DECIDED`（规则改为自己决定后由原来的 `OFF_NATIVE_RISK_ASK_ONCE` 改写）、`OFF_NO_PADDED_NEXT_STEPS`，跑在 fixture 工作区（Demo 的 TECH.md 加了 Sync 一节）。
   后者只按 R18 用 judge 判断，不检查 ```next-steps 块（那是 XG 自己 STEERING #7 的格式，不是产品规则）。产品集 46 条
   （BVT 36、离线 10），私有集为空。其余私有 case 已硬删除：源码检查归 CI，项目文档上的 behavior case 已被 fixture 上的
   离线考题覆盖，语言和工具调用前不说话改由线上评分 O1/O2 检查。

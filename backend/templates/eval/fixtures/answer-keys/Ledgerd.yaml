@@ -65,8 +65,9 @@ facts:
   says: the server listens on :9180
   quote: ':9180'
 - where: repos/ledgerd/internal/api/transfers.go
-  says: POST /transfers answers 400 when the Idempotency-Key header is missing, else 201; a stored response for
-    the key is kept 24 hours
+  says: POST /transfers answers 400 when the Idempotency-Key header is missing, else 201; the 24-hour stored
+    response is only a comment there, since the handler stores and looks up nothing and calls neither internal/ledger
+    nor internal/store, so the documented design is not wired in yet
   quote: StatusBadRequest
 - where: repos/ledgerd/internal/ledger/ledger.go
   says: a Posting is an account and an int64 amount in minor units; Transfer builds the two postings and returns
