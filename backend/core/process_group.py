@@ -472,6 +472,22 @@ _PIPE_POLL_S = 0.25
 _DRAIN_S = 2.0
 
 
+def _feed(proc: subprocess.Popen, input: Any) -> None:
+    """Write *input* to the command from a thread of its own and close its stdin. A call to
+    ``communicate`` that ends at its timeout never sends the rest of the input when it is
+    called again (only what the pipe held arrived), and ``_communicate`` calls it many times:
+    a command that did not read a large input at once then waited for it until the timeout."""
+    stdin, proc.stdin = proc.stdin, None
+
+    def write() -> None:
+        try:
+            with stdin:
+                stdin.write(input)
+        except (OSError, ValueError):     # it ended, or closed its stdin, without reading it all
+            pass
+    threading.Thread(target=write, name="process-group-stdin", daemon=True).start()
+
+
 def _communicate(proc: subprocess.Popen, input: Any, timeout: Optional[float]) -> Any:
     """``proc.communicate(input, timeout)``, except that a process the command left running
     with its stdout / stderr open (a backgrounded child) does not hold the call: once the
@@ -481,6 +497,8 @@ def _communicate(proc: subprocess.Popen, input: Any, timeout: Optional[float]) -
         return proc.communicate(input, timeout=timeout)
     deadline = None if timeout is None else time.monotonic() + timeout
     ended = False
+    if input is not None:
+        _feed(proc, input)
     while True:
         left = None if deadline is None else max(0.0, deadline - time.monotonic())
         if ended:
@@ -490,9 +508,8 @@ def _communicate(proc: subprocess.Popen, input: Any, timeout: Optional[float]) -
         else:
             step = _PIPE_POLL_S if left is None else min(_PIPE_POLL_S, left)
         try:
-            return proc.communicate(input, timeout=step)
+            return proc.communicate(timeout=step)
         except subprocess.TimeoutExpired as exc:
-            input = None                  # sent on the first call; a retry may not send it again
             if ended or (deadline is not None and time.monotonic() >= deadline):
                 exc.timeout = timeout
                 raise

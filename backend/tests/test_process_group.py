@@ -572,3 +572,21 @@ def test_a_forked_child_does_not_register_the_exit_hook_again():
     finally:
         os.close(r)
         os.waitpid(pid, 0)
+
+
+@posix
+@pytest.mark.parametrize("text", [False, True], ids=["bytes", "text"])
+def test_a_large_input_reaches_a_command_that_reads_it_late(text):
+    """More than the pipe holds, and the command begins to read after ``run`` has looked at it
+    more than once (every ``_PIPE_POLL_S``): the rest was never sent, and it hung to its timeout."""
+    slow = f"import sys, time; time.sleep({3 * pg._PIPE_POLL_S}); print(len(sys.stdin.read()))"
+    data = "x" * 1_000_000
+    r = pg.run([sys.executable, "-c", slow], input=data if text else data.encode(), text=text,
+               capture_output=True, timeout=15)
+    assert r.returncode == 0 and int(r.stdout) == len(data)
+
+
+@posix
+def test_a_command_that_ends_without_reading_its_input_is_no_error():
+    r = pg.run([sys.executable, "-c", "print('done')"], input=b"x" * 1_000_000, capture_output=True, timeout=15)
+    assert r.returncode == 0 and r.stdout.strip() == b"done"
