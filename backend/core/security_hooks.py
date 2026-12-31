@@ -1782,6 +1782,8 @@ def _matches_pattern(command: str, pattern: str) -> bool:
 #   (_segment_reserved) and a gh text the exposure rules hold back (core/public_posts), 6
 #   deleting a whole Brain or store root (rm), sudo / doas. The gate does not look for these:
 #   it shows the card of a refused one when the agent runs ``core.exec_guard ask <id>``;
+# - before it is written, a change of something only the person decides that a chat prepared
+#   (core/approved_change), when the agent runs ``core.approved_change ask <id>``;
 # - here, in its plain form (_danger_hits): the other system-level patterns (the defaults and
 #   the person's own), moving a Brain away, a Pipeline v1 authorization;
 # - external_approval_gate: 5, an off-machine tool.
@@ -2345,7 +2347,8 @@ def create_dangerous_command_gate(
     2026-12-16-approval-model-redesign §3.1): what the gate recognises itself
     (``_danger_hits``), every time it comes up, and a call a wrapper refused when it ran,
     asked with exactly ``core.exec_guard ask <id>``: an approval is written for the wrapper
-    (that program, those arguments, that directory, for a while). Everything else is decided by ``_local_verdict`` without asking (§3.2).
+    (that program, those arguments, that directory, for a while); and a change this chat prepared that waits for the
+    person, asked with exactly ``core.approved_change ask <id>``. Everything else is decided by ``_local_verdict`` without asking (§3.2).
     Loads patterns once at gate creation time (not per-invocation). Uses *permission_mgr*
     for the prompt. When *enable_human_approval* is ``False`` (per-agent config), a listed
     command is denied without prompting.
@@ -2396,9 +2399,14 @@ def create_dangerous_command_gate(
                         input_data, session_key, reason, source="gate", decided_by="gate",
                         prompted=False)
             return _deny_result(reason)
-        from core import exec_guard
+        from core import approved_change, exec_guard
         record = exec_guard.asked_by(command)
-        hits = [_asked_hit(record)] if record else _danger_hits(text, patterns, cwd)
+        change = approved_change.asked_by(command, session_context.get("sdk_session_id") or session_key)
+        if change:
+            hits = [{"rule": "approved_change", "match": change.title, "why": "waits for the person's approval",
+                     "card": change.says}]
+        else:
+            hits = [_asked_hit(record)] if record else _danger_hits(text, patterns, cwd)
         hit = hits[0] if hits else None
         from core.project_agent_session import current_pin
         pin = await current_pin(session_context)
@@ -2449,6 +2457,13 @@ def create_dangerous_command_gate(
                             source="dispatched_task", decided_by="gate", prompted=False)
                 return _deny_result(reason)
 
+        # the turn is no longer one the person sent: a card would stand there for nobody
+        if change and not await approved_change.watched(session_context):
+            reason = (f"Not run: {_reason_text(hit)}. This is the person's decision and nobody watches this turn. Tell "
+                      "them what you would change; when they answer, ask again.")
+            _log_prompt(hit, "deny", input_data, session_key, reason, source="gate", decided_by="gate", prompted=False)
+            return _deny_result(reason)
+
         # Auto-deny when human approval is disabled
         if not enable_human_approval:
             logger.warning("[BLOCKED] Dangerous command (no human approval, rule %s): %s",
@@ -2468,7 +2483,9 @@ def create_dangerous_command_gate(
         actual_session_id = session_context.get("sdk_session_id") or session_key
         request_id = f"perm_{uuid4().hex[:12]}"
         # the person sees the call they approve, not the command that asks for it
-        tool_input_data = {"command": hit["command"]} if record else input_data.get("tool_input", {})
+        card_tool = approved_change.CARD if change else "Bash"
+        tool_input_data = change.shown if change else {"command": hit["command"]} if record \
+            else input_data.get("tool_input", {})
         # what the person reads: what it does, to which target, can it be undone; a v1
         # authorization shows what it binds, read from the logged event (C1)
         reason_text = (_is_v1_land_request(command) and v1_land_card(command)) \
@@ -2477,7 +2494,7 @@ def create_dangerous_command_gate(
         permission_request = {
             "id": request_id,
             "session_id": actual_session_id,
-            "tool_name": "Bash",
+            "tool_name": card_tool,
             "tool_input": json.dumps(tool_input_data),
             # Carry tool_call_id so a Bash approval is PERSISTED durably (the request
             # survives a daemon restart in the on-disk store) and is diagnosable by
@@ -2502,7 +2519,7 @@ def create_dangerous_command_gate(
                 "requestId": request_id,
                 **({"subAgentId": input_data["agent_id"]} if input_data.get("agent_id") else {}),
                 "toolUseId": tool_use_id,
-                "toolName": "Bash",
+                "toolName": card_tool,
                 "toolInput": tool_input_data,
                 "reason": reason_text,
                 "options": ["approve", "deny"],
@@ -2518,15 +2535,17 @@ def create_dangerous_command_gate(
         decided_by = permission_mgr.pop_decided_by(request_id)
         logger.info("Decision for %s: %s (by %s)", request_id, decision, decided_by)
         permission_mgr.remove_pending_request(request_id)
-        if decision == "approve" and decided_by not in ("person", "host"):
+        if decision == "approve" and decided_by not in (("person",) if change else ("person", "host")):
             # an approval with no record of who gave it is no approval (a missing
-            # record never reads as the person's)
+            # record never reads as the person's); a kept change is only the person's to approve
             logger.warning("[DENIED] approval of %s has no decider record", request_id)
             decision = "deny"
         _log_prompt(hit, decision if decision in ("approve", "timeout") else "deny",
                     input_data, actual_session_id, reason_text,
                     source=_answer_source(decision, decided_by), decided_by=decided_by,
                     prompted=True)
+        if change:
+            (approved_change.approve if decision == "approve" else approved_change.drop)(change)
 
         if decision == "approve":
             if _is_v1_land_request(command):

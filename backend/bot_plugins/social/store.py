@@ -18,7 +18,7 @@ what it was (``was``), so a failed rewrite leaves the post that stands; in ``run
 timer last took its turn), ``installing`` (the drawing program is being installed: minutes, once) and ``asked`` (what
 the person asked for, to make a run that waits for the model again as it was).
 
-Public: ``Social``, ``check_channel``, ``SHARED``, ``CHANNEL``, ``BLOCK_KINDS``, ``OWN_KINDS``.
+Public: ``Social``, ``Ahead``, ``check_channel``, ``SHARED``, ``CHANNEL``, ``BLOCK_KINDS``, ``OWN_KINDS``.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ import re
 import shutil
 from datetime import date
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from bot_plugins.social import channels, checks, move, notes, sources, topics as topic_rules
 from bot_plugins.social.notes import (ID, ChannelStore, Invalid, Refs, Refused, _bad, _find, _lock, _new_id, _read, _rows, _str, _time,
@@ -43,6 +43,9 @@ SHARED: "dict[str, Any]" = {
     "enabled": True, "notify": True, "min_score": 7, "language": "en"}
 CHANNEL: "dict[str, Any]" = {
     "on": True, "days": list(range(7)), "reader": "", "voice": "", "language": "en", "account": "", "window": False}
+
+#: settings now and as they would be, by channel; None: what all channels share
+Ahead = Dict[Optional[str], Tuple[dict, dict]]
 
 BLOCK_KINDS = ("number", "story", "steps", "fact", "quote", "limit")
 #: the kinds a block that only this person could have is of
@@ -158,6 +161,42 @@ def check_shared(raw: dict, old: dict) -> dict:
     return {k: out[k] for k in SHARED}
 
 
+def _of_a_chat(raw: Any, old: "list[dict]", field: str, keys: "tuple[str, ...]", same: "Callable[[dict], Any]") -> Any:
+    """The rows of a list as a chat gave them, each with the id of the row it is now: by the id it names, else by
+    *same* (its name, its folder). Posts and topics hang on that id, and no card shows it."""
+    if not isinstance(raw, list):
+        return raw
+    known = {x["id"]: x for x in old}
+
+    def said(row: dict) -> "tuple[str, ...]":
+        """What a card says of the row: all but its id."""
+        return tuple(str(row.get(key) or "").strip() for key in keys if key != "id")
+    for i, row in enumerate(raw):
+        if not isinstance(row, dict):
+            raise _bad(f"{field}[{i}]", f"an object with {', '.join(keys)}")
+        for key in row:
+            if key not in keys:
+                raise _bad(f"{field}[{i}].{str(key)[:60]}", "no such setting")
+        if (given := row.get("id")) is None:
+            continue
+        if not isinstance(given, str) or given not in known:
+            raise _bad(f"{field}[{i}].id", "no such id: leave it out for a new one")
+        if any(what(row) != what(known[given]) and any(what(row) == what(x) for x in old) for what in (same, said)):
+            raise _bad(f"{field}[{i}].id", "this id is another one's: the card could not show that")
+    taken, out = {row.get("id") for row in raw}, []
+    for row in raw:
+        if row.get("id") is None:
+            was = next((x["id"] for x in old if x["id"] not in taken and same(x) == same(row)), None)
+            taken.add(was)
+            row = {**{k: v for k, v in row.items() if k != "id"}, **({"id": was} if was else {})}
+        out.append(row)
+    return out
+
+
+def _folder(row: dict) -> str:
+    return str(Path(os.path.expanduser(str(row.get("path") or "")).strip()))
+
+
 def check_channel(channel_id: str, raw: Any, old: Optional[dict]) -> dict:
     """A channel's settings, whole: *raw* over *old*, or over what the channel is without a word."""
     channel = channels.get(channel_id)
@@ -220,11 +259,68 @@ class Social(Refs):
                 if self.settings() != old:
                     continue
                 self._there(first)
-                at = now()
-                if new["enabled"] and (not old.get("enabled") or old["at"] != new["at"]) and new["at"] <= at.strftime("%H:%M"):
-                    self.set_timer_day(at.date().isoformat())
-                _write(self.dir / "settings.json", new)
+                self._put_shared(old, new)
                 return new
+
+    def _put_shared(self, old: dict, new: dict) -> None:
+        at = now()
+        if new["enabled"] and (not old.get("enabled") or old["at"] != new["at"]) and new["at"] <= at.strftime("%H:%M"):
+            self.set_timer_day(at.date().isoformat())
+        _write(self.dir / "settings.json", new)
+
+    def look_ahead(self, shared: "Optional[dict]", own: "dict[str, dict]") -> Ahead:
+        """What a chat's change of settings would make of them, checked as a save is, and nothing written: for the
+        shared settings (None) and each channel named, what stands there now and what would. A channel that is not
+        set up stands as it is without a word: off. ``Invalid`` also for a change that changes nothing."""
+        self._there(False)
+        out: Ahead = {}
+        if shared:
+            old, new = self.settings(), dict(_known(shared, SHARED))
+            for field, keys, same in (("lines", ("id", "name", "about"), lambda x: str(x.get("name") or "").strip()),
+                                      ("sources", ("id", "path", "pattern"), _folder)):
+                if field in new:
+                    new[field] = _of_a_chat(new[field], old[field], field, keys, same)
+            out[None] = (old, check_shared({**copy.deepcopy(old), **new}, old))
+        for channel, raw in own.items():
+            if channel not in channels.CHANNELS:
+                raise _bad(f"channels.{str(channel)[:40]}", "no such platform")
+            old = self.channel_settings(channel, unset=True) or {}
+            try:
+                out[channel] = (old, check_channel(channel, raw, old))
+            except Invalid as exc:
+                raise _bad(f"channels.{channel}.{exc.params['field']}", str(exc)) from None
+        out = {where: both for where, both in out.items() if both[0] != both[1]}
+        if not out:
+            raise _bad("settings", "nothing of it differs from what stands there now")
+        return out
+
+    def save_ahead(self, ahead: Ahead) -> None:
+        """Write what ``look_ahead`` answered, all of it or nothing. ``Refused`` (``edited``) when one of the settings
+        it changes is another one by now, in any field: they are stored whole."""
+        with _lock:
+            self._there(False)
+            for where, (old, _new) in ahead.items():
+                if (self.settings() if where is None else self.channel_settings(where, unset=True)) != old:
+                    raise Refused("edited", "the settings were changed meanwhile")
+            before: "list[tuple[Path, Any]]" = []
+            try:
+                for where, (old, new) in ahead.items():
+                    path = self.dir / "settings.json" if where is None else self.root / where / "channel.json"
+                    before += [(p, _read(p, dict)) for p in ((path, self.dir / "run.json") if where is None else (path,))]
+                    if where is None:
+                        self._put_shared(old, new)
+                    else:
+                        _write(path, new)
+            except BaseException:
+                for path, was in before:
+                    try:
+                        if was is None:
+                            path.unlink(missing_ok=True)
+                        else:
+                            _write(path, was)
+                    except OSError:         # the others are put back all the same
+                        logger.exception("social: %s could not be put back", path)
+                raise
 
     def channel_settings(self, channel_id: str, *, unset: bool = False) -> Optional[dict]:
         """A channel's own settings, None while it is not set up; with *unset* what it is then: off."""

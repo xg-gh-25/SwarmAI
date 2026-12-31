@@ -12,7 +12,9 @@
  * command and what happened to it.
  *
  * States:
- * 1. Pending — command + reason + Deny/Approve buttons + countdown
+ * 1. Pending — command + reason + Deny/Approve buttons + countdown; for a change that
+ *    waits for the person (core/approved_change) each setting with what stands there now
+ *    and what will, in place of the command
  * 2. Approved — collapsed, green "Approved" badge
  * 3. Denied — collapsed, red "Denied" badge
  * 4. Expired — collapsed, muted "Timed out" badge. Display only: the card never
@@ -42,8 +44,17 @@ export const TIMEOUT_MS = 14_400_000;
 /** Show countdown when remaining time <= this value (ms). */
 const COUNTDOWN_THRESHOLD_MS = 300_000;
 
+/** One thing an approval changes, as the backend says it (core/approved_change `Part`): plain text, whole. */
+interface ChangeShown { group: string; name: string; before: string; after: string; note?: string }
+/** Only of the card the backend makes (its tool name is no tool's): a tool that has a `changes` of its own, or was
+ *  given one, is shown by its whole input. */
+const changesOf = (toolName: string | undefined, toolInput: Record<string, unknown>): ChangeShown[] =>
+  (toolName === 'approved_change' && Array.isArray(toolInput?.changes) ? toolInput.changes as Array<Partial<ChangeShown> | null> : []).filter((c) => !!c).map((c) => (
+    { group: String(c.group ?? ''), name: String(c.name ?? ''), before: String(c.before ?? ''), after: String(c.after ?? ''), note: String(c.note ?? '') }));
+
 interface InlinePermissionRequestProps {
   requestId: string;
+  toolName?: string;
   toolInput: Record<string, unknown>;
   reason: string;
   /** The backend's options for this card; 'remember' (an MCP tool that declares nothing
@@ -64,6 +75,7 @@ interface InlinePermissionRequestProps {
 
 export function InlinePermissionRequest({
   requestId,
+  toolName,
   toolInput,
   reason,
   options,
@@ -80,10 +92,12 @@ export function InlinePermissionRequest({
 
   const gone = decision === 'expired';
   const effectiveDecision = gone ? null : (decision || localDecision);
-  const command = (toolInput?.command as string) || JSON.stringify(toolInput, null, 2);
+  // only a shell call is its command: a `command` among another tool's input would hide the rest of it
+  const command = (['Bash', 'approved_change', undefined].includes(toolName) && toolInput?.command as string) || JSON.stringify(toolInput, null, 2);
   // A Hive session's command is held to the dashboard's rule: one too long to read
   // whole, or with characters that hide what it does, can only be denied here (design
   // 2026-10-29-swarm-out-hive-session-tab §6.4). Local tabs: always approvable.
+  const changes = changesOf(toolName, toolInput);
   const remote = useContext(RemoteContentContext);
   const approvable = !remote || hiveCommandApprovable(command);
 
@@ -139,13 +153,17 @@ export function InlinePermissionRequest({
     return `${sec}s`;
   };
 
+  // the title of a change is words, not a command
+  const done = changes.length > 0 ? <span className="text-[var(--color-text)]">{command}</span>
+    : <code title={command} className="font-mono text-[12px] text-[var(--color-text)]">{short(command)}</code>;
+
   // Decided: one grey line that keeps the decision (the command and what was decided)
   if (effectiveDecision) {
     const isApproved = effectiveDecision === 'approve';
     return (
       <ActDone testId="permission-done" icon={isApproved ? 'check' : 'close'}
         label={isApproved ? tf(t, 'chat.permission.approved', 'Approved') : tf(t, 'chat.permission.denied', 'Denied')}>
-        <code title={command} className="font-mono text-[12px] text-[var(--color-text)]">{short(command)}</code>
+        {done}
       </ActDone>
     );
   }
@@ -161,7 +179,7 @@ export function InlinePermissionRequest({
           : gone
             ? tf(t, 'chat.permission.noLongerPending', 'No longer pending')
             : tf(t, 'chat.permission.awaiting', 'Awaiting decision')}>
-        <code title={command} className="font-mono text-[12px] text-[var(--color-text)]">{short(command)}</code>
+        {done}
       </ActDone>
     );
   }
@@ -174,6 +192,8 @@ export function InlinePermissionRequest({
         : `${tf(t, 'chat.permission.timesOutIn', 'Times out in')} ${formatRemaining(remainingSec)}`}
       footer={(
         <>
+          {/* a long card has its first change out of sight while its buttons are in it */}
+          {changes.length > 1 && <span className="mr-auto text-[12px] text-[var(--color-text-muted)]" data-testid="permission-count">{t('chat.permission.count', { count: changes.length })}</span>}
           <button type="button" onClick={handleDeny} className="btn-sm btn-secondary">
             {tf(t, 'chat.permission.deny', 'Deny')}
           </button>
@@ -190,18 +210,48 @@ export function InlinePermissionRequest({
           )}
         </>
       )}>
-      {/* whitespace-pre-line: a card that lists several changes keeps one per line */}
-      <p className="whitespace-pre-line text-[12.5px] text-[var(--color-text-secondary)]">{reason}</p>
+      {/* pre-wrap: a card that lists several changes keeps one per line */}
+      <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-[12.5px] text-[var(--color-text-secondary)]">{reason}</p>
       {!approvable && (
         <p className="text-[12px] text-[var(--color-text-muted)]" data-testid="permission-deny-only">
           {tf(t, 'swarmOut.hiveTab.denyOnly', 'This command is too long or hides characters: it can only be denied here.')}
         </p>
       )}
-      <div className="rounded-[7px] bg-[var(--color-bg)] px-2.5 py-1.5 font-mono text-[12px]">
-        <span className="select-none text-[var(--color-text-dim)]">$ </span>
-        <code className="break-all whitespace-pre-wrap text-[var(--color-text)]">{command}</code>
-      </div>
+      {changes.length > 0 ? <Changes of={changes} /> : (
+        <div className="rounded-[7px] bg-[var(--color-bg)] px-2.5 py-1.5 font-mono text-[12px]">
+          <span className="select-none text-[var(--color-text-dim)]">$ </span>
+          <code className="break-all whitespace-pre-wrap text-[var(--color-text)]">{command}</code>
+        </div>
+      )}
     </ActFrame>
+  );
+}
+
+/** What stands there now and what will, one under the other, each text whole: never cut and never in a
+ *  box of its own to scroll, so what is approved was on the page. */
+function Changes({ of }: { of: ChangeShown[] }) {
+  const { t } = useTranslation();
+  const side = (label: string, text: string, isNew: boolean) => (
+    <div data-testid={isNew ? 'permission-after' : 'permission-before'} className={`border-l-2 px-2.5 py-1.5 ${isNew
+      ? 'border-l-[var(--color-status-success)] bg-[var(--color-bg)]' : 'border-l-[var(--color-border)]'}`}>
+      <dt className={`text-[11.5px] font-semibold ${isNew ? 'text-[var(--color-status-success)]' : 'text-[var(--color-text-muted)]'}`}>{label}</dt>
+      <dd dir="auto" className={`m-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-relaxed ${isNew ? 'text-[var(--color-text)]' : 'text-[var(--color-text-secondary)]'}`}>{text}</dd>
+    </div>
+  );
+  return (
+    <div className="space-y-3" data-testid="permission-changes">
+      {of.map((c, i) => (
+        <div key={i} className="space-y-1.5">
+          {c.group && c.group !== of[i - 1]?.group && <p className="pt-1 text-[12px] text-[var(--color-text-muted)]">{c.group}</p>}
+          <p className="font-semibold">{c.name}</p>
+          {c.note && <p className="text-[12.5px] text-[var(--color-text-secondary)]">{c.note}</p>}
+          <dl className="m-0 space-y-1">
+            {side(tf(t, 'chat.permission.before', 'Now'), c.before, false)}
+            {side(tf(t, 'chat.permission.after', 'Will be'), c.after, true)}
+          </dl>
+        </div>
+      ))}
+    </div>
   );
 }
 

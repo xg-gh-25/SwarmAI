@@ -115,7 +115,8 @@ export function taskFactsOf(tab: TaskTab, src: TaskSources): TaskFacts {
     const permissionId = tab.pendingPermissionRequestId ?? permission?.requestId ?? null;
     if (permissionId && !question) {
       const tool = permission?.toolName ?? toolOfPrompt(src.messages, permissionId);
-      prompt = { type: 'permission', id: permissionId, title: tool };
+      // a change that waits for the person (core/approved_change) is no tool: its card says what it is
+      prompt = { type: 'permission', id: permissionId, title: tool === 'approved_change' ? '' : tool };
     } else {
       const first = question?.questions?.[0];
       prompt = { type: 'question', id: question?.toolUseId ?? null, title: oneLine(first?.question || first?.header || '') };

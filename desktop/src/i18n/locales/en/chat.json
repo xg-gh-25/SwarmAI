@@ -71,6 +71,10 @@
     "errorFallback": "An error occurred"
   },
   "permission": {
+    "before": "Now",
+    "after": "Will be",
+    "count_one": "{{count}} change",
+    "count_other": "{{count}} changes",
     "title": "Permission Required",
     "awaiting": "Awaiting decision",
     "noLongerPending": "No longer pending",

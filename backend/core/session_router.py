@@ -4676,12 +4676,14 @@ class SessionRouter:
         # The person wrote: a turn of theirs that waits for the model is not continued by
         # itself any more, this message goes on from it (core/model_wait). A message of
         # the system leaves the wait as it is.
-        from . import model_wait, swarm_out_wake
+        from . import approved_change, model_wait, swarm_out_wake
         persons_turn = not channel_context and (input_origin == "person" or bool(_drained_person_key))
         if persons_turn:
             await model_wait.waits().end(session_id, "message")
         if persons_turn and input_origin == "person":
             unit._person_topic = _topic_of(user_message, content)     # for their other tabs
+            if unit._hook_session_context is not None:      # also when it goes into a turn SwarmAI sent
+                unit._hook_session_context[approved_change.PERSONS_TURN_KEY] = True
 
         # Tag channel sessions so slot isolation works correctly.
         # channel_context is only set by ChannelGateway, never by chat tabs.
@@ -5077,6 +5079,8 @@ class SessionRouter:
         # its words say the language to reply in only when typed (runtime_hooks)
         unit._hook_session_context["_turn_typed"] = (
             persons_turn or bool(channel_context) or input_origin not in ("system", "host"))
+        # whether the person sent it from the app, so that they see a card it asks them with
+        unit._hook_session_context[approved_change.PERSONS_TURN_KEY] = persons_turn
         from .placement_count import AUDIENCE_KEY
         _tell_hives = _placement_audience(unit, channel_context, agent_config)
         unit._hook_session_context[AUDIENCE_KEY] = agent_config[TELL_HIVES_KEY] = _tell_hives

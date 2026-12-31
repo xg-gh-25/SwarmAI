@@ -389,6 +389,8 @@ PERSON_ONLY = {
     ("POST", "/x/notes/{note}/reads"): {"found": {"views": 1}}, ("PATCH", "/x/comments/{comment}"): {"state": "ignored"},
     ("POST", "/x/comments/{comment}/topic"): None, ("PATCH", "/x/findings/{finding}"): {"state": "declined"}}
 CHAT = {("PUT", "/x/notes/{note}"): {"title": "Another", "edited_at": None}, ("POST", "/x/notes"): {}, ("POST", "/topics"): {}}
+#: a chat asks the person for a change here, and nobody else (tests/test_social_asked.py)
+ASKS = {("POST", "/settings/change")}
 READS = ["", "/x", "/x/notes/{note}", "/x/notes/{note}/film"]
 
 
@@ -404,7 +406,7 @@ def test_every_route_has_its_caller_rule():
     there = {(m, r.path.removeprefix(API)) for r in router.routes for m in r.methods if m != "GET"}
     named = {(m, p.replace("/x", "/{channel}").replace("{note}", "{note_id}").replace("{topic}", "{topic_id}").replace("{comment}", "{comment_id}")
               .replace("{finding}", "{finding_id}").replace("/window/open", "/window/{what}").replace("/window/front", "/window/{what}")
-              .replace("/window/read", "/window/{what}")) for m, p in (*PERSON_ONLY, *CHAT)}
+              .replace("/window/read", "/window/{what}")) for m, p in (*PERSON_ONLY, *CHAT, *ASKS)}
     assert there == named
 
 

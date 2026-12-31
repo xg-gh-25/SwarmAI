@@ -189,6 +189,7 @@ export function ContentBlockRenderer({
     return (
       <InlinePermissionRequest
         requestId={block.requestId}
+        toolName={block.toolName}
         toolInput={block.toolInput}
         reason={block.reason}
         options={block.options}

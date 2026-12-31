@@ -71,6 +71,10 @@
     "errorFallback": "出错了"
   },
   "permission": {
+    "before": "现在",
+    "after": "改成",
+    "count_one": "共 {{count}} 处改动",
+    "count_other": "共 {{count}} 处改动",
     "title": "需要你批准",
     "awaiting": "等待决定",
     "noLongerPending": "已失效",

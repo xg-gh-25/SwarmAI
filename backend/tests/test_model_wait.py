@@ -175,12 +175,16 @@ async def test_blocked_then_reachable_continues_once(world):
 @LOOP
 async def test_the_hooks_are_told_whether_somebody_typed_the_turn(world):
     """A continuation speaks for SwarmAI, so its English does not set the reply's language
-    (runtime_hooks._turn_language); the next message of the person's does again."""
+    (runtime_hooks._turn_language); the next message of the person's does again. Only a turn
+    the person sent from the app may show them an approval card for a change it prepared
+    (core/approved_change), also once they write into one of another sender."""
     sid = _sid()
-    seen = []
+    seen, persons = [], []
 
     async def note():
-        seen.append(world.router.get_unit(sid)._hook_session_context["_turn_typed"])
+        ctx = world.router.get_unit(sid)._hook_session_context
+        seen.append(ctx["_turn_typed"])
+        persons.append(ctx["_persons_turn"])
     world.before_reply = note
     await world.say(sid, "有什么新消息")
     world.reachable = True
@@ -189,6 +193,18 @@ async def test_the_hooks_are_told_whether_somebody_typed_the_turn(world):
     await world.say(sid, "a Host agent's message", input_origin="host")
     await world.say(sid, "from a channel", input_origin="channel")
     assert seen == [True, False, True, False, True]
+    assert persons == [True, False, True, False, False]
+    joined = []
+
+    async def joins():
+        if not joined:
+            joined.append(asyncio.ensure_future(world.say(sid, "do it")))
+            ctx = world.router.get_unit(sid)._hook_session_context
+            assert ctx["_persons_turn"] is False
+            assert await _until(lambda: ctx["_persons_turn"] is True)
+    world.before_reply = joins
+    await world.say(sid, "a wake", input_origin="system")
+    assert await _until(lambda: joined[0].done())
 
 
 @LOOP

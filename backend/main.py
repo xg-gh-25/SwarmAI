@@ -2259,6 +2259,9 @@ app.include_router(artifacts_router, prefix="/api", tags=["artifacts"])
 app.include_router(attention_router, tags=["attention"])  # prefix /api/attention set in router
 from routers.context_staging import router as context_staging_router  # noqa: E402
 app.include_router(context_staging_router, tags=["context-staging"])  # prefix set in router
+# a change the person approved on a card in the chat that prepared it (core/approved_change)
+from routers.approved_changes import router as approved_changes_router  # noqa: E402
+app.include_router(approved_changes_router, tags=["approved-changes"])  # prefix set in router
 # the person's decisions on Needs You cards (design 2026-12-14-needs-you-direct-actions)
 from routers.context_template_drift import router as context_template_drift_router  # noqa: E402
 app.include_router(context_template_drift_router, tags=["context-template-drift"])  # prefix set in router

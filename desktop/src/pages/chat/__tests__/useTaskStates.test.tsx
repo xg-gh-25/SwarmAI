@@ -132,6 +132,9 @@ describe('1. the facts of one tab', () => {
     const perm = work({ activity: 'waiting_input' }, { waitingInput: true, pendingQuestion: null,
       pendingPermission: { requestId: 'p1', toolName: 'Bash', toolInput: {}, reason: '', options: [] } });
     expect(taskFactsOf(tabOf({ activity: 'waiting_input' }), src(held(perm))).prompt).toEqual({ type: 'permission', id: 'p1', title: 'Bash' });
+    const change = work({ activity: 'waiting_input' }, { waitingInput: true, pendingQuestion: null,
+      pendingPermission: { requestId: 'p1', toolName: 'approved_change', toolInput: {}, reason: '', options: [] } });
+    expect(taskFactsOf(tabOf({ activity: 'waiting_input' }), src(held(change))).prompt?.title, 'no code name is shown').toBe('');
     expect(taskFactsOf(tabOf({ pendingQuestion: q as never }), src()).prompt).toBeNull();
     // just answered: the turn goes on
     expect(taskFactsOf(tabOf({ activity: 'streaming', activitySeq: 6 }), src(held(waiting))).prompt).toBeNull();

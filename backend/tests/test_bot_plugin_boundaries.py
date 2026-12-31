@@ -21,6 +21,7 @@ READS_THE_LIST = "core/bots/plugins.py"
 
 #: What a plugin may use of the shared code. A new line here is a decision: is this for every Bot?
 SHARED = frozenset({
+    "core.approved_change",         # a chat's change that waits for the person's approval on a card
     "channels.egress_redactor",     # no secret in a text that leaves
     "config",                       # where the workspace and the app's data are
     "core.artifact_thumbs",         # the environment of a browser without network

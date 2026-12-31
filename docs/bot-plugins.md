@@ -1,7 +1,7 @@
 ---
 title: How a Bot is added to SwarmAI
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 status: current
 ---
 # How a Bot is added to SwarmAI
@@ -104,6 +104,12 @@ its answers), so the page never asks for a name.
 | `runs`, `week` | The rows its work leaves in a run, and its part of the weekly sentence. |
 | `AddCard`, `AddSource` | Its cards on the "add" page. |
 | `storeNames` | What "Get back" calls its folders. |
+
+**What only the person decides, a chat may prepare.** A route that refuses every caller but the person can take a
+chat's change beside it: check it whole, keep it with `core.approved_change.keep` (how the card shows it, and what
+writes it), and give the chat the command it answers. The person approves exactly that on a card in the chat; the
+module's docstring has the rules. `bot_plugins/social/asked.py` is the example. Which decisions are opened this way is
+decided one by one.
 
 ## What goes in the plugin and what stays shared
 

@@ -1,0 +1,28 @@
+# The same change, asked for again; the person changes the settings on the page before they approve it.
+take: {ask: '(?s).*core\.approved_change ask ([0-9a-f]{12})'}
+steps:
+  - text: "我把这两处改动准备好，再请你确认。"
+    tool_use:
+      name: Bash
+      input:
+        description: 准备要改的设置
+        command: |-
+          "$SWARM_BACKEND_BIN" py -m bot_plugins.social.cli settings change --file - <<'EOF'
+          {
+           "shared": {
+            "stance": "写之前先想清楚这一篇只说一件事，读完的人能照着做一步。\n\n每个数字都写明从哪里来、什么时候量的、量了几次；只有一次的结果就说只有一次，不写成规律。没做成的也要写，先写做错了什么，再写后来怎么改的，不把失败讲成铺垫。别人的做法要写出名字和链接，不说成自己想到的。\n\n不写「一定」「最好」「所有人都」这样的话。读者家里的朝向、花盆大小、浇水习惯都不一样，所以每条建议都带上它成立的条件：多大的盆、什么季节、哪种植物。条件说不清的建议不写。\n\n第一次出现的词用一句话讲明白，不假设读者种过菜。能用厘米和天数说的，不用「适量」「经常」。句子短一点，一段只讲一个意思，不用排比，不喊口号，不在结尾总结前面说过的话。\n\n不提邻居、家人和客户的名字，不写住在哪个小区，照片里看得出门牌的不用。别人在评论里说的话要用，先问过本人。\n\n提到某个牌子时，说明是自己买的还是别人送的；没用满一季的东西不推荐。有人问到怎么用药，只写自己查到的说明书原文和出处，请他再问当地的农技站。\n\n图里的字和正文说的要一致，图上写了三分之一，正文就不能写一半。发出去以后发现写错了，在原文开头写明改了哪里，不悄悄改掉。\n\n最后自己读一遍：如果把第一句删掉也不影响理解，就把它删掉；如果有一句话换成别的题目也能用，就把它也删掉。"
+           },
+           "channels": {
+            "xiaohongshu": {
+             "voice": "像在阳台上跟邻居聊天：短句，说具体的东西，不用感叹号。\n先说结果，再说怎么做的。"
+            }
+           }
+          }
+          EOF
+  - text: "改动准备好了，下面是要改的全部内容。"
+    tool_use:
+      name: Bash
+      input:
+        description: 请你确认要改的设置
+        command: '"$SWARM_BACKEND_BIN" py -m core.approved_change ask {ask}'
+  - text: "没有存：{last_tool_result}"

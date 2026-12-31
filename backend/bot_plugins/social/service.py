@@ -20,7 +20,7 @@ while the model could not be reached is never replaced by another wish: with one
 (``model_unreachable``), an answer waits behind it, and once the model is back each has its run.
 
 Public: ``start``, ``stop``, ``here``, ``need_here``, ``move_again``, ``tick``, ``make_now``, ``set_up``,
-``save_channel``, ``overview``, ``channel_view``, ``standing``, ``topic_view``, ``add_topic``, ``patch_topic``,
+``save_channel``, ``save_ahead``, ``overview``, ``channel_view``, ``standing``, ``topic_view``, ``add_topic``, ``patch_topic``,
 ``answer_topic``, ``edit_core``.
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ from urllib.parse import quote
 
 from bot_plugins.social import channels, codes, comments, move, posts
 from bot_plugins.social.notes import ChannelStore, Invalid, NotFound, Refused, StoreError, _bad, _time, now
-from bot_plugins.social.store import Social, check_channel
+from bot_plugins.social.store import Ahead, Social, check_channel
 from core import executors
 from core.bots import dm, model_gate
 
@@ -599,17 +599,43 @@ async def _next_wish(social: Social) -> None:
             logger.info("social: what was asked for is not written now: %s", exc)
 
 
+async def _window_goes(store: ChannelStore) -> bool:
+    """Whether a window that is on may be turned off now: False when it is off already, ``Refused`` (``busy``) while
+    numbers are read."""
+    if not await _io(posts.window_on, store):
+        return False
+    # busy beside a filled form: the numbers are read in a tab of their own
+    if (state := await _io(posts.window_state, store)) and state["busy"] and (state["for"] != "upload" or state["filled"]):
+        raise Refused("busy", "the window is being used just now")
+    return True
+
+
 async def save_channel(store: ChannelStore, body: Any) -> dict:
     """A channel's settings. Turning its window off also takes the program out of one that is open: what is
     filled in stops, and its post is ``ready`` again. While numbers are read it is refused (``busy``)."""
-    off = isinstance(body, dict) and body.get("window") is False and await _io(posts.window_on, store)
-    # busy beside a filled form: the numbers are read in a tab of their own
-    if off and (state := await _io(posts.window_state, store)) and state["busy"] and (state["for"] != "upload" or state["filled"]):
-        raise Refused("busy", "the window is being used just now")
+    off = isinstance(body, dict) and body.get("window") is False and await _window_goes(store)
     saved = await _io(store.social.save_channel, store.channel.id, body)
     if off:
         await posts.let_go(store)
     return saved
+
+
+async def save_ahead(social: Social, ahead: Ahead) -> bool:
+    """Write a change of settings the person approved (``Social.look_ahead``), all of it or nothing; a window it
+    turns off goes as in ``save_channel``. Any error means that nothing is written; False: it is, but a post that was
+    being filled in could not be taken back."""
+    need_here()
+    off = [store for where, (old, new) in ahead.items() if where and old["window"] and not new["window"]
+           for store in [social.notes(where)] if await _window_goes(store)]
+    await _io(social.save_ahead, ahead)
+    clean = True
+    for store in off:
+        try:
+            await posts.let_go(store)
+        except Exception:
+            logger.exception("social: the open window of %s was not let go", store.channel.id)
+            clean = False
+    return clean
 
 
 def edit_core(social: Social, topic_id: str, version: Optional[int], blocks: "list[dict]") -> dict:

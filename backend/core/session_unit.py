@@ -1543,6 +1543,9 @@ class SessionUnit:
         self._interrupted = False
         self._user_stopped_current_turn = False
         self._reset_turn_state()
+        if isinstance(self._hook_session_context, dict):
+            from core.approved_change import PERSONS_TURN_KEY
+            self._hook_session_context[PERSONS_TURN_KEY] = False    # the CLI went on by itself
         self._turn_client_id = client_id
         self._turn_row_key = client_id
         self._turn_stream = ts

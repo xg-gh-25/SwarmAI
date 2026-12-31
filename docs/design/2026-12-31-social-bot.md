@@ -127,6 +127,7 @@ Everything of one post stays `/api/social/{channel}/…` as today. New, same gua
 | `POST /api/social/move` | try the move again |
 | `POST /api/social/setup` · `PUT /api/social/settings` | the shared settings; setup also `{channels: {<id>: its settings}}` |
 | `PUT /api/social/{channel}/settings` | the channel's own; turning a new channel on is this |
+| `POST /api/social/settings/change` **chat only** | `{shared?: {…}, channels?: {<id>: {…}}}`, only what changes: checked and kept for the person's approval, nothing written, see "Who changes the settings" |
 | `POST /api/social/topics` **chat** · `PATCH /api/social/topics/{id}` | `{line,title,claim,sources}` · `{next?, before?, out?, not_before?, channels?, at?: {<channel>: "open"\|"dropped"}}` |
 | `PUT /api/social/topics/{id}/answers` | `{answers: {<question id>: "…"}, write?: true}`; answers at once, see The day |
 | `PUT /api/social/topics/{id}/core` | `{version, blocks}`: 409 when `version` is not the stored one; a new or changed block is `from: "person"` |
@@ -135,7 +136,19 @@ Everything of one post stays `/api/social/{channel}/…` as today. New, same gua
 | `POST /api/social/{channel}/notes/{id}/sent` | `{n, url?}`: this text is out (ways `by_hand` and `intent`; `n` 0 for a form with one text); after the last the note is published. From the first one on the note cannot be dropped, and what is out cannot be edited. `…/state {to: "published"}` is only for `window`, and "take back" as today |
 | `POST /api/social/{channel}/notes/{id}/reveal` | opens the folder of its pictures |
 
-`/api/social/{channel}/{setup,settings,topics,make}` of today go, except `PUT …/settings` above. The CLI keeps its commands; what is about a post takes `--channel`, which the page's prompts always name.
+`/api/social/{channel}/{setup,settings,topics,make}` of today go, except `PUT …/settings` above. The CLI keeps its commands and has `settings show` and `settings change`; what is about a post takes `--channel`, which the page's prompts always name.
+
+## Who changes the settings
+
+The person decides every one of them. They save on the page, or let a chat type it and approve that change on a card in the chat.
+
+1. The chat runs `settings change` (`settings show` says what stands there). The route checks all of it as a save is checked: what cannot be, a field nobody knows among it, is refused at once with its field and no card. It answers with the one command that asks.
+2. That command shows the card: each setting by the page's name for it (`asked.py`, held to `ui.Social` by a test), what stands there now and what will, whole; for the Chrome window also what the page says about it. The card is made in the backend from what was kept, never from what the chat sends beside it.
+3. Approved, all of it is written at once or none of it (`Social.save_ahead`), only while each settings file it changes is still as the card said, in every field: a change on the page meanwhile refuses it. One approval writes once, for the chat it was asked in; five minutes unused or a restart end it.
+
+Only a chat in a turn the person sent may ask. A job, a session in a message channel, a turn SwarmAI sent by itself and a task on a Hive get the 403 of the page's routes, which names the command to a chat. A list a chat gives without ids keeps those of the same names and folders: posts and topics hang on them. A platform that was never set up stays off unless the change turns it on.
+
+The general part is `core/approved_change.py`; no other decision of the person's is opened to a chat.
 
 ## The page
 
@@ -164,6 +177,6 @@ Replies and finding posts to join (X can only be read through its paid API), Lin
 | one channel | `channels.py` and `handbooks/`, `notes.py` (`ChannelStore`: posts, comments, findings), `platforms.py` (a window and what a handbook leaves to code) |
 | a run | `making.py`, with `evidence.py`, `plan.py`, `writing.py`, `alike.py`; `steps.py` (a sealed session and its answer), `sources.py`, `templates/` |
 | one post | `posts.py`, `checks.py`, `cards.py`, `window.py` and `driver/`, `read.py`, `screenshot.py`, `comments.py`, `learning.py` |
-| from outside | `service.py` (the timer, one run at a time, the message), `routes.py`, `cli.py`, `codes.py`, `plugin.py`, `manifest.py` |
+| from outside | `service.py` (the timer, one run at a time, the message), `routes.py`, `cli.py`, `asked.py` (a chat's change of the settings and its card), `codes.py`, `plugin.py`, `manifest.py` |
 
 `service.py` alone calls `making.make`; an address is made in `channels.address` alone; what is stored is written by `store.py`, `notes.py` and `move.py` alone.

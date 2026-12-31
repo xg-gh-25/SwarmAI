@@ -300,7 +300,11 @@ implementations in `security_hooks.py`). By category:
    approved, it does not run, a record is kept and the agent is told the one way to ask,
    `py -m core.exec_guard ask <id>`, which `dangerous_command_gate` turns into the card. An
    approval holds 30 minutes for that program, those arguments and that directory (a publish:
-   for the program, so a script with several uploads finishes). A push whose push URL is a
+   for the program, so a script with several uploads finishes). A change of something only
+   the person decides that a chat prepared (`core/approved_change`: today the Social Bot's
+   settings) is asked the same way, with `py -m core.approved_change ask <id>`: the card is
+   made from what the backend keeps in memory, and the approval writes exactly that, once,
+   for that chat. A push whose push URL is a
    local path changes no remote and is not listed. Where nobody can be asked (a dispatched
    task, `hive_exec`, a background job: `exec_shims.NOBODY_VAR`) the call is refused, as is an
    action reserved there. What no wrapper sees stays in the gate, read from the text in its

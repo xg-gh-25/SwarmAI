@@ -54,6 +54,8 @@ MODULES = (
     "core/swarm_out_follow.py",
     "core/carriers/ssh.py",
     "core/bots/record_hashes.py",
+    "core/approved_change.py",
+    "bot_plugins/social/asked.py",
 )
 
 # (module, the name the literal is assigned to) -> why it stays

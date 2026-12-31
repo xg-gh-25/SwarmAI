@@ -5,7 +5,8 @@ Topics, posts, settings and readers' comments are the person's: only they and an
 (403 for anyone else), and a picture or the film also opens with the ``k`` those two were given
 (``posts.media_key``), since a browser loads it without a caller key. Every change needs the person
 (``_person``, 403), except the ones marked ``_person_or_chat``: editing a post, adding a finished film, adding a
-topic. A chat's text is checked as a model's; the person's own for the limits and the banned words. Where the Bot
+topic. The settings are the person's too: a chat they are in may prepare a change of them (``POST /settings/change``),
+which is written once they approved it on its card (``asked``, ``core.approved_change``). A chat's text is checked as a model's; the person's own for the limits and the banned words. Where the Bot
 does not run every change is a 409 ``not_here``.
 
 A change answers with what it changed. A refusal's ``detail`` is ``{"code", "message", "params"}``, with ``field``
@@ -27,11 +28,11 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from starlette.datastructures import UploadFile
 
-from bot_plugins.social import posts, service
+from bot_plugins.social import asked, posts, service
 from bot_plugins.social.codes import PROBLEMS
 from bot_plugins.social.notes import ChannelStore, Invalid, NotFound, StoreError
 from bot_plugins.social.store import Social
-from core import caller_identity, executors
+from core import approved_change, caller_identity, executors
 
 router = APIRouter(prefix="/api/social", tags=["social"])
 
@@ -98,6 +99,28 @@ def _person(request: Request) -> None:
     _runs_here()
 
 
+_SETTINGS = "changing the Social Bot"
+#: what a chat runs in place of the page's own save
+CHANGE = '"$SWARM_BACKEND_BIN" py -m bot_plugins.social.cli settings change --file <json|->'
+
+
+def _person_settings(request: Request) -> None:
+    caller = caller_identity.of_request(request)
+    try:
+        caller_identity.require_person(caller, _SETTINGS)
+    except caller_identity.NotThePerson as exc:
+        if caller.kind == "agent" and not caller.restricted:
+            raise caller_identity.CallerRefused(f"{exc}. A chat asks them for it, on a card with the exact change: {CHANGE}") from None
+        raise
+    _runs_here()
+
+
+async def _asking_chat(request: Request) -> str:
+    session = await approved_change.asking_chat(caller_identity.of_request(request), _SETTINGS)
+    _runs_here()
+    return session
+
+
 def _refusal(exc: Exception) -> HTTPException:
     """What was refused, as an HTTP answer. The parts that draw and drive the window raise their own errors
     with a ``code``; any other error is a bug and stays one."""
@@ -146,9 +169,20 @@ async def post_setup(social: Social = Depends(_social), body: Any = Body(...)) -
     return await _done(_io(service.set_up, social, body))
 
 
-@router.put("/settings", dependencies=[Depends(_person)])
+@router.put("/settings", dependencies=[Depends(_person_settings)])
 async def put_settings(social: Social = Depends(_social), body: Any = Body(...)) -> dict:
     return await _done(_io(lambda: social.save_settings(body, first=False)))
+
+
+class ChangeIn(_Strict):
+    """Only the fields that change; ``channels``: a platform's own, by its id."""
+    shared: "Optional[dict[str, Any]]" = None
+    channels: "dict[str, dict[str, Any]]" = Field(default_factory=dict, max_length=40)
+
+
+@router.post("/settings/change")
+async def post_change(body: ChangeIn, session: str = Depends(_asking_chat), social: Social = Depends(_social)) -> dict:
+    return await _done(_io(asked.prepare, session, social, body.shared, body.channels))
 
 
 class TopicIn(_Strict):
@@ -219,7 +253,7 @@ async def get_channel(store: ChannelStore = Depends(_store)) -> dict:
     return await _done(_io(service.channel_view, store))
 
 
-@router.put("/{channel}/settings", dependencies=[Depends(_person)])
+@router.put("/{channel}/settings", dependencies=[Depends(_person_settings)])
 async def put_channel_settings(store: ChannelStore = Depends(_store), body: Any = Body(...)) -> dict:
     return await _done(service.save_channel(store, body))
 

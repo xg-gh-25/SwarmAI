@@ -942,6 +942,17 @@ features:
       - desktop/src/botPlugins/social/
       - .swarmai/features/fixtures/publish_bot/
     spec: specs/bots-publish-days-on-v7mw.spec.ts
+  - id: chat-bot-settings-card-k7wn
+    title: A chat changes the Social Bot's settings once the person approved exactly that
+    reach: Ask Swarm in a chat to change what must hold in everything and how it is said on one platform; read the card and press Approve. Ask again, change the settings on the Bot's page, then approve
+    expect: One card names each setting as the page does, with what stands there now and what will, whole; approved, the page has both; when the page was changed after the card nothing is written and the chat says so
+    target: app
+    owns:
+      - backend/core/approved_change.py
+      - backend/routers/approved_changes.py
+      - backend/bot_plugins/social/asked.py
+      - desktop/src/pages/chat/components/InlinePermissionRequest.tsx
+    spec: specs/chat-bot-settings-card-k7wn.spec.ts
   - id: brain-search-m4xz
     title: The Brain page's search finds an entry in another language than the words
     reach: Click Brain in the left nav; type a few words in Chinese in the search at the top
