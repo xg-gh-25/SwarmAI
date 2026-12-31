@@ -154,8 +154,18 @@ def test_the_shell_of_this_repositorys_app_replays_a_message(tmp_path):
     """The walk that looks at every page is never the only one for what every page stands on."""
     repo = Path(__file__).resolve().parents[2]
     fmap = files.load_folder(repo / REL)
-    core = {f.id for f in fmap.features if reach.REST in f.owns}
-    assert 3 <= len(core) <= 6
+    # one walk: every more one runs for each such change and says nothing of the page it is about
+    assert [f.id for f in fmap.features if reach.REST in f.owns] == ["chat-send-stream-h4kw"]
+    for path in ("desktop/src/services/api.ts", "desktop/package.json", "backend/core/prompt_builder.py"):
+        assert (repo / path).exists(), path
+        assert reach.affected(fmap, [path], root=repo, folder_rel=REL)["features"] == ["chat-send-stream-h4kw"], path
+    # the walks that were in the core with it run for what they open
+    for walk, path in (("chat-tab-draft-nfu9", "desktop/src/pages/chat/components/SessionTabBar.tsx"),
+                       ("chat-stop-p9ds", "backend/core/turn_stop.py"),
+                       ("api-health-q56c", "backend/core/readiness_sampler.py"),
+                       ("outputs-file-beside-r7cp", "desktop/src/components/places/PageCanvas.tsx")):
+        assert (repo / path).exists(), path
+        assert reach.affected(fmap, [path], root=repo, folder_rel=REL)["features"] == [walk], path
     assert not [f.id for f in fmap.features if not f.owns]          # it would run for every change
     for path in ("desktop/src/components/layout/ThreeColumnLayout.tsx", "desktop/src/components/look/index.ts",
                  "desktop/src/components/places/kit.tsx", "desktop/src/index.css", "desktop/src/App.tsx",

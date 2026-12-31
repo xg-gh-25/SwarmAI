@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { freshTab, newTabButton, view } from './chat-helpers';
+import { freshTab, newTabButton, openCanvas, view } from './chat-helpers';
 
 const rows = (page: Page) => page.getByTestId('canvas-output-row').filter({ visible: true });
 
@@ -11,12 +11,7 @@ test('what a script made is in the Artifacts of the chat that ran it, and of no 
   await input.press('Enter');
   await expect(page.getByText('out/walk-page.html').filter({ visible: true }).last()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText('Finished', { exact: true }).filter({ visible: true })).toBeVisible({ timeout: 30_000 });
-  const open = async () => {
-    const rail = page.getByTestId('canvas-resident-rail');
-    if (await rail.isVisible()) await rail.click();
-    await expect(page.getByTestId('canvas-tab-changes')).toBeVisible();
-  };
-  await open();
+  await openCanvas(page);
   // the two finished files; the clip of build/ is not one
   const made = async () => {
     await expect(rows(page).filter({ hasText: /walk film/i })).toHaveCount(1, { timeout: 15_000 });
@@ -30,7 +25,7 @@ test('what a script made is in the Artifacts of the chat that ran it, and of no 
   await page.getByTestId('chat-input').fill('hello [fm:hello]');
   await page.getByTestId('chat-input').press('Enter');
   await expect(shown('turn-answer').last()).toContainText('Hello from the scripted model.', { timeout: 60_000 });
-  await open();
+  await openCanvas(page);
   await expect(rows(page)).toHaveCount(0);
 
   // the app starts again: the first chat's list is the same
@@ -38,7 +33,7 @@ test('what a script made is in the Artifacts of the chat that ran it, and of no 
   const mine = tabs.filter({ hasText: 'program output walk' }).last();
   await mine.click();
   await expect(mine).toHaveAttribute('aria-selected', 'true');
-  await open();
+  await openCanvas(page);
   await made();
 });
 
@@ -55,7 +50,6 @@ test('a page made in the folder of an earlier cd is this chat\'s while another c
   await mine.fill('a page after a cd [fm:program-earlier-cd]');
   await mine.press('Enter');
   await expect(page.getByText('out/later-page.html').filter({ visible: true }).last()).toBeVisible({ timeout: 60_000 });
-  const rail = page.getByTestId('canvas-resident-rail');
-  if (await rail.isVisible()) await rail.click();
+  await openCanvas(page);
   await expect(rows(page).filter({ hasText: /later page/i })).toHaveCount(1, { timeout: 15_000 });
 });

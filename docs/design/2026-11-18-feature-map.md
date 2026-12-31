@@ -2,7 +2,7 @@
 title: Feature Map — a Brain knows what its product does, and can prove each feature still works
 date: 2026-11-18
 created: 2026-11-18
-updated: 2026-12-28
+updated: 2026-12-31
 project: SwarmAI
 status: v3 — layered (own the knowledge and the loop, rent the execution) and scoped (the core loop now, the rest on measured triggers); supersedes v2.1. Owner direction 2026-11-19: "按这个分层改设计文档；先做核心闭环，walk 用 Playwright spec 格式".
 related: core/code_intel; core/brain_bootstrap; skills s_browser-agent, s_qa, s_autonomous-pipeline (TEST); core/run_protocol (validation reports, checks); core/attention_authority; jobs; hive
@@ -296,15 +296,19 @@ The product builds it; the repo's commands do not decide it (the pattern of
 - removed after the run unless `--keep`.
 
 **Walks run in groups at once.** Replayed one by one, the walks of a real app took longer
-than building it. A start state's specs are shared out over up to `MAX_GROUPS` groups (one
-for each `GROUP_TESTS` tests, as far as cores and free memory reach, `replay._group_count`),
-a spec whole in one viewport (its tests may build on each other), the longest first by the
-seconds each took last time, and each group has services, ports, a
-state folder and a `HOME` of its own (`Sandbox.group`). So a walk still has an app to itself
-and no spec declares anything. Several browsers on one app were measured and rejected: walks
+than building it, and start states replayed in turn spent more time starting apps than walking.
+So the start states of a target are shared out over up to `MAX_GROUPS` groups (as many as cores
+and free memory reach, `replay._group_count`). A state is one part, or several when its walks
+would take longer than their share of the time (`replay._parts`, by the seconds each took last
+time; never less than an app takes to start): a spec stays whole in one viewport (its tests may
+build on each other). Each group takes the longest part left, starts its state from fresh
+services, and goes on to the next. It has services, ports, a
+state folder and a `HOME` of its own (`Sandbox.group`), so a walk still has an app to itself
+and no spec declares anything. A state that does not start costs only its own walks. Several browsers on one app were measured and rejected: walks
 share what the app keeps (its open chats). Only a target that names a service with
-`shared: true` is split: such a service keeps no state (a server of built files), runs once,
-and may hold the first group's ports in its build; the group's own browser proxy sends those
+`shared: true` is replayed so: such a service keeps no state (a server of built files), is
+started once before any state (`Sandbox.serve`; one that is not ready without a group's own
+service is not of that kind, and the states then run in turn), and may hold the first group's ports in its build; the group's own browser proxy sends those
 to the group's services (`key_proxy.port_map`). A listed test its group does not report is
 `not_run`, for that group's reason, so a group that fails to start is never a missing row.
 

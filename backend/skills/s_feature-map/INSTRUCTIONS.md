@@ -104,8 +104,10 @@ only runs at start-up by a health walk, a view no walk opens by the walk that lo
 UI. A change there then replays that one walk instead of all of them.
 
 **The core.** Once a target has more than about ten features, give it a core: put `"**"`
-(whatever no other feature owns) in the `owns` of the three to six quick walks that prove
-the product still works (it starts, its main action, going from one place to another).
+(whatever no other feature owns) in the `owns` of the one quick walk that proves the product
+still works: it starts and does its main action. A second walk there runs for every change to
+a file nobody listed and says nothing of the page that change is about; give it the paths of
+what it opens instead.
 Without one, any file nobody listed replays everything, and in a large map most changes
 touch such a file. With one, never list a file only to keep it from replaying everything.
 Then replay all of them once before a release (`replay` with no feature named), not for a
@@ -132,18 +134,20 @@ service, gives the state an empty `{state_dir}`, starts the target and the targe
 needs again (on the same ports), and then runs the state's `setup`. Keep the app's data
 under `{state_dir}` (`env: {DATA_DIR: "{state_dir}/data"}`), so no state sees what
 another state's setup changed; what the app keeps elsewhere (the sandbox `HOME`, the
-checkout copy) is shared by the states. `prepare` runs once per target. `default` runs
-first, then the other states by name; command walks run in `default`.
+checkout copy) is shared by the states. `prepare` runs once per target. A state's setup waits
+for what it needs by asking the app, never by a fixed time. Command walks run in `default`.
 
 **Walks run in groups at once** when the target marks a service `shared: true`: one that
-keeps no state (a server of built files), started once for all. Each group gets every other
+keeps no state and is ready without the others (a server of built files), started once for all
+of them. The groups take the
+start states between them, and a long state in several parts, whole specs. Each group gets every other
 service on its own ports, with its own `{state_dir}` and `HOME`, so a walk still has the app
 to itself. Before you mark one: every service that keeps data keeps it under `{state_dir}` or
 `HOME` (a fixture says so with `to: "{state_dir}/…"`), never at a fixed place in the checkout, `{sandbox}` or the
 temp folder; what `prepare` makes for them
 is in the checkout, since a later group's `HOME` starts empty. A page may be built with the
 ports in it: the browser's requests to them reach its own group's services. Without the mark
-the walks run one after another.
+the states run in turn (`default` first, then by name) and their walks one after another.
 
 ## Writing a spec
 

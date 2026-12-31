@@ -1,11 +1,15 @@
 # owns (schema 2): which changes replay which walk. A path no feature owns replays the core,
-# the five walks that own "**" (the backend answers, a message and its reply, stopping it,
-# two chats, a file opened beside a page): the app shell, i18n, services, packages, most of
-# backend/core. A walk with no owns at all runs for every change: give each one. All the
-# walks run once before a release (`./prod.sh walks`), never for one change; so a new file
-# needs no line here. Keep the core this small. The page-fit walks look at a place's pages, one
+# the one walk that owns "**": a message is sent and answered (the app starts, its page loads,
+# the backend and the model are reached). That is most of i18n, services, packages and
+# backend/core. It is one walk on purpose: a second one here runs for every such change and
+# says nothing of the page the change is about; give that page's walk the path instead. A walk
+# with no owns at all runs for every change: give each one. All the walks run once before a
+# release (`./prod.sh walks`), never for one change; so a new file needs no line here. The
+# page-fit walks look at a place's pages, one
 # a place, and own its folder beside the walks that use it; what all pages stand on (the shell,
-# the shared page parts, the style sheets) is two core walks' and the look at Bots'. Two groups
+# the shared page parts, the style sheets) is the message walk's, the walk's that opens a file
+# beside a page, and the look at Bots'. A path both a message and another chat walk go through
+# (the chat page, the turn's route) is named in both. Two groups
 # own code no walk exercises past start-up: api-health-q56c owns backend parts that only load at
 # start-up (Inbox, Hive and Swarm Out, eval, job handlers, CLI scripts), and no-account-banner-6atk,
 # the walk that loads the UI, owns the pages no walk opens (each a lazy chunk; the Bots page and the
@@ -200,12 +204,12 @@ features:
     expect: The new tab starts empty; the first tab still holds what was typed
     target: app
     owns:
-      - "**"
-      - backend/context/
-      - backend/core/feature_map/
-      - backend/core/ingestion/
-      - backend/core/run_protocol/
-      - backend/skills/
+      - desktop/src/hooks/useUnifiedTabState.ts
+      - desktop/src/pages/ChatPage.tsx
+      - desktop/src/pages/chat/components/ChatInput.tsx
+      - desktop/src/pages/chat/components/SessionTab.tsx
+      - desktop/src/pages/chat/components/SessionTabBar.tsx
+      - desktop/src/services/tabPersistence.ts
     spec: specs/chat-tab-draft-nfu9.spec.ts
   - id: no-account-banner-6atk
     title: With no AWS account, the banner leads to Settings
@@ -231,7 +235,6 @@ features:
     title: The backend answers health checks
     target: app
     owns:
-      - "**"
       - backend/core/build_workspace.py
       - backend/core/carriers/
       - backend/core/dispatch_plan.py
@@ -253,8 +256,9 @@ features:
       - backend/core/hive_review.py
       - backend/core/hive_ssh_mode.py
       - backend/core/hive_workspace.py
-      - backend/core/messages/
       - backend/core/ingestion/
+      - backend/core/messages/
+      - backend/core/readiness_sampler.py
       - backend/core/return_ways.py
       - backend/core/run_protocol/
       - backend/core/ship_ci.py
@@ -293,6 +297,7 @@ features:
       - backend/core/toolkit_sync.py
       - backend/hive/
       - backend/jobs/handlers/
+      - backend/main.py
       - backend/routers/attention.py
       - backend/routers/aws_account.py
       - backend/routers/code_intel.py
@@ -332,6 +337,16 @@ features:
       - backend/core/ingestion/
       - backend/core/run_protocol/
       - backend/skills/
+      - backend/core/session_unit.py
+      - backend/main.py
+      - backend/routers/chat.py
+      - desktop/src/hooks/useChatStreamingLifecycle.ts
+      - desktop/src/hooks/useUnifiedTabState.ts
+      - desktop/src/pages/ChatPage.tsx
+      - desktop/src/pages/chat/components/ChatInput.tsx
+      - desktop/src/pages/chat/components/TurnZones.tsx
+      - desktop/src/pages/chat/turnZones.ts
+      - desktop/src/services/chat.ts
     spec: specs/chat-send-stream-h4kw.spec.ts
   - id: chat-tool-card-m2rp
     title: A tool call shows as a step with its command, then the answer that uses it
@@ -363,12 +378,15 @@ features:
     expect: Streaming ends at once, the turn says Stopped by you, nothing more is added to it, and the next message gets its answer
     target: app
     owns:
-      - "**"
-      - backend/context/
-      - backend/core/feature_map/
-      - backend/core/ingestion/
-      - backend/core/run_protocol/
-      - backend/skills/
+      - backend/core/session_unit.py
+      - backend/core/turn_stop.py
+      - backend/routers/chat.py
+      - desktop/src/hooks/useChatStreamingLifecycle.ts
+      - desktop/src/pages/ChatPage.tsx
+      - desktop/src/pages/chat/components/TurnZones.tsx
+      - desktop/src/pages/chat/turnControls.ts
+      - desktop/src/pages/chat/turnZones.ts
+      - desktop/src/services/chat.ts
     spec: specs/chat-stop-p9ds.spec.ts
   - id: chat-steer-cancel-c7wd
     title: Take back a message added while the session works
@@ -779,13 +797,17 @@ features:
       - desktop/src/components/places/kit.tsx
       - desktop/src/components/places/place.css
       - desktop/src/index.css
-      - "**"
       - backend/routers/pollinate.py
       - desktop/src/components/layout/outcomes.ts
       - desktop/src/components/places/PageCanvas.tsx
       - desktop/src/components/places/outputs/
       - desktop/src/components/places/pageFiles.ts
       - desktop/src/components/workspace-explorer/
+      - backend/routers/workspace_api.py
+      - desktop/src/components/chat/ChatDropZone.tsx
+      - desktop/src/components/file-viewer/CanvasBeside.tsx
+      - desktop/src/hooks/useStrayDrops.ts
+      - desktop/src/stores/mainPlaceStore.ts
     spec: specs/outputs-file-beside-r7cp.spec.ts
   - id: bots-inbox-by-itself-w5ne
     title: The Inbox Bot answers by itself what is certain, and the person can stop it

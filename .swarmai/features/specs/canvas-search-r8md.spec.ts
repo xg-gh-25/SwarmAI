@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { freshTab } from './chat-helpers';
+import { freshTab, openCanvas } from './chat-helpers';
 
 // The `earlier-output` start state holds two pages of earlier chats, recorded where the
 // Outputs page reads them (fixtures/earlier_output/seed.py). The chat of the walk made
@@ -14,8 +14,7 @@ test('an earlier output is found by name and opened to look at', { tag: '@start:
   await expect(there).toBeVisible();
   await page.getByTestId('back-to-chats').click();
 
-  const rail = page.getByTestId('canvas-resident-rail');
-  if (await rail.isVisible()) await rail.click();
+  await openCanvas(page);
   const button = page.getByTestId('canvas-search-button');
   await button.click();
   const search = page.getByTestId('canvas-search');

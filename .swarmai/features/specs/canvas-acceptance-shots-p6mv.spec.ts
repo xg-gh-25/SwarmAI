@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { freshTab, tabList } from './chat-helpers';
+import { freshTab, openCanvas, tabList } from './chat-helpers';
 
 // Two Hive runs came back to the chat that sent them, each with files: one changed code (its
 // record holds a bundle of commits), one made what it was asked for. The sandbox has no Hive,
@@ -97,8 +97,7 @@ test('pictures that came back with a code change are its acceptance screenshots,
   const mine = tabList(page).filter({ hasText: 'acceptance pictures walk' }).last();
   await mine.click();
   await expect(mine).toHaveAttribute('aria-selected', 'true');
-  const rail = page.getByTestId('canvas-resident-rail');
-  if (await rail.isVisible()) await rail.click();
+  await openCanvas(page);
 
   // Artifacts: the report, and the picture that was asked for
   const rows = page.getByTestId('canvas-output-row').filter({ visible: true });

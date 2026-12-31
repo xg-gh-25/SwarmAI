@@ -46,7 +46,6 @@ test('settings a chat asks for are saved once approved, and not when the page ch
   await expect(card).toContainText('不管发哪里都要守住的');
   await expect(card).toContainText('小红书');
   await expect(card).toContainText('共 2 处改动');
-  await page.setViewportSize({ width: 1440, height: 1500 });      // the pictures have the whole of it
   await card.scrollIntoViewIfNeeded();
   await card.screenshot({ path: info.outputPath('card.png') });
   await info.attach('screenshot', { path: info.outputPath('card.png'), contentType: 'image/png' });

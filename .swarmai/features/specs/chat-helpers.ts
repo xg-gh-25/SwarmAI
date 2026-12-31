@@ -59,3 +59,13 @@ export async function freshTab(page: Page) {
   await soleTab(page);
   return { input, tabs: tabList(page) };
 }
+
+/** Have the Canvas open beside the chat. It opens by itself when a file appears, also between a
+ *  look at its closed rail and the click on it: that click would wait for a rail that is gone. */
+export async function openCanvas(page: Page) {
+  const rail = page.getByTestId('canvas-resident-rail');
+  await expect(async () => {
+    if (await rail.isVisible()) await rail.click({ timeout: 1000 });
+    await expect(page.getByTestId('canvas-tab-changes')).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+}

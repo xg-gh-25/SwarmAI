@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { freshTab, tabList } from './chat-helpers';
+import { freshTab, openCanvas, tabList } from './chat-helpers';
 
 // A native session's Feature Map replay, as `scripts.feature_map replay` records it: a
 // ledger line under the app data folder carrying the session's 12-hex key (sha256 of its
@@ -52,8 +52,7 @@ test('a native session\'s replay shows in its Canvas Changes tab', { tag: '@star
   const mine = tabList(page).filter({ hasText: 'feature checks walk' }).last();
   await mine.click();
   await expect(mine).toHaveAttribute('aria-selected', 'true');
-  const rail = page.getByTestId('canvas-resident-rail');
-  if (await rail.isVisible()) await rail.click();
+  await openCanvas(page);
   await page.getByTestId('canvas-tab-changes').click();        // opening the tab reads Changes again
 
   const nav = page.getByTestId('changes-nav');

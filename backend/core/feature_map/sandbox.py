@@ -42,11 +42,13 @@ The repo's commands do not decide it:
   per target (``prepare``). A target that keeps its data under ``{state_dir}`` starts
   every state from a clean app; what it keeps elsewhere (``HOME``, the checkout) is
   shared by the states;
-- **groups** (``group``): replay can run one start state's walks in several groups at
-  once. Each group is this sandbox seen with its own services on its own ports, its own
-  state folder and ``HOME``, so its walks have an app to themselves as they do in a replay
+- **groups** (``group``): replay can run walks, of one start state or of several, in several
+  groups at once. Each group is this sandbox seen with its own services on its own ports, its
+  own state folder and ``HOME``, so its walks have an app to themselves as they do in a replay
   that runs them one by one; the folder, the prepared checkout, the key and the services
   declared ``shared`` (they keep no state: a server of built files) are the first group's.
+  Those are started once, before any start state (``serve``), and stay up while the groups go
+  from state to state, until ``end_groups``.
   The browser of every group is given the first group's ports (``browser_env``: a build may
   hold them) and the group's own proxy sends each to the group's service;
 - removed after the run unless ``keep``;
@@ -102,10 +104,11 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Callable, Iterable, Mapping
 
-from core.feature_map.files import FeatureMap, Target
+from core.feature_map.files import FeatureMap, Service, Target
 from core.feature_map.key_proxy import KeyProxy
 from core.feature_map import replay_user
 from core.feature_map.replay_user import ReplayUser, home_only, replay_path
@@ -471,6 +474,13 @@ def _kill_group(proc: subprocess.Popen) -> None:
     kill_group(proc, grace=3)              # the child's own group (new session), never ours
 
 
+def _kill_groups(procs: list[subprocess.Popen]) -> None:
+    """Each of *procs* and its group, at once: each may take its whole grace to end."""
+    if procs:
+        with ThreadPoolExecutor(max_workers=len(procs)) as pool:
+            list(pool.map(_kill_group, procs))
+
+
 class Sandbox:
     """``with Sandbox(root) as sb: sb.fresh_start(fmap, target, "home");
     sb.setup(fmap, target, "home")``."""
@@ -490,6 +500,8 @@ class Sandbox:
         self.checkout: Path | None = None
         self.ports: dict[str, int] = {}
         self.procs: list[tuple[str, subprocess.Popen]] = []
+        self.serving: dict[str, subprocess.Popen] | None = None  # the shared services (serve)
+        self._serve_lock = threading.Lock()     # one group starts one that ended again
         self.prepared: set[str] = set()         # targets whose ports and prepare are done
         self.running: set[str] = set()          # targets whose services are up
         self.state_dir: Path | None = None      # the current start state's folder
@@ -571,7 +583,7 @@ class Sandbox:
         g = copy.copy(self)
         self._made += 1
         g.n, g.first, g._made = len(self.groups) + 1, self, self._made
-        g.groups, g.procs, g._tasks = [], [], set()
+        g.groups, g.procs, g.serving, g._tasks = [], [], None, set()
         g.logs, g._log_fds, g.running, g._proxy = {}, {}, set(), None
         taken = {p for s in (self, *self.groups) for p in s.ports.values()}
         g.ports = dict(self.ports)
@@ -585,12 +597,32 @@ class Sandbox:
         return g
 
     def end_groups(self) -> None:
-        """Stop the groups and let them go: the next target's groups have its own ports."""
+        """Stop the groups and the shared services and let them go: the next target's have its
+        own ports."""
         for g in self.groups:
             g.stop()
             g.close_proxy()
             g._close_log_files()
         self.groups.clear()
+        self._end(list((self.serving or {}).items()))
+        self.serving = None
+
+    def serve(self, fmap: FeatureMap, target: Target) -> bool:
+        """Start the ``shared`` services of *target* and of the targets it needs, for every start
+        state and group until ``end_groups``. False, and none is left, when one is not ready by
+        itself: it needs a service of a group, so it is started with those in each state."""
+        self.stop()
+        self.serving = {}
+        try:
+            for t in self._with_needs(fmap, target):
+                for svc in t.services:
+                    if svc.shared:
+                        self._serve(t, svc)
+        except SandboxError:
+            self._end(list(self.serving.items()))
+            self.serving = None
+            return False
+        return True
 
     @property
     def home_dir(self) -> Path:
@@ -610,12 +642,11 @@ class Sandbox:
         with self._lock:                   # popen: started before this and in _tasks, or refused
             for s in everyone:
                 s.closing = True
-        procs = [p for s in everyone for p in [*s._tasks, *(p for _sid, p in s.procs)]]
-        if procs:                          # at once: each may take its whole grace to end
-            with ThreadPoolExecutor(max_workers=len(procs)) as pool:
-                list(pool.map(_kill_group, procs))
+        _kill_groups([p for s in everyone for p in
+                      [*s._tasks, *(p for _sid, p in [*s.procs, *(s.serving or {}).items()])]])
         for s in everyone:
             s.procs.clear()
+            (s.serving or {}).clear()
 
     def browser_proxy(self) -> str:
         """The URL of the proxy the replay browser and request fixture reach loopback
@@ -851,6 +882,8 @@ class Sandbox:
                               stdout=self._log(log), stderr=subprocess.STDOUT)
         except FileNotFoundError as exc:
             raise SandboxError(f"needs {argv[0]}", str(exc)) from exc
+        except OSError as exc:             # no execute bit, say: this step's failure alone
+            raise SandboxError(reason, f"{argv[0]} could not be started: {exc}") from exc
         try:
             proc.wait(timeout=STEP_TIMEOUT_S)
         except subprocess.TimeoutExpired as exc:
@@ -899,33 +932,58 @@ class Sandbox:
             return
         self.prepare(fmap, target)
         for svc in target.services:
-            if self.n and svc.shared:
-                continue                   # the first group's serves this one too
-            port = self.ports[svc.id]
-            ready = loopback_url(self.expand(svc.ready), f"{svc.id} ready")   # before it starts
-            if _answers(port):
-                raise SandboxError("port taken", f"127.0.0.1:{port} answers before {svc.id} started")
-            log = f"{target.id}-{svc.id}.log"
-            self.logs[svc.id] = log
-            argv = [self.expand(a) for a in svc.argv]
-            try:
-                proc = self.popen(argv, cwd=self._cwd(target), env=self.env(target),
-                                  stdout=self._log(log), stderr=subprocess.STDOUT)
-            except FileNotFoundError as exc:
-                raise SandboxError(f"needs {argv[0]}", str(exc)) from exc
-            self.procs.append((svc.id, proc))
-            self._tasks.discard(proc)
-            self._wait_ready(target, svc.id, ready, proc)
+            if svc.shared and self.first.serving is not None:
+                self.first._serve(target, svc)
+            elif not (svc.shared and self.n):       # the first group's serves this one too
+                self._start_service(target, svc, lambda proc, sid=svc.id: self.procs.append((sid, proc)))
         self.running.add(target.id)
 
+    def _serve(self, target: Target, svc: Service) -> None:
+        """Have the shared service *svc* running and ready: the one there is, or a new one when
+        there is none yet or it ended (a walk may have brought it down). Its ``{state_dir}`` is
+        no start state's: it keeps no state."""
+        none = str(self.dir / "state" / PREPARE_STATE)
+        with self._serve_lock:
+            proc = self.serving.get(svc.id)
+            if proc is not None and proc.poll() is None:
+                return
+            if proc is not None:
+                self._end([(svc.id, proc)])        # what it left in its group
+            self._start_service(
+                replace(target, env={k: v.replace("{state_dir}", none) for k, v in target.env.items()}),
+                replace(svc, argv=tuple(a.replace("{state_dir}", none) for a in svc.argv)),
+                lambda new: self.serving.__setitem__(svc.id, new))
+
+    def _start_service(self, target: Target, svc: Service, note: Callable[[subprocess.Popen], None]) -> None:
+        """Start *svc* of *target*, give its process to *note* and wait until it is ready."""
+        port = self.ports[svc.id]
+        ready = loopback_url(self.expand(svc.ready), f"{svc.id} ready")   # before it starts
+        if _answers(port):
+            raise SandboxError("port taken", f"127.0.0.1:{port} answers before {svc.id} started")
+        log = f"{target.id}-{svc.id}.log"
+        self.logs[svc.id] = log
+        argv = [self.expand(a) for a in svc.argv]
+        try:
+            proc = self.popen(argv, cwd=self._cwd(target), env=self.env(target),
+                              stdout=self._log(log), stderr=subprocess.STDOUT)
+        except FileNotFoundError as exc:
+            raise SandboxError(f"needs {argv[0]}", str(exc)) from exc
+        except OSError as exc:
+            raise SandboxError("launch failed", f"{argv[0]} could not be started: {exc}") from exc
+        note(proc)
+        self._tasks.discard(proc)
+        self._wait_ready(target, svc.id, ready, proc)
+
     def stop(self) -> None:
-        """Stop every running service (each one's whole group), then wait until their
-        ports are closed, so the next start finds them free."""
-        ports = [self.ports[sid] for sid, _proc in self.procs if sid in self.ports]
-        for _sid, proc in reversed(self.procs):
-            _kill_group(proc)
+        """Stop every running service but the shared ones (each one's whole group), then wait
+        until their ports are closed, so the next start finds them free."""
+        self._end(self.procs)
         self.procs.clear()
         self.running.clear()
+
+    def _end(self, procs: list[tuple[str, subprocess.Popen]]) -> None:
+        ports = [self.ports[sid] for sid, _proc in procs if sid in self.ports]
+        _kill_groups([proc for _sid, proc in procs])
         deadline = time.monotonic() + PORT_CLOSE_S
         for port in ports:
             while _answers(port) and time.monotonic() < deadline:
@@ -933,8 +991,8 @@ class Sandbox:
 
     def fresh_start(self, fmap: FeatureMap, target: Target, state: str) -> None:
         """Begin start state *state* of *target* from fresh services: stop every running
-        service, give the state an empty folder (``{state_dir}``), then start *target* and
-        the targets it needs again. The state's own setup is ``setup``. A state name two
+        service but the shared ones, give the state an empty folder (``{state_dir}``), then start
+        *target* and the targets it needs again. The state's own setup is ``setup``. A state name two
         targets share names the same folder, emptied again for each."""
         base = self.home_dir / "state"
         folder = base / state
@@ -1000,12 +1058,16 @@ class Sandbox:
                 problem = self.user.copy(src, dest)
                 if problem:
                     raise SandboxError("launch failed", f"fixture {st.fixture}: {problem}")
-            elif src.is_dir():
-                shutil.copytree(src, dest, dirs_exist_ok=True)
-            elif src.is_file():
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dest)
-            else:
+            elif not (src.is_dir() or src.is_file()):
                 raise SandboxError("bad file", f"fixture {st.fixture} does not exist")
+            else:
+                try:
+                    if src.is_dir():
+                        shutil.copytree(src, dest, dirs_exist_ok=True)
+                    else:
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, dest)
+                except OSError as exc:         # this state's failure alone
+                    raise SandboxError("launch failed", f"fixture {st.fixture}: {exc}") from exc
         for i, argv in enumerate(st.setup):
             self._run(argv, target, "launch failed", f"setup-{state}-{i}")

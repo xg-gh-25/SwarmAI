@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { freshTab, tabList } from './chat-helpers';
+import { freshTab, openCanvas, tabList } from './chat-helpers';
 
 // Two runs one `dispatch-many` sent (one plan, packages W1 and W2), as the Swarm Out routes
 // answer them, stubbed: the sandbox has no Hive. The Canvas Runs tab of the session that
@@ -73,8 +73,7 @@ test('the runs of one dispatch-many are one group in Canvas Runs, J walks them',
   const mine = tabList(page).filter({ hasText: 'runs group walk' }).last();
   await mine.click();
   await expect(mine).toHaveAttribute('aria-selected', 'true');
-  const rail = page.getByTestId('canvas-resident-rail');
-  if (await rail.isVisible()) await rail.click();
+  await openCanvas(page);
   await page.getByTestId('canvas-tab-runs').click();
   const runs = page.getByTestId('canvas-runs');
   const task = runs.getByTestId('rl-card');

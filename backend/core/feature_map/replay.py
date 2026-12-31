@@ -30,16 +30,18 @@ the pinned package, so a spec's ``import '@playwright/test'`` resolves the produ
 even when the repo has its own (Node takes the nearest ``node_modules``; the link
 realpaths to the same module instance the CLI runs).
 
-A state's walks run in **groups** at once (``_group_count``), each with services, state and a
-HOME of its own (``Sandbox.group``) and a list of its specs, each whole in one viewport
-(Playwright's ``--test-list``; ``_share_out`` evens the groups by the seconds each walk took
-last time), one test at a time in each: a walk still has the app to itself, and no spec needs
-to know. Only a target that
-names its stateless services (``shared: true``) is split, since a build holds the first
-group's ports. A listed test its group does not report is ``not_run``, never left out.
+**Parts run in groups at once** (``_group_count``). A part (``_parts``) is a start state's walks,
+or some of its specs, each whole in one viewport (Playwright's ``--test-list``), when the
+state's walks would take longer than their share of the time (the seconds each walk took last
+time). A group is services, state and a HOME of its own (``Sandbox.group``); it takes the
+longest part left, begins its start state from fresh services, runs its walks one at a time and
+takes the next: a walk still has the app to itself, and no spec needs to know. A state that does
+not start leaves only its own walks not run. Only a target that names its stateless services
+(``shared: true``) is replayed so, since a build holds the first group's ports, and only when
+those are ready by themselves (``Sandbox.serve``); another one runs its states in turn. A listed test its group does not report is ``not_run``, never left out.
 
-A spec's start state is its tag ``@start:<name>`` (none = ``default``); ``default`` runs
-first, then the others by name. A command walk (``run:``) runs its argv in the sandbox in
+A spec's start state is its tag ``@start:<name>`` (none = ``default``); in turn, ``default``
+runs first, then the others by name. A command walk (``run:``) runs its argv in the sandbox in
 the ``default`` state, after its specs; exit 0 = pass. Results:
 
     {"feature", "walk", "project", "result": pass|fail|flaky|not_run, "reason",
@@ -57,7 +59,8 @@ import shutil
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from collections import deque
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping
@@ -69,7 +72,7 @@ from core.feature_map.runtime import Runtime, RuntimeUnavailable, ensure, headle
 from core.feature_map.sandbox import KEY_ENV, MAX_GROUPS, Sandbox, SandboxError, _kill_group, loopback_url
 
 PLAYWRIGHT_TIMEOUT_S = 1800     # a hang guard for one Playwright run, never a budget
-GROUP_TESTS = 4                 # a group is worth an app of its own from this many tests
+START_S = 15.0                  # what an app of its own costs: walks that take less stay together
 UNKNOWN_S = 6.0                 # seconds a walk no replay timed is taken for
 GROUP_CPUS = 3                  # cores for a group's app and browser
 GROUP_MEMORY = 2 * 1024 ** 3    # and free memory
@@ -117,10 +120,9 @@ def _link_pinned(folder_copy: Path, rt: Runtime) -> None:
                        capture_output=True, check=True, timeout=30)
 
 
-def _group_count(target, tests: int) -> int:
-    """How many groups *tests* tests (a walk in both viewports is two) run in: one for each
-    ``GROUP_TESTS`` tests, as far as the machine has cores and free memory for an app and a
-    browser each; one when the target names no shared service."""
+def _group_count(target) -> int:
+    """How many groups may run at once: as far as the machine has cores and free memory for an
+    app and a browser each; one when the target names no shared service."""
     if not any(s.shared for s in target.services):
         return 1
     try:
@@ -128,7 +130,7 @@ def _group_count(target, tests: int) -> int:
         room = psutil.virtual_memory().available // GROUP_MEMORY
     except (ImportError, OSError):         # not known: no second app
         room = 1
-    return max(1, min(MAX_GROUPS, tests // GROUP_TESTS, (os.cpu_count() or 1) // GROUP_CPUS, room))
+    return max(1, min(MAX_GROUPS, (os.cpu_count() or 1) // GROUP_CPUS, room))
 
 
 @dataclass(frozen=True)
@@ -162,6 +164,35 @@ def _share_out(tests: list[_Test], n: int, seconds: Callable[[_Test], float]) ->
         mine += units[u]
         groups[i] = (took + cost[u], i, mine)
     return [mine for _t, _i, mine in groups if mine]
+
+
+@dataclass
+class _Part:
+    """What a group runs from one fresh start: tests of one start state, all of them or (*lines*,
+    what a ``--test-list`` file names) some of its specs, and its command walks."""
+    name: str                   # its own among the parts of the target: files are named after it
+    state: str
+    tests: list[_Test]
+    lines: list[str] | None = None
+    commands: list[Feature] = field(default_factory=list)
+
+
+def _parts(states: Mapping[str, list[_Test]], commands: list[Feature], groups: int,
+           seconds: Callable[[_Test], float]) -> list[_Part]:
+    """Each start state's tests, ``default`` first (with the *commands*), in one part, or in as
+    many as keep each near its share of all the seconds over *groups*; walks shorter than an
+    app takes to start (``START_S``) are not taken apart."""
+    share = max(sum(seconds(t) for ts in states.values() for t in ts) / groups, START_S)
+    out = []
+    for state in sorted(states, key=lambda s: (s != "default", s)):
+        n = min(groups, max(1, math.ceil(sum(map(seconds, states[state])) / share)))
+        shares = _share_out(states[state], n, seconds) or [[]]
+        for i, tests in enumerate(shares):
+            split = len(shares) > 1
+            out.append(_Part(f"{state}.{i}" if split else state, state, tests,       # '.': in no state name
+                             sorted({t.unit for t in tests}) if split else None,
+                             commands if state == "default" and i == 0 else []))
+    return out
 
 
 def _config(sb: Sandbox, folder_copy: Path, rt: Runtime, base_url: str, locale: str,
@@ -274,14 +305,12 @@ def _list_states(target, sb: Sandbox, rt: Runtime, folder_copy: Path, base_url: 
     return states
 
 
-def _run_state(target, state: str, spec_files: set[str], by_spec: dict[str, Feature],
-               sb: Sandbox, rt: Runtime, folder_copy: Path, base_url: str,
-               lines: list[str] | None = None, every_window: bool = True) -> list[dict]:
-    """Run the tests of *spec_files* tagged for *state* on the running services, or those
-    *lines* of a ``--test-list`` name: their results."""
-    part = f".{sb.n}" if sb.n else ""       # '.': in no state name
-    report_path = sb.dir / f"report-{target.id}-{state}{part}.json"
-    out_dir = sb.dir / f"out-{target.id}-{state}{part}"
+def _run_part(target, part: _Part, by_spec: dict[str, Feature], sb: Sandbox, rt: Runtime,
+              folder_copy: Path, base_url: str, every_window: bool = True) -> list[dict]:
+    """Run the tests of *part* on the running services of *sb*: their results."""
+    state = part.state
+    report_path = sb.dir / f"report-{target.id}-{part.name}.json"
+    out_dir = sb.dir / f"out-{target.id}-{part.name}"
     cfg = _config(sb, folder_copy, rt, base_url, target.locale, out_dir, report_path, every_window)
     args = ["--config", str(cfg)]
     # this state's tests only (by their @start tag)
@@ -289,10 +318,10 @@ def _run_state(target, state: str, spec_files: set[str], by_spec: dict[str, Feat
         args += ["--grep", rf"@start:{re.escape(state)}\b"]
     else:
         args += ["--grep-invert", r"@start:(?!default\b)"]
-    if lines is not None:
-        args += ["--test-list", str(sb.write_new("tests", ".txt", "\n".join(lines) + "\n"))]
+    if part.lines is not None:
+        args += ["--test-list", str(sb.write_new("tests", ".txt", "\n".join(part.lines) + "\n"))]
     started = time.monotonic()
-    _pw(rt, sb, target, [*args, *sorted(spec_files)], folder_copy)
+    _pw(rt, sb, target, [*args, *sorted({t.file for t in part.tests})], folder_copy)
     try:
         report = json.loads(sb.read_new(report_path))
     except (OSError, json.JSONDecodeError):
@@ -319,130 +348,127 @@ def _run_state(target, state: str, spec_files: set[str], by_spec: dict[str, Feat
     return results
 
 
-def _in_groups(fmap: FeatureMap, target, state: str, tests: list[_Test],
-               by_spec: dict[str, Feature], sb: Sandbox, rt: Runtime, folder_copy: Path,
-               base_url: str, took: Mapping[str, float], every_window: bool = True) -> list[dict]:
-    """``_run_state`` in as many groups as fit (``_group_count``). The first group's services
-    are up and set up; each later one starts and sets up its own. A test its group gives no
-    result (its app did not start, Playwright died) is not run, for that group's reason."""
-    tests = [t for t in tests if t.file in by_spec]
-    if not tests:
-        return []
-    n = _group_count(target, len(tests))
+def _from_fresh(fmap: FeatureMap, target, part: _Part, by_spec: dict[str, Feature], sb: Sandbox,
+                rt: Runtime | None, folder_copy: Path, base_url: str, every_window: bool) -> list[dict]:
+    """*part* in the group *sb*: its start state from fresh services, its tests, its commands. A
+    result for each: one that has none (the app did not start, Playwright died) is not run, for
+    that reason."""
+    results, commands, why = [], part.commands, ("launch failed", "the walk was listed but not run")
     try:
-        while len(sb.groups) < n - 1:
-            sb.group(fmap, target)
-    except SandboxError:
-        n = len(sb.groups) + 1             # no port left: as many as there are
-    parts = [tests] if n == 1 else _share_out(tests, n, lambda t: took.get(
-        walk_key(by_spec[t.file].id, t.walk, t.project), UNKNOWN_S))
-
-    def one(i: int) -> list[dict]:
-        g, why = (sb.groups[i - 1] if i else sb), ("launch failed", "the walk was listed but not run")
-        results: list[dict] = []
         try:
-            if i:
-                g.fresh_start(fmap, target, state)
-                g.setup(fmap, target, state)
-            results = _run_state(target, state, {t.file for t in parts[i]}, by_spec, g, rt,
-                                 folder_copy, base_url,
-                                 sorted({t.unit for t in parts[i]}) if len(parts) > 1 else None,
-                                 every_window)
+            sb.fresh_start(fmap, target, part.state)
+            sb.setup(fmap, target, part.state)
         except SandboxError as exc:
-            why = (exc.reason, exc.detail)
-        finally:
-            if i:
-                g.stop()
+            # a start can depend on the state ({state_dir} in argv, env, ready): only this
+            # part's walks are not run
+            why, commands = (exc.reason, exc.detail), []
+            results += _not_run(part.commands, *why)
+        else:
+            if part.tests:
+                try:
+                    results += _run_part(target, part, by_spec, sb, rt, folder_copy, base_url, every_window)
+                except SandboxError as exc:
+                    why = (exc.reason, exc.detail)
         ran = {(r["feature"], r["walk"], r["project"]) for r in results}
-        for t in parts[i]:
+        for t in part.tests:
             f = by_spec[t.file]
             if (f.id, t.walk, t.project) not in ran:
                 results.append({**_not_run([f], *why)[0], "walk": t.walk, "project": t.project})
-        return results
-
-    if len(parts) < 2:
-        return one(0)
-    pool = ThreadPoolExecutor(max_workers=len(parts), thread_name_prefix="feature-map-group")
-    try:
-        futures = [pool.submit(one, i) for i in range(len(parts))]
-        return [r for f in futures for r in f.result()]
-    except BaseException:
-        sb.halt()                          # the groups' threads end when what they wait for does
-        raise
+        return results + [_command(target, f, sb) for f in commands]
     finally:
-        pool.shutdown(wait=False)          # interrupted: what is left is the caller's to end
+        sb.stop()
+
+
+def _in_groups(fmap: FeatureMap, target, parts: list[_Part], groups: int, sb: Sandbox,
+               cost: Callable[[_Part], float], run: Callable[[_Part, Sandbox], list[dict]]) -> list[dict]:
+    """*run* for every one of *parts*, in *groups* at once (module doc); *sb* is the first. The
+    results in the order of *parts*."""
+    try:
+        while len(sb.groups) + 1 < min(groups, len(parts)):
+            sb.group(fmap, target)
+    except SandboxError:
+        pass                               # no port left: as many as there are
+    results: dict[int, list[dict]] = {}
+    left = deque(range(len(parts)))
+    if sb.groups:
+        left = deque(sorted(left, key=lambda i: -cost(parts[i])))
+
+    def group(g: Sandbox) -> None:
+        while left and not g.closing:
+            try:
+                i = left.popleft()
+            except IndexError:             # another group took the last one
+                return
+            results[i] = run(parts[i], g)
+
+    if not sb.groups:
+        group(sb)
+    else:
+        pool = ThreadPoolExecutor(max_workers=len(sb.groups) + 1, thread_name_prefix="feature-map-group")
+        try:
+            done, _ = wait([pool.submit(group, g) for g in (sb, *sb.groups)], return_when=FIRST_EXCEPTION)
+            for f in done:
+                f.result()
+        except BaseException:
+            sb.halt()                      # the groups' threads end when what they wait for does
+            raise
+        finally:
+            pool.shutdown()                # none is left to write in a sandbox the caller removes
+    return [r for i in sorted(results) for r in results[i]]
 
 
 def _target(fmap: FeatureMap, target, features: list[Feature], sb: Sandbox,
             rt: Runtime | None, folder_copy: Path, took: Mapping[str, float],
             every_window: bool = True) -> list[dict]:
-    """Every selected walk of *target*: prepare once, then per start state (``default``
-    first) fresh services, the state's setup, its specs and, in ``default``, the command
-    walks. An environment failure is a not_run result, never raised."""
-    web = [f for f in features if f.spec]
+    """Every selected walk of *target*: prepare once, then each part (``_parts``) from fresh
+    services, in groups at once where the target allows it. An environment failure is a not_run
+    result, never raised."""
     commands = [f for f in features if f.run]
+    by_spec = {f.spec: f for f in features if f.spec}
     sb.runtime = str(rt.folder) if rt is not None else ""
     try:
         sb.prepare(fmap, target)
     except SandboxError as exc:
         return _not_run(features, exc.reason, exc.detail)
     results: list[dict] = []
-    by_spec = {f.spec: f for f in web}
     states: dict[str, list[_Test]] = {}
     base_url = ""
-    if web:
+    if by_spec:
+        why = ("bad file", "Playwright could not list the specs")
         try:
             base_url = loopback_url(sb.expand(target.base_url or "http://127.0.0.1/"), "base_url")
             listed = _list_states(target, sb, rt, folder_copy, base_url, sorted(by_spec),
                                   every_window)
         except SandboxError as exc:
-            results += _not_run(web, exc.reason, exc.detail)
-            web, by_spec = [], {}
+            listed, why = None, (exc.reason, exc.detail)
+        if listed is None:
+            results += _not_run(list(by_spec.values()), *why)
         else:
-            if listed is None:
-                results += _not_run(web, "bad file", "Playwright could not list the specs")
-                web, by_spec = [], {}
-            else:
-                states = listed
+            found = {s: [t for t in ts if t.file in by_spec] for s, ts in listed.items()}
+            states = {s: ts for s, ts in found.items() if ts}
+            some = {t.file for ts in states.values() for t in ts}
+            results += _not_run([f for spec, f in by_spec.items() if spec not in some],
+                                "bad file", "the spec holds no test")
     if commands:
         states.setdefault("default", [])
-    order = sorted(states, key=lambda s: (s != "default", s))
+    for state in [s for s in states if s not in target.start_states]:
+        specs = {t.file for t in states.pop(state)}
+        results += _not_run([by_spec[f] for f in sorted(specs)] + (commands if state == "default" else []),
+                            "bad file", f"target {target.id} has no start state {state}")
 
-    def walks(state: str) -> list[Feature]:
-        return ([by_spec[f] for f in sorted({t.file for t in states[state]}) if f in by_spec]
-                + (commands if state == "default" else []))
+    def seconds(t: _Test) -> float:
+        return took.get(walk_key(by_spec[t.file].id, t.walk, t.project), UNKNOWN_S)
 
-    seen_specs: set[str] = set()
-    for state in order:
-        if state not in target.start_states:
-            results += _not_run(walks(state), "bad file", f"target {target.id} has no start state {state}")
-            seen_specs |= {t.file for t in states[state]}
-            continue
-        try:
-            sb.fresh_start(fmap, target, state)
-        except SandboxError as exc:
-            # a start can depend on the state ({state_dir} in argv, env, ready): only this
-            # state's walks are not run, and the next state starts again from scratch
-            results += _not_run(walks(state), exc.reason, exc.detail)
-            seen_specs |= {t.file for t in states[state]}
-            continue
-        try:
-            sb.setup(fmap, target, state)
-        except SandboxError as exc:
-            results += _not_run(walks(state), exc.reason, exc.detail)
-            seen_specs |= {t.file for t in states[state]}
-            continue
-        if states[state]:
-            results += _in_groups(fmap, target, state, states[state], by_spec, sb, rt,
-                                  folder_copy, base_url, took, every_window)
-            seen_specs |= {t.file for t in states[state]}
-        if state == "default":
-            for f in commands:
-                results.append(_command(target, f, sb))
-    sb.end_groups()                        # they have this target's ports
-    missing = [f for spec, f in by_spec.items() if spec not in seen_specs]
-    results += _not_run(missing, "bad file", "the spec holds no test")
-    return results
+    groups = _group_count(target)
+    if groups > 1 and states and not sb.serve(fmap, target):
+        groups = 1
+    parts = _parts(states, commands, groups, seconds)
+    try:
+        return results + _in_groups(
+            fmap, target, parts, groups, sb, lambda p: sum(map(seconds, p.tests)),
+            lambda p, g: _from_fresh(fmap, target, p, by_spec, g, rt, folder_copy, base_url, every_window))
+    finally:
+        sb.end_groups()                    # they have this target's ports
 
 
 def _command(target, feature: Feature, sb: Sandbox) -> dict:

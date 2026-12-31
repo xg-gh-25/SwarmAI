@@ -2,7 +2,7 @@
 title: Feature Map — when a change is replayed
 date: 2026-11-23
 created: 2026-11-23
-updated: 2026-12-29
+updated: 2026-12-31
 project: SwarmAI
 ---
 
@@ -249,8 +249,9 @@ fifteen (about a minute).
   older version reads `"**"` as a prefix that is not there: listed as stale, and all walks
   replayed as before.
 - *A walk that looks at every page* must not count as those pages' only owner: a broken shell
-  would then replay the look at the pages and no message. In SwarmAI's map two core walks own
-  the shell, the shared page parts and the style sheet beside it (a test holds this).
+  would then replay the look at the pages and no message. In SwarmAI's map the message walk and
+  the walk that opens a file beside a page own the shell, the shared page parts and the style
+  sheet beside it (a test holds this).
 - *A shared file of the folder* reaches the walks that use it: by import, by the start state
   its script fills, or by name.
 - *Before a release* the step reads the replay's answer: a walk that did not run is not a pass.
@@ -307,12 +308,12 @@ dark and at 120 %, with 68 pictures.
    cases, never a table.
 
 **What every page stands on** (the shell, `look/`, `places/kit.tsx`, the style sheets) reaches the
-two core walks of section 8 and, of the seven, only Bots. The small window's fault was there, and
+message walk, the walk that opens a file beside a page and, of the seven, only Bots. The small window's fault was there, and
 for a reason that holds for shared parts: Bots alone has a list beside its page, so its page is the
 narrowest one, and it draws the most kinds of shared rows with the longest data. All seven would
 add 44 walks and 125 s to each such change, to find in six more places what mostly shows in this one.
 `places/place.css` was owned by the walk of every page alone, so a change to it replayed no message;
-the two core walks own it now.
+those two walks own it now.
 
 **Tagged:** the seven, the two walks that found the other two faults, and one menu that opens
 upwards from the bottom bar (`canvas-send-out`). Not tagged: walks that only assert that their page
@@ -341,3 +342,47 @@ are tagged now.
 *Rejected:* a key in `features.yaml` (older versions stop reading the folder); running again by
 itself what failed in the small window (a second rule for what the tag says); a tag per theme or
 zoom (each is a unit test's question).
+
+## 10. One walk in the core, start states at once (2026-12-31)
+
+**What was found.** A replay of 13 walks took four minutes for two minutes of walking, and the
+rest was waiting: each start state in turn stopped every service, started them again and, when
+signed in, slept 11 seconds. And of those walks five were the core's, replayed for a file nobody
+owned whatever the change was about; no replay for a change was found where one of them had
+caught a page the change broke.
+
+**The rules.**
+
+1. *The core is one walk*: a message is sent and answered. The app starts, the page loads, the
+   backend and the model are reached; what a second core walk adds is time. The four that were
+   in it with this one own what they open: the tab strip and its drafts, stopping a reply, the
+   backend's start, a page with a file beside it. A path a message goes through too (the chat
+   page, the turn's route) names both.
+2. *Start states run at once*, each on services, ports, a state folder and a `HOME` of its own
+   (design 2026-11-18 §6.2).
+3. *A state waits for what it needs by asking*, not for a time: the signed-in states end when the
+   backend's `/health` says it sees the key.
+
+**Measured** on a cloud desktop with 64 cores: one change of the Social Bot and the chat, on the
+same base, before (two runs) and after (five in a row, the same results).
+
+| | before | after |
+|---|---|---|
+| the walks the change reaches | 13 | 8 |
+| the replay | 235 to 238 s | 88 to 103 s |
+| one short walk | 32 s | 32 s |
+
+Every walk has its result after 76 s: 25 to prepare, 8 to start the apps, 10 until the backend's
+next sample sees the key, 33 for the longest walk. The rest is the look at the changed pages'
+pictures, as long as the model takes to answer (12 to 27 s). Ten groups instead of six changed
+nothing for this change and took a replay of 56 walks from 146 s to 127 s, so the limit stays.
+
+*Rejected: the next replay of the same app uses what `prepare` made.* Built and measured. Keeping
+the checkout as the walks left it took a repeated short walk from 32 to 11 s, but a walk then
+passes on what an earlier walk changed, on code the checkout does not have. Keeping a copy taken
+right after `prepare` is sound there, but copying 1.5 GB of files just installed takes 20 s: the
+first replay of a change went from 84 to 106 s to save 19 s on the next one, and it must also know
+what a repository's `prepare` reads and writes in the feature folder.
+
+**What it gives up.** A fault in one of the four walks' ground through a file nobody owns is found
+before a release, not by the change that made it.

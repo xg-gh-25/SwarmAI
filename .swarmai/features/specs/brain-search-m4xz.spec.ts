@@ -2,6 +2,10 @@ import { test, expect } from '@playwright/test';
 
 // The model is the stand-in: what it writes and chooses is in fixtures/model/scripts
 // (tool-search_words.yaml, tool-best_notes.yaml); what is known is about an export button (fixtures/what_swarm_sees).
+
+// the walk ends with the model refused, and the walks after it in this state talk to the same one
+test.afterEach(async ({ request }) => { await request.post(`${process.env.ANTHROPIC_BEDROCK_BASE_URL}/fm/allow`); });
+
 test('a search in Chinese finds the English entry, and nothing that stands moves', { tag: '@start:known' }, async ({ page, request }) => {
   await page.goto('/');
   await page.getByTestId('nav-brain').click();

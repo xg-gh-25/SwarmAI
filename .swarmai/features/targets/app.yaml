@@ -133,8 +133,8 @@ start_states:
       - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
          "{checkout}/.swarmai/features/fixtures/busy_app/seed.py"]
-  # signed in with a (fake) Bedrock API key, so chat reaches the stand-in; the last step
-  # lets the backend's 10 s readiness sample see the key before a page loads
+  # signed in with a (fake) Bedrock API key, so chat reaches the stand-in; the last step waits
+  # until the backend says it sees the key, before a page loads (fixtures/signed_in.py)
   chat:
     setup:
       - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
@@ -142,7 +142,8 @@ start_states:
          "http://127.0.0.1:{port.api}/api/system/bedrock-api-key"]
       - [curl, -sf, -X, POST, -H, "content-type: application/json", -d, '{"method": "bedrock_api_key"}',
          "http://127.0.0.1:{port.api}/api/system/auth-method"]
-      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c, "import time; time.sleep(11)"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/signed_in.py", "http://127.0.0.1:{port.api}/health"]
   # the same, with a repository bound to a Brain (fixtures/bound_repo/seed.py)
   bound-repo:
     setup:
@@ -153,7 +154,8 @@ start_states:
          "http://127.0.0.1:{port.api}/api/system/auth-method"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
          "{checkout}/.swarmai/features/fixtures/bound_repo/seed.py"]
-      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c, "import time; time.sleep(11)"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/signed_in.py", "http://127.0.0.1:{port.api}/health"]
   # the same, in an app that knows things: two documents, two earlier chats and a Brain, all
   # about an export button (fixtures/what_swarm_sees/seed.py)
   known:
@@ -165,7 +167,8 @@ start_states:
          "http://127.0.0.1:{port.api}/api/system/auth-method"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
          "{checkout}/.swarmai/features/fixtures/what_swarm_sees/seed.py"]
-      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c, "import time; time.sleep(11)"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/signed_in.py", "http://127.0.0.1:{port.api}/health"]
   # one thing learned today, its text longer than is sent at once (fixtures/long_unit/seed.py)
   long-unit:
     setup:
@@ -183,7 +186,8 @@ start_states:
          "http://127.0.0.1:{port.api}/api/system/auth-method"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
          "{checkout}/.swarmai/features/fixtures/publish_bot/seed.py", "{state_dir}/material"]
-      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c, "import time; time.sleep(11)"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/signed_in.py", "http://127.0.0.1:{port.api}/health"]
   # the same for a person who had the Bot before it: its posts, topics and settings were moved; one topic asks
   publish-later:
     setup:
@@ -194,4 +198,5 @@ start_states:
          "http://127.0.0.1:{port.api}/api/system/auth-method"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
          "{checkout}/.swarmai/features/fixtures/publish_bot/seed.py", "{state_dir}/material", --later]
-      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c, "import time; time.sleep(11)"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/signed_in.py", "http://127.0.0.1:{port.api}/health"]

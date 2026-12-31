@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { freshTab } from './chat-helpers';
+import { freshTab, openCanvas } from './chat-helpers';
 import { fillRepo } from './walk-repo';
 
 // The scripted model (fixtures/model/scripts/hive-landing.yaml) merges the change as a
@@ -45,8 +45,7 @@ test('what a chat brought in from a Hive is on its card and in its Canvas', { ta
   await landing.getByRole('button', { name: 'Show diff' }).click();
   await expect(landing.getByTestId('change-diff')).toContainText('+Sign in once a day.');
 
-  const rail = page.getByTestId('canvas-resident-rail');
-  if (await rail.isVisible()) await rail.click();
+  await openCanvas(page);
   await page.getByTestId('canvas-tab-changes').click();
   const row = page.getByTestId('changes-nav').getByTestId('changes-landing');
   await expect(row).toHaveCount(1);

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { freshTab } from './chat-helpers';
+import { freshTab, openCanvas } from './chat-helpers';
 import { fillRepo } from './walk-repo';
 
 // The scripted model (fixtures/model/scripts/not-merged*.yaml) does the rest as an agent does:
@@ -15,8 +15,7 @@ test('work a script did in the chat\'s own worktree is under Not merged yet, the
   // the turn's card: every file, though no call named one
   await expect(page.getByTestId('turn-changes').filter({ visible: true }).getByTestId('change-row')).toHaveCount(5);
 
-  const rail = page.getByTestId('canvas-resident-rail');
-  if (await rail.isVisible()) await rail.click();
+  await openCanvas(page);
   await page.getByTestId('canvas-tab-changes').click();
   const nav = page.getByTestId('changes-nav');
   const work = nav.getByTestId('changes-unmerged');
