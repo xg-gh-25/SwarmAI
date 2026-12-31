@@ -21,7 +21,7 @@ from core.manifest_loader import ManifestLoader, SkillManifest
 
 
 @pytest.fixture(autouse=True)
-def _clean():
+def _clean(real_npm_check):
     ml._npm_global_cache.clear()
     for k in [k for k in ml._manifest_cache if k.startswith("_deps_checked_")]:
         ml._manifest_cache.pop(k, None)

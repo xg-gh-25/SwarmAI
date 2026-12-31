@@ -3,7 +3,9 @@
 import type { Block, Channel, ChannelPage, ChannelSettings, Comment, Finding, NoteRead, Post, PostRow, Run, Shared, SocialBot, SocialWindow, Topic, WindowStep } from '../routes';
 
 const DAY = 86_400_000;
-export const ago = (days: number, minutes = 0) => new Date(Date.now() - days * DAY - minutes * 60_000).toISOString();
+// one moment for all of a file's data: two posts of the same day are of the same time, whichever is made first
+const NOW = Date.now();
+export const ago = (days: number, minutes = 0) => new Date(NOW - days * DAY - minutes * 60_000).toISOString();
 /** Earlier today, whatever the hour the test runs at. */
 export const earlier = () => new Date(Math.max(new Date().setHours(0, 0, 1, 0), Date.now() - 40 * 60_000)).toISOString();
 

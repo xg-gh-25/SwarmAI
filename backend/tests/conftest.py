@@ -798,23 +798,38 @@ def _cleanup_test_db():
         pass
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _no_npm_check():
+    """No test checks a skill's npm dependencies by itself.
+
+    The app's startup hands that check (``npm list -g``, then a global install of what is
+    missing) to a background thread that outlives the app and the test: turned off only while a
+    test's app ran, a slow thread ran npm inside a later test, which the process-leak guard then
+    failed, and a test must never install global packages. So it is off for the whole session;
+    ``tests/test_startup_npm_deps.py`` takes the real one (``real_npm_check``)."""
+    from core.manifest_loader import ManifestLoader
+    real = ManifestLoader.__dict__["ensure_dependencies"]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(ManifestLoader, "ensure_dependencies", classmethod(lambda cls, manifest: []))
+        yield real
+
+
+@pytest.fixture
+def real_npm_check(_no_npm_check, monkeypatch):
+    from core.manifest_loader import ManifestLoader
+    monkeypatch.setattr(ManifestLoader, "ensure_dependencies", _no_npm_check)
+
+
 @pytest.fixture
 def client() -> Generator[TestClient, None, None]:
     """The full app as the desktop app calls it: every request carries the person key
     (core/caller_identity.py; a write without a credential is 401).
 
-    Its startup projects the skills, and a skill's npm dependencies are checked with
-    ``npm list -g`` (and installed globally when missing) on a background thread that can
-    outlive the test: the process-leak guard then fails it, and a test must never install
-    global npm packages on the machine running it. The app starts here with that step
-    turned off; ``tests/test_startup_npm_deps.py`` tests it directly."""
+    Its startup projects the skills; the npm check that follows is off (``_no_npm_check``)."""
     from main import app
     from core import caller_identity
-    from core.manifest_loader import ManifestLoader
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(ManifestLoader, "ensure_dependencies", classmethod(lambda cls, manifest: []))
-        with TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()}) as test_client:
-            yield test_client
+    with TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()}) as test_client:
+        yield test_client
 
 
 @pytest.fixture
