@@ -1,7 +1,7 @@
 ---
 title: "Autonomous Pipeline: High-Level Design"
 created: 2026-08-31
-updated: 2026-12-15
+updated: 2026-12-31
 tags: [architecture, pipeline, hld, autonomous-delivery, quality-gates]
 project: SwarmAI
 status: current
@@ -34,7 +34,7 @@ say "done" when it is not.
 
 | # | Objective | How Measured |
 |---|-----------|--------------|
-| O1 | What lands is the code that was tested, and anything no reviewer saw is named | Landing checks: the TEST report is on this exact code tree, the commit's tree is exactly that code, and whatever changed after the last review round is listed with its lines in the REPORT (which stays in the run's records) |
+| O1 | What lands is the code that was tested, and anything no reviewer saw is named | Landing checks: the TEST report is on this exact code tree, or on this same change before main moved, the commit's tree is exactly that code, and whatever changed after the last review round is listed with its lines in the REPORT (which stays in the run's records) |
 | O2 | Model output never decides on its own whether work advances | Every stage exit and the landing are deterministic checks in `core/run_protocol/`; an expert's opinion never blocks landing |
 | O3 | A run always ends in a known state | Every loop is capped; a run ends landed, not landed with its reason, or abandoned, never silently half-done |
 | O4 | Each run leaves the system smarter than the last | REFLECT sends the run's report to CDF: delivered work, decisions, corrections, practices, gaps |
@@ -99,7 +99,7 @@ and the earlier it fires the cheaper the failure it catches.
 | **Gate-0** | the framing | inside EVALUATE (bugfix, or a request with 2+ readings) | wrong problem, a fix that is already a no-op, unstated ambiguity, unverifiable acceptance criteria. A skeptic expert, 2 rounds max; can end the run before code |
 | **Stage checks** | each stage's document | every stage exit | missing or invalid requirements, design spec or validation report; the whole roster runs and returns every failure together |
 | **REVIEW** | the code | after BUILD, once per run | correctness (always) and security (when the change is declared security-relevant); a second round rechecks every fix, a fix to behavior is proven by a test plus a mutation check |
-| **Landing checks** | what lands | inside DELIVER | a review of the run completed, and what differs from the code it last saw is named with its lines; tests pass on this exact code; the commit's tree is exactly the tested code, with no REPORT or other run file in it; main has not moved (else sync and test again) |
+| **Landing checks** | what lands | inside DELIVER | a review of the run completed, and what differs from the code it last saw is named with its lines; tests pass on this exact change; the commit's tree is exactly that code, with no REPORT or other run file in it; when main has moved, the run syncs, and tests again only if its change is no longer the one that was tested |
 
 An expert's opinion never blocks landing: an open HIGH finding is listed as a residual risk
 in the REPORT. A failed check is never a question for the person: it is fixed, or the run
@@ -123,7 +123,7 @@ written by CDF.
 | D1 | **One orchestrator owns the judgment**, not multi-agent orchestration | N agents communicating by message | Role-switching keeps full context at zero transfer cost. Sub-agents appear only where independence is the point (review experts, Gate-0) or for self-contained parts handed to Hives, whose results the orchestrator judges. | No |
 | D2 | **Deterministic checks decide, experts only find** | Let the reviewer's verdict block or pass | A model's verdict is not reproducible, and a blocking opinion makes runs stall on taste. Code checks facts (a review completed, tests pass on this tree, what changed since the review is named); findings the experts raise are fixed or listed as residual risk. | No |
 | D3 | **Land one local commit, never push** | Open a PR, auto-merge | The run must be completable offline, and crossing to a remote is the person's decision. The person reads the REPORT and pushes. | No, reversible policy choice |
-| D4 | **Every loop is capped** | Iterate until quality converges | An uncapped loop turns a hard problem into an endless run. Gate-0 has 2 rounds, REVIEW two rounds per run (the review, then one recheck of its fixes; no later change opens another, and the REPORT names what no reviewer saw), landing fails at most three times. After that the run ends with its reason. | No |
+| D4 | **Every loop is capped** | Iterate until quality converges | An uncapped loop turns a hard problem into an endless run. Gate-0 has 2 rounds, REVIEW two rounds per run (the review, then one recheck of its fixes; no later change opens another; what is still open and affects use is fixed before the final checks, each with its test, and the REPORT names what no reviewer saw), landing fails at most three times. After that the run ends with its reason. | No |
 | D5 | **Ask the person only for a real decision** | Ask whenever unsure, or whenever a check fails | A question for a failed check hands the agent's work back. Only a requirement with 2+ readings, or an irreversible or high-risk trade-off, becomes a question: 2–3 options each, at most 2 per run. | No |
 | D6 | **Each run in its own worktree** | Edit the shared checkout | Other sessions edit the same repo at the same time. A worktree makes the run's change exactly what it reviewed and tested. | No |
 
@@ -159,7 +159,7 @@ keep their approval prompts.
 | PLAN refused three times | PLAN marked degraded; run goes on to BUILD without a design spec | REVIEW and TEST still decide; the audit says PLAN was refused |
 | An expert's answer cannot be read | Asked once more with the parser's reasons | A second unreadable answer is not asked again; the checks decide |
 | A HIGH finding is still open after the recheck | Listed as residual risk | The person sees it in the REPORT before pushing |
-| Main moved during DELIVER | Sync; if the run's files were touched, test again | A merge conflict is resolved in the worktree; it does not use up a landing failure |
+| Main moved during DELIVER | Sync; the TEST report stands while the run's change is the same change (the same lines added and removed in the same files), whatever files main changed; otherwise test again | A merge conflict is resolved in the worktree; it does not use up a landing failure |
 | The session that ran it is gone | Run is paused | Another session takes over once the first is not streaming, then resumes |
 | DDD guidance is stale or wrong | The run follows bad guidance | REFLECT records a correction or a replacement for that entry through CDF |
 

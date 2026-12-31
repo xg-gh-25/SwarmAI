@@ -235,7 +235,7 @@ A `full` or `bugfix` run has 8 stages. Smaller profiles drop some: `trivial` has
 
 ### How a run decides it can land
 
-There is no score and no "push-ready" verdict. A change lands only when deterministic checks pass: the stage documents are valid; a review of the run completed, and whatever changed after its last round is named with its lines in the REPORT; the test report has no failed command and was recorded on that same code; the commit holds only that code (the REPORT stays in the run's records); and main has not moved since the run started (if it has, the run syncs and tests again).
+There is no score and no "push-ready" verdict. A change lands only when deterministic checks pass: the stage documents are valid; a review of the run completed, and whatever changed after its last round is named with its lines in the REPORT; the test report has no failed command and was recorded on that same change; the commit holds only that code (the REPORT stays in the run's records); and when main has moved since the run started, the run syncs first, and tests again if its change is no longer the one that was tested.
 
 An expert's opinion informs; it does not block landing. An unresolved high-severity finding is listed in the REPORT as a residual risk. One exception sits at the start: if Gate-0 twice finds the framing wrong, or finds the change already done, the run ends before any code. Every loop has a limit, so a run ends landed or not landed with a stated reason. Landing is a commit on the local main branch. The Pipeline never pushes and opens no pull request.
 

@@ -147,7 +147,7 @@ EVENT_SPECS: dict[str, EventSpec] = {
                     # (findings.mutation_summary); no_mutation: why none could be
                     # written (the audit lists it). A behavior / contract proof has one
                     "mutation": dict, "no_mutation": str,
-                    # after_rounds: the fix of a HIGH left open by the last review round,
+                    # after_rounds: the fix of a finding left open by the last review round,
                     # closed by its test alone: no expert judged it (findings._proof)
                     "after_rounds": bool,
                     # basis: "file" when a diff_assertion was judged on the file (the R1
@@ -173,7 +173,9 @@ EVENT_SPECS: dict[str, EventSpec] = {
                                 # adds (validation_report.settle_mutation)
                                 "mutation": dict,
                                 # the Brain's checks a row named: {id: result}
-                                "checks": dict}),
+                                "checks": dict,
+                                # the commit the change in code_tree counts from
+                                "base": str}),
     # the Feature Map facts a TEST is decided from (core/feature_map/pipeline.py):
     # recorded by the engine from the ledger the CLI wrote, never from the agent's rows;
     # n_fail = the failed reached walks that keep TEST red (not red at base, not

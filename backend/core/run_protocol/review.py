@@ -143,8 +143,14 @@ def r2_redispatch_targets(events: Sequence[Mapping[str, Any]]
 # ── a run's review: two rounds, then it is over (design 2026-10-31-pipeline-review-
 # close-and-landing-route, note of 2026-12-28) ────────────────────────────────────
 USABLE_ANSWER = ("parsed", "partial")
-RESIDUAL = ("left open: this run has no fixing pass left, and a MEDIUM / LOW finding is not "
-            "fixed after the review rounds; change no code for it, the REPORT lists it")
+RESIDUAL = ("left open, and no review round is left. When it affects use, fix it before the final "
+            "checks run, in one pass with the others left open, with a test that shows the fix: "
+            "record it with report-tests, then review-proof with a reported_test proof (its "
+            "mutation_check result) closes it; no expert looks again. Otherwise change no code "
+            "for it: the REPORT lists it")
+RESIDUAL_NO_TEST = ("left open, and no review round is left. When it affects use, fix it before the "
+                    "final checks run, in one pass with the others left open; no test closes a {kind} "
+                    "finding, so the REPORT lists it either way")
 RESIDUAL_HIGH = ("an open HIGH and no review round left: you may still fix it. Change the code "
                  "(or the test R2 found inadequate), run a test that "
                  "shows the fix, record it with report-tests, then review-proof with a "
@@ -252,16 +258,17 @@ def _r2_out(events: Sequence[Mapping[str, Any]], start: int) -> bool:
 
 def late_proof_refusal(events: Sequence[Mapping[str, Any]],
                        row: Mapping[str, Any]) -> str | None:
-    """Why *row* cannot be closed by a test alone once the run's review is over, or None:
-    only an open HIGH / CRITICAL code finding whose review round was used. ``close_with``
+    """Why *row* cannot be closed by a test alone once the run's review is over, or None: an
+    open code finding, and for a HIGH / CRITICAL one its review round was used. ``close_with``
     and the engine's ``review-proof`` both read this, so what ``findings`` offers is what
     is accepted."""
     if row.get("expert") == fd.GATE0_EXPERT:
         return GATE0_CLOSES
-    if not _open_high(row):
-        return RESIDUAL
     if fd.CLOSURE[row["kind"]]["evidence"] != "reported_test":
-        return RESIDUAL_HIGH_PERSON.format(why=f"it is a {row['kind']} finding")
+        return RESIDUAL_HIGH_PERSON.format(why=f"it is a {row['kind']} finding") if _high(row) \
+            else RESIDUAL_NO_TEST.format(kind=row["kind"])
+    if not _high(row):
+        return None
     # the last round judged it, or raised it: a HIGH that REVIEW completed over without the
     # fixing pass never had the recheck a round was there for
     by_id = {event.get("event_id"): event for event in events}
@@ -276,9 +283,8 @@ def late_proof_refusal(events: Sequence[Mapping[str, Any]],
                                            "its fix")
 
 
-def _open_high(row: Mapping[str, Any]) -> bool:
-    return fd.normalize_severity(str(row.get("severity") or "LOW")) in ("HIGH", "CRITICAL") \
-        and not fd.is_closed(row)
+def _high(row: Mapping[str, Any]) -> bool:
+    return fd.normalize_severity(str(row.get("severity") or "LOW")) in ("HIGH", "CRITICAL")
 
 
 def address_refusal(events: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]],
@@ -290,8 +296,8 @@ def address_refusal(events: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[
     phase = review_phase(events, rows)
     if phase == "closed":
         return (f"{ROUNDS_DONE}: no fixing pass is left. The open findings are listed in the "
-                "REPORT; a HIGH may still be fixed with a test (`findings` says how). Go on "
-                "with the stage")
+                "REPORT; one that affects use is still fixed, with a test (`findings` says how). "
+                "Go on with the stage")
     if phase == "wait":
         return ("this run's fixing pass is made and its R2 has not answered yet: spawn it "
                 "(next lists it); there is no second pass")
@@ -304,14 +310,14 @@ def close_with(row: Mapping[str, Any], ledger: Mapping[str, Any] | None, *,
     """What closes *row* now, from the closure table and the R2 ledger (design 2026-10-
     26-pipeline-review-closure §3.2). ``""`` when it is closed. When no fixing pass is
     left (*may_fix* False: the phase is not ``fix``), a step that needs one reads as left
-    open instead, for a HIGH with the one way still there: a test; steps that change no
-    code are kept."""
+    open instead, with the one way still there: a test; steps that change no code are
+    kept."""
     if fd.is_closed(row):
         return ""
     step = _close_step(row, ledger, uncovered=uncovered, redispatch=redispatch)
     needs_pass = step.startswith(("fix it", "R2 has not judged the test ADEQUATE"))
     if needs_pass and not may_fix:
-        return late_proof_refusal(events, row) or RESIDUAL_HIGH
+        return late_proof_refusal(events, row) or (RESIDUAL_HIGH if _high(row) else RESIDUAL)
     return step
 
 

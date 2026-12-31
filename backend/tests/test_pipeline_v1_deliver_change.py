@@ -168,6 +168,41 @@ def test_the_patch_comparison_counts_only_the_run_s_own_edits(tmp_path):
         ["d.py", "my b/f.py", "é.py"])
 
 
+DROP = "def drop(u):\n    log(u)\n    delete_all(u)\n    log(u)\n"
+PURGE = "\n\ndef purge(u):\n    log(u)\n    delete_all(u)\n    log(u)\n"
+GUARD = "    require_admin(u)\n"
+
+
+@pytest.mark.parametrize("theirs", ["", PURGE], ids=["another file", "a function like it"])
+def test_a_line_put_in_another_place_is_a_difference(tmp_path, theirs):
+    """The run guards a call; after main moved, the same added line stands somewhere else. Also
+    where main added a function with the same lines: git can then tell the difference between
+    the two trees as main's lines put in at another point, so only its place gives it away."""
+    from core.run_protocol.engine import _patch_paths_changed
+    from core.run_worktree import change_patch_id
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+
+    def tree(text: str, **more: str) -> str:
+        write(repo, {"m.py": text, **{f"{k}.py": v for k, v in more.items()}})
+        _git(repo, "add", "-A")
+        return _git(repo, "write-tree")
+    guarded = DROP.replace("    delete_all", GUARD + "    delete_all")
+    base1, mine = tree(DROP), tree(guarded)
+    base2 = tree(DROP + theirs, other="x\n")
+    compare = lambda now: _patch_paths_changed(str(repo), base1, mine, base2, now)     # noqa: E731
+    assert compare(tree(guarded + theirs, other="x\n")) == []
+    wrong = [DROP.replace("delete_all(u)\n", "delete_all(u)\n" + GUARD) + theirs]
+    if theirs:
+        wrong.append(DROP + theirs.replace("    delete_all", GUARD + "    delete_all"))
+    for text in wrong:
+        now = tree(text, other="x\n")
+        assert change_patch_id(repo, base1, mine) == change_patch_id(repo, base2, now)
+        assert compare(now) == ["m.py"], text
+
+
+
 def test_a_hand_commit_in_the_worktree_is_folded_in_at_landing(rig):
     """N3: a commit made by hand on the run branch is folded back into the change when
     the landing syncs (its content unchanged), instead of failing LG-4."""

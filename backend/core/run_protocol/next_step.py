@@ -170,8 +170,8 @@ def _review_action(engine, events: list[dict[str, Any]], state: dict[str, Any],
              + (f"R2 settled {', '.join(settled)}: close them with review-proof first (their "
                 "close_with names the proof; no code changes), then " if settled else "")
              + "complete the stage. The findings still open are "
-             "listed in the REPORT; MEDIUM / LOW ones are not fixed in this run, a HIGH may be, "
-             "with a test (its close_with says how)")
+             "listed in the REPORT; fix the ones that affect use in one pass before TEST's final "
+             "checks run, each with its test (its close_with says how)")
     if not latest:
         return "run", _cmd(engine, "review-start"), \
             "start the review: deterministic checks, then the expert handouts (if it " \
@@ -426,12 +426,14 @@ def _next_step(engine, *, previous_stage: str | None = None,
                         "scripts/mutation_check and give what it printed; no such check: "
                         'no_mutation with the reason'
                         if stage == "build" else
-                        "run the final verification on this tree yourself, then pass the "
-                        "report on stdin in the same shape. The run's review is over: change "
-                        "code only for a check that fails or a HIGH still open, and prove it "
+                        "first fix, in one pass, the findings still open that affect use, each "
+                        "with its test (findings lists them). Then run the final verification on "
+                        "this tree yourself, and pass the "
+                        "report on stdin in the same shape. The run's review is over: from then on "
+                        "change code only for a check that fails or a HIGH still open, and prove it "
                         "with a test; the REPORT names every file changed since the review"))
         if stage == "test":
-            _note_open_high(engine, out)
+            _note_open_findings(engine, out)
             _note_test_checks(engine, out)
             _note_feature_map(engine, out)
         _note_main_overlap(engine, out)
@@ -452,13 +454,14 @@ def _next_step(engine, *, previous_stage: str | None = None,
     return out
 
 
-def _note_open_high(engine, out: dict[str, Any]) -> None:
-    """At TEST, the HIGH / CRITICAL findings the review left open, each with how it still
-    closes: the only findings a change after the review may answer."""
+def _note_open_findings(engine, out: dict[str, Any]) -> None:
+    """At TEST, the findings the review left open, each with how it still closes: the ones
+    that affect use are fixed before the final checks run."""
     from core.run_protocol import review as review_protocol
     events = engine.store.read_events()
     rows = [row for row in review_protocol.ReviewOrchestrator(
-        engine.store, engine.run_dir).findings(events) if fd.push_effect(row)]
+        engine.store, engine.run_dir).findings(events)
+        if fd.push_effect(row) or not (fd.is_closed(row) or row.get("expert") == fd.GATE0_EXPERT)]
     if rows:
         out["findings"] = review_protocol.closure_view(rows, events)
 
@@ -595,17 +598,17 @@ def _note_test_checks(engine, out: dict[str, Any]) -> None:
         work_id, ids = order
         if brain_checks:
             out["brain_checks"] = brain_checks
-        out["why"] += (f". This run is work order {work_id}'s: run each of its checks through "
-                       f'`"$SWARM_BACKEND_BIN" py -m scripts.task_checks run {work_id} <id> --run '
-                       f"{engine.run_id} --detach --wait <seconds>` (one id per call; --wait a little "
-                       "under your Bash call's time limit) on this run's worktree, once, now that the "
-                       "work is done, not the suites by hand: the check runs in a process of its own, outside your Bash call, and while "
-                       "it still runs the call says so (exit 3) and prints the `task_checks wait` that "
-                       "waits for it again, until it ends. Give each report row its "
-                       '"validation": "<its id>". Call every check: task_checks decides which ones '
+        out["why"] += (f". This run is work order {work_id}'s: run all its checks in one call, "
+                       f'`"$SWARM_BACKEND_BIN" py -m scripts.task_checks run {work_id} {" ".join(ids)} --run '
+                       f"{engine.run_id} --detach --wait <seconds>` (--wait a little "
+                       "under your Bash call's time limit), on this run's worktree, once, now that the "
+                       "work is done, not the suites by hand: they run at the same time, outside your Bash "
+                       "call, and while one still runs the call says so (exit 3) and prints the "
+                       "`task_checks wait` that waits for them again, until all ended. Give each report "
+                       'row its "validation": "<its id>". Call every check: task_checks decides which ones '
                        "the change can affect and records one it cannot as not affected without "
                        "running it (it ran nothing: give it no report row); never pick checks "
-                       "yourself. Its checks: " + ", ".join(ids))
+                       "yourself")
     elif brain_checks:
         out["brain_checks"] = brain_checks
         out["why"] += (f". The Brain's checks for {engine.brain_mode()}, run the ones this "
@@ -665,8 +668,8 @@ def _note_main_overlap(engine, out: dict[str, Any]) -> None:
                       for repo, paths in sorted(overlap.items()))
     out["why"] = (out.get("why") or "") + (
         f" Main moved since the run's base and its new commits also change the run's "
-        f"files ({shown}): the landing rebases onto them, and a conflict or a changed "
-        "file there means testing again. Look at those commits now if the run's change "
+        f"files ({shown}): the landing rebases onto them, and a conflict resolved to another "
+        "change means testing again. Look at those commits now if the run's change "
         "depends on what they changed.")
 
 

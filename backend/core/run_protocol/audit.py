@@ -248,7 +248,7 @@ def _merged_into_carry(open_checks: Mapping[str, Any], carried: "str | None") ->
     """The open checks the Quality cell names. A TEST report carried over a main move is,
     by construction, not on the final code tree, so TS-1's "not on the final code" and the
     carry line say the same thing: the carry line (which says why) is shown, and it keeps
-    the WARN (main's commits can still break the run's code without touching its files).
+    the WARN (main's commits can still break the run's code: CI tests the two together).
     TS-1 is merged only when that is all it says (every problem a stale tree, none a failed
     command or a missing report) and LG-1 is not open; otherwise it stays."""
     detail = str(open_checks.get("TS-1") or "")
@@ -572,7 +572,7 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
     # difference land (E2 / N1): said in the Quality cell, never a PASS
     carried = _tests_carried(event_rows)
     changed_after = [row for row in (unreviewed or {}).get("rows") or () if not row.get("doc")]
-    # a HIGH its test alone closed, once no review round was left: said, never a PASS
+    # a finding its test alone closed, once no review round was left: said, never a PASS
     late = sum(bool(row.get("after_rounds")) for row in findings)
     not_reviewed = bool(_landed_unreviewed(event_rows) or changed_after
                         or (unreviewed or {}).get("reason"))
@@ -632,7 +632,7 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
                                                  if push_effect(row)])
                + (["tests not run again after main moved"] if carried else [])
                + (["landed a difference no review saw"] if not_reviewed else [])
-               + ([f"{late} HIGH closed by a test no expert judged"] if late else [])
+               + ([f"{late} finding(s) closed by a test no expert judged"] if late else [])
                + ([NO_FAIL_TO_PASS] if no_fail_to_pass else [])
                + new_checks + refused + no_mutation}
 
@@ -735,7 +735,7 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
                # list of every file changed after the last reviewed tree, with its lines
                "landed_unreviewed": _landed_unreviewed(event_rows),
                "changed_after_review": dict(unreviewed) if unreviewed else None,
-               # what the review left open, and a HIGH closed by a test no expert judged
+               # what the review left open, and what a test no expert judged closed
                "open_findings": [_finding_line(row) for row in findings if not is_closed(row)],
                "closed_after_rounds": [_finding_line(row) for row in findings
                                        if row.get("after_rounds")],
@@ -1037,7 +1037,7 @@ _SEVERITY_FIRST = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
 
 def _after_review_lines(details: Mapping[str, Any]) -> list[str]:
     """What no reviewer saw or closed, named: the files changed after the last reviewed
-    tree, the findings left open with their severity, and a HIGH closed by its test alone."""
+    tree, the findings left open with their severity, and one closed by its test alone."""
     lines: list[str] = []
 
     def section(head: str, entries: Sequence[str]) -> None:

@@ -203,4 +203,4 @@ def test_a_high_closed_after_the_rounds_is_a_warn_on_its_own():
         "r2_status": "TEST_INADEQUATE", "after_rounds": True}])
     quality = late["summary"]["quality"]
     assert quality["verdict"] == "WARN", quality
-    assert quality["open"] == ["1 HIGH closed by a test no expert judged"], quality
+    assert quality["open"] == ["1 finding(s) closed by a test no expert judged"], quality

@@ -15,7 +15,11 @@ exit (and, failing, its base run), which the Host reads as ran / errored / pre_e
 exists; (4) does ``stop`` end the check and everything it started, recording no exit;
 (5) does a worker killed outright read as ended without a result; (6) is a check being
 run never run by a second call; (7) does the order's release end its running calls;
-(8) does ``setup --detach`` run the order's setup the same way.
+(8) does ``setup --detach`` run the order's setup the same way; (9) do the checks of one
+``run --detach`` run at the same time, as many as the machine carries, each with its own
+record line and result, and is the exit 0 only when all passed; (10) does a stop of one leave
+the others, and a stop without a call end them all; (11) is a pass during which another check
+changed the code reused for no code.
 """
 from __future__ import annotations
 
@@ -523,3 +527,88 @@ def test_a_worker_that_will_not_die_reads_as_not_ended(monkeypatch):
     finally:
         victim.kill()
         victim.wait()
+
+
+# ── the checks of one call at the same time ──────────────────────────────────
+
+def test_the_checks_of_one_call_run_at_the_same_time_and_one_fails(world, order, tmp_path, monkeypatch, capsys):  # noqa: F811
+    """Each check waits for the other two to have started: one after the other they never end."""
+    monkeypatch.setattr(task_checks, "_at_once", lambda: 3)
+    meet = "touch {0}; for n in $(seq 200); do test -f {1} -a -f {2} && break; sleep 0.1; done; test -f {1} -a -f {2}"
+    a, b, c = (tmp_path / x for x in "abc")
+    order([_check("a", meet.format(a, b, c)), _check("b", meet.format(b, a, c) + "; echo why; exit 7"),
+           _check("c", meet.format(c, a, b))])
+    assert task_checks.main(["run", W1, "a", "b", "c", "--detach", "--wait", "60"]) != 0
+    out = capsys.readouterr().out
+    assert "a: exit 0" in out and "b: exit 7" in out and "why" in out and "c: exit 0" in out
+    ws = world["ws"]
+    for cid, code in (("a", 0), ("b", 7), ("c", 0)):
+        assert [x.get("exit") for x in _lines(ws, cid)][:2] == [None, code], _lines(ws, cid)
+    # all of the latest command's calls are waited for again, and the failure is not lost
+    assert len(tcc.calls(hw.checks_dir(ws, W1))) == 3
+    assert task_checks.main(["wait", W1, "--wait", "5"]) != 0
+    # the passes stand, only the failed one runs again; all passed: 0
+    assert task_checks.main(["run", W1, "a", "c", "--detach", "--wait", "60"]) == 0
+    assert _lines(ws, "a")[-1]["reused_from"] and _lines(ws, "c")[-1]["reused_from"]
+
+
+def test_a_small_machine_runs_them_one_after_the_other(world, order, tmp_path, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: set(range(8)))
+    assert task_checks._at_once() == 1
+    alone = f"mkdir {tmp_path}/busy && sleep 0.4 && rmdir {tmp_path}/busy"
+    order([_check(c, alone) for c in ("a", "b", "c")])
+    assert task_checks.main(["run", W1, "--detach", "--wait", "60"]) == 0
+    assert "waits for a check that runs now to end" in capsys.readouterr().out
+    assert [_lines(world["ws"], c)[-1]["exit"] for c in ("a", "b", "c")] == [0, 0, 0]
+
+
+def test_stopping_one_check_leaves_the_others_and_a_plain_stop_ends_all(world, order, tmp_path, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setattr(task_checks, "_at_once", lambda: 2)
+    go, wait_go = _gate(tmp_path)
+    order([_check("hangs", "sleep 300"), _check("good", wait_go), _check("later", "sleep 300")])
+    ws, cdir = world["ws"], hw.checks_dir(world["ws"], W1)
+    assert task_checks.main(["run", W1, "hangs", "good", "--detach", "--wait", "0"]) == task_checks.EXIT_RUNNING
+    out = capsys.readouterr().out
+    first, second = tcc.calls(cdir)
+    assert f"wait {W1} {first} {second} --wait <seconds>" in out, out
+    hangs = next(c for c in (first, second) if tcc.read(tcc.path(cdir, c, ".json"))["ids"] == ["hangs"])
+    _until(lambda: _lines(ws, "hangs") and _lines(ws, "good"))
+    assert task_checks.main(["stop", W1, hangs]) == 0
+    go.write_text("")
+    assert task_checks.main(["wait", W1, first, second, "--wait", "60"]) != 0       # the stopped one did not pass
+    assert _lines(ws, "good")[-1]["exit"] == 0
+    assert all("exit" not in x for x in _lines(ws, "hangs"))
+    assert task_checks.main(["run", W1, "hangs", "later", "--detach", "--wait", "0"]) == task_checks.EXIT_RUNNING
+    assert task_checks.main(["stop", W1]) == 0
+    assert not [c for c in tcc.calls(cdir) if tcc.running(cdir, c)]
+    assert all("exit" not in x for x in _lines(ws, "later"))
+
+
+def test_a_pass_while_another_check_changed_the_code_counts_for_no_code(world, order, tmp_path, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setattr(task_checks, "_at_once", lambda: 2)
+    ran, started, wrote = tmp_path / "ran", tmp_path / "started", tmp_path / "wrote"
+    order([_check("reads", f"echo x >> {ran}; touch {started}; until test -f {wrote}; do sleep 0.05; done"),
+           _check("writes", f"until test -f {started}; do sleep 0.05; done; echo more >> $(git ls-files | head -1); touch {wrote}; sleep 1")])
+    assert task_checks.main(["run", W1, "reads", "writes", "--detach", "--wait", "60"]) == 0
+    assert "counts for no code" in capsys.readouterr().out
+    ended = _lines(world["ws"], "reads")[-1]
+    assert ended["exit"] == 0 and "trees" not in ended and "counts_from" not in ended
+    # asked for again on the code as it was when it started, or as it is now: it runs
+    assert task_checks.main(["run", W1, "reads", "--detach", "--wait", "60"]) == 0
+    assert ran.read_text().split() == ["x", "x"]
+    assert "trees" in _lines(world["ws"], "reads")[-1]
+
+
+def test_a_check_that_writes_alone_counts_for_the_code_it_started_on(world, order, tmp_path, monkeypatch):  # noqa: F811
+    """Also after another one was stopped: that one has no end line, and does not run."""
+    order([_check("hangs", f"test -f {tmp_path}/go || sleep 300"),
+           _check("writes", "sleep 0.5; echo more >> $(git ls-files | head -1)")])
+    assert task_checks.main(["run", W1, "hangs", "--detach", "--wait", "0"]) == task_checks.EXIT_RUNNING
+    _until(lambda: _lines(world["ws"], "hangs"))
+    assert task_checks.main(["stop", W1]) == 0
+    assert task_checks.main(["run", W1, "writes", "--detach", "--wait", "60"]) == 0
+    assert "trees" in _lines(world["ws"], "writes")[-1]
+    # nor while the stopped one waits its turn in the same call
+    (tmp_path / "go").write_text("")
+    assert task_checks.main(["run", W1, "writes", "hangs"]) == 0
+    assert "trees" in _lines(world["ws"], "writes")[-1]

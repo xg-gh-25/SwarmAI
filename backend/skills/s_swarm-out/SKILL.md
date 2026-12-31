@@ -656,8 +656,8 @@ numbered text options ("reply with a number"). Only this question.
      landed commit's message; the Hive's own commit messages are never copied into it).
      The run brought its commits onto the newest upstream itself and ran its tests and page
      walks there (its report names the commit), so do not repeat them here. One in `checks`
-     with `carried` passed on that commit, before upstream commits that change none of the
-     run's files, and was rightly not run again. `return-prepare`
+     with `carried` passed on that commit, on this same change before newer upstream commits
+     came in, and was rightly not run again. `return-prepare`
      prints `land_command`, the `return-land` to run with every `--reviewed` it needs, and
      `by_hand_command` with the ones a landing by hand needs; `standing` says how many commits
      the branch got since (`behind`) and which files both sides changed (`common`), as `runs`

@@ -272,9 +272,9 @@ def test_test_step_names_the_work_orders_checks(rig, tmp_path):
     brain = [{"id": "has-change", "command": "x"}, {"id": "no-change", "command": "y"}]
     out = {"why": "run the final verification"}
     next_step._note_test_checks(_engine(rig.ws, {"lib": str(rig.clone)}, checks=brain), out)
-    assert f"scripts.task_checks run {W1} <id> --run {RUN} --detach --wait <seconds>" in out["why"]
+    assert f"scripts.task_checks run {W1} has-change no-change --run {RUN} --detach --wait <seconds>" in out["why"]
     assert "outside your Bash call" in out["why"] and "task_checks wait" in out["why"]
-    assert "has-change, no-change" in out["why"] and "not the suites by hand" in out["why"]
+    assert "in one call" in out["why"] and "not the suites by hand" in out["why"]
     assert "once, now that the work is done" in out["why"]
     assert "run the ones this change touches" not in out["why"]
     assert out["brain_checks"] == brain
@@ -293,8 +293,8 @@ def test_test_step_names_the_work_orders_checks(rig, tmp_path):
 def test_the_test_card_says_one_thing():
     card = (Path(__file__).resolve().parents[1] / "skills" / "s_autonomous-pipeline" / "stages"
             / "test.md").read_text(encoding="utf-8")
-    assert "scripts.task_checks run <work_id> <id> --run <R> --detach --wait <seconds>" in card
-    assert "task_checks wait <work_id> <call>" in card
+    assert "scripts.task_checks run <work_id> <id> <id> ... --run <R> --detach --wait <seconds>" in card
+    assert "the `task_checks wait` that waits for them again" in card
     assert "Do not run the same suites again by hand" in card
     # the checks are the end of the work, not BUILD's inner loop: both cards say so
     assert "the wider checks run, once, when the work is done" in card
@@ -329,4 +329,4 @@ def test_a_real_runs_test_step_names_its_work_orders_checks(tmp_path, monkeypatc
     assert "the wider checks run once, in TEST" in build_why
     r.drive(until="test")
     why = r.v1("status")["next"]["why"]
-    assert f"scripts.task_checks run {W1} <id> --run {r.run_id}" in why and "Its checks: unit" in why
+    assert f"scripts.task_checks run {W1} unit --run {r.run_id}" in why

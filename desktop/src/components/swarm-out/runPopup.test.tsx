@@ -901,8 +901,8 @@ describe('what came of it', () => {
     fireEvent.click(tile);
     expect(screen.getAllByTestId('swarm-out-review-check')).toHaveLength(1);
     expect(screen.getAllByTestId('swarm-out-review-check-carried').map((x) => x.textContent)).toEqual([
-      'tests, lint: ran on aaaaaaaaa. 7 commits came in since and change none of the same files, so not run again',
-      'types: ran before this change was committed. 1 commit came in since and changes none of the same files, so not run again']);
+      'tests, lint: ran on aaaaaaaaa. 7 commits came in since and the change is still the same, so not run again',
+      'types: ran before this change was committed. 1 commit came in since and the change is still the same, so not run again']);
   });
 
   it('checks: how they were known, in both languages', async () => {

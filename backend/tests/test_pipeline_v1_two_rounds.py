@@ -174,26 +174,34 @@ def test_findings_fixed_in_r2_land_in_two_rounds(rig):
     assert "no review saw it" not in r.run_report()
 
 
-def test_a_low_left_open_is_listed_and_not_fixed(rig):
+def test_a_small_finding_left_open_is_listed_or_fixed_with_a_test(rig):
+    """After round two, before the final checks: one that affects use is fixed and its test
+    closes it, no third round; the other is left as it is and the REPORT lists it."""
     r = rig()
     low = _after_r2(r, _finding("LOW", 2, "the order is surprising"), "TEST_INADEQUATE",
                     _finding("MEDIUM", 30, "a new default"))
     step = r.v1("status")["next"]
-    assert "stage-complete" in step["command"] and "not fixed in this run" in step["why"], step
+    assert "stage-complete" in step["command"] and "in one pass before TEST's final checks" in step["why"], step
     lines = _findings(r)
-    assert len(lines) == 2 and all("change no code for it" in t for t in lines.values()), lines
+    assert len(lines) == 2 and all("When it affects use, fix it" in t and "review-proof" in t for t in lines.values()), lines
+    late = _late_proof(r, low, "unchanged")                       # nothing was fixed yet
+    assert late.get("ok") is False and "change them first" in late["error"], late
     refused = _fix_and_address(r, [low], "two")
     assert refused.get("ok") is False and "no fixing pass is left" in refused["error"], refused
-    # nor through the way kept for a HIGH
-    late = r.v1("review-proof", "--artifact", r.artifact("late", {"pass": 1, "proofs": [
-        {"finding_id": low, "evidence_type": "reported_test", "command": TEST_CMD,
-         "no_mutation": "n"}]}))
-    assert late.get("ok") is False and "not fixed after the review rounds" in late["error"], late
+    assert r.v1("stage-complete").get("ok") is True
+    step = r.v1("status")["next"]
+    assert step["stage"] == "test" and {row["id"] for row in step["findings"]} == set(lines), step
+    assert "first fix, in one pass, the findings still open that affect use" in step["why"], step
+    r.edit({"backend/core/mod.py": BIG.replace("b + a", "a + b  # fixed for good")})
+    assert _late_proof(r, low, "low").get("ok") is True
+    assert _findings(r)[low] == "" and not r.v1("review-start").get("handouts")
     audit = _landed(r)
-    assert sorted(row["severity"] for row in audit["details"]["open_findings"]) == ["LOW", "MEDIUM"]
+    assert [row["severity"] for row in audit["details"]["open_findings"]] == ["MEDIUM"]
+    assert [row["id"] for row in audit["details"]["closed_after_rounds"]] == [low]
     report = r.run_report()
-    section = report.split("## Findings left open", 1)[1]
-    assert "MEDIUM" in section and "a new default" in section and "the order is surprising" in section
+    section = report.split("## Findings left open", 1)[1].split("\n## ", 1)[0]
+    assert "a new default" in section and "the order is surprising" not in section
+    assert "Changed after the last review round" in report
 
 
 def test_code_changed_in_test_lands_named_without_another_review(rig):
@@ -266,7 +274,7 @@ def test_a_high_open_after_r2_is_closed_by_its_test_alone(rig, stage):
     assert [row["id"] for row in audit["details"]["closed_after_rounds"]] == [high]
     assert "no expert judged the test" in r.run_report()
     assert audit["summary"]["quality"]["verdict"] == "WARN"
-    assert "1 HIGH closed by a test no expert judged" in audit["summary"]["quality"]["open"]
+    assert "1 finding(s) closed by a test no expert judged" in audit["summary"]["quality"]["open"]
     from core import pipeline_stage_events as pse
     block = pse.summary_block(r.run_id, {"status": "completed", "profile": "direct",
                                          "run_dir": str(r.engine().run_dir)}, "now")
@@ -414,7 +422,7 @@ def test_a_reviewed_hunk_the_landing_lost_is_said(tmp_path):
     assert "no line of the run's own change differs" in unreviewed.shown(same)
 
 
-def test_a_late_proof_is_only_for_an_open_high_a_test_closes(rig):
+def test_a_late_proof_is_only_for_an_open_finding_a_test_closes(rig):
     r = rig()
     design = json.dumps({"severity": "HIGH", "kind": "design", "file": "backend/core/mod.py",
                          "line": 30, "claim": "wrong owner", "fix": "move it"})
@@ -428,10 +436,10 @@ def test_a_late_proof_is_only_for_an_open_high_a_test_closes(rig):
     from core.run_protocol.findings import FindingError
     engine = r.engine()
     report = [e for e in r.events() if e["kind"] == "validation_report"][-1]
-    with pytest.raises(FindingError, match="after the review rounds"):
+    with pytest.raises(FindingError, match="is closed by"):
         review.ReviewOrchestrator(engine.store, engine.run_dir).record_cli_proofs(
             {"pass": 1, "proofs": [{
-                "finding_id": low, "evidence_type": "reported_test", "result": "proven",
+                "finding_id": high, "evidence_type": "reported_test", "result": "proven",
                 "after_rounds": True, "code_tree": report["payload"]["code_tree"],
                 "repo": "repo", "command": TEST_CMD, "report_event_id": report["event_id"],
                 "n_tests_changed": 1}]}, at="2026-12-28T00:00:00+00:00", attempt=99)

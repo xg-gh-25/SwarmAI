@@ -9,15 +9,19 @@ What is tested:
   a Quality BLOCK reason mapped to the cap ``base_moved``); other LG-1 / LG-4 failures
   still make final_stale / land_conflict at 3, not counting the base-moved ones;
 - through real runs: main moves while the TEST report is fresh → the detail starts with
-  ``base_moved:`` and names the last TEST command and the run files main also changed;
-  three such moves, then the run lands on the fourth attempt; a run that changed its own
+  ``base_moved:`` and names the last TEST command, when the run's change is no longer the
+  one they ran on (main made a part of it itself); three such moves, then the run lands on the fourth attempt; a run that changed its own
   code after TEST gets no prefix (its report was stale before the sync);
-- design 2026-11-01-pipeline-delivery-friction E2: a move whose commits change none of
-  the run's files carries the TEST report over, and the run lands without testing again.
+- design 2026-11-01-pipeline-delivery-friction E2, as of 2026-12-31: a move under a change
+  that is still the same change (core/task_upstream ``carried``), whatever files main changed
+  too, carries the TEST report over, and the run lands without testing again; an edit, or a
+  conflict resolved to another change, does not.
 """
 from __future__ import annotations
 
 import json
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -193,13 +197,23 @@ def test_a_not_landed_report_is_still_refused_where_no_rule_ended_the_landing():
 
 
 BIG = "".join(f"value_{i} = {i}\n" for i in range(40))
+#: the lines of big.py the run changes; main later makes some of these edits itself
+OWN = (1, 6, 11, 16)
+LIST = "walks.yaml"
+UNION = {".gitattributes": f"{LIST} merge=union\n", LIST: "walks:\n- one\n"}
+
+
+def _own(*lines: int, text: str = BIG) -> str:
+    for n in lines:
+        text = text.replace(f"value_{n} = {n}\n", f"value_{n} = {n * 10}\n")
+    return text
 
 
 @pytest.fixture
 def rig(tmp_path, monkeypatch):
     r = Rig(tmp_path / "case", monkeypatch, profile="direct",
-            extra={"backend/core/big.py": BIG})
-    r.CHANGE = {**Rig.CHANGE, "backend/core/big.py": BIG.replace("value_1 = 1", "value_1 = 10")}
+            extra={"backend/core/big.py": BIG, **UNION})
+    r.CHANGE = {**Rig.CHANGE, "backend/core/big.py": _own(*OWN), LIST: UNION[LIST] + "- mine\n"}
     yield r
     if r.run_id:
         assert r.v1("status").get("ok") is True, "the event log no longer folds"
@@ -229,14 +243,12 @@ def test_main_moving_three_times_then_the_run_lands(rig):
     r.drive(until="deliver")
     r.v1("reflect-prepare", "--artifact", r.artifact("reflect", {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}))
     for i in range(3):
-        # each move also changes a run file (another line of big.py): the report does not
-        # carry over (E2), the run tests again
-        r.commit_on_main({f"other{i}.py": f"x = {i}\n", "backend/core/big.py":
-                          _main_big(i)})
+        # main makes one more of the run's own edits itself: the rebase is clean, the run's
+        # change is a smaller one, so the run tests again
+        r.commit_on_main({f"other{i}.py": f"x = {i}\n", "backend/core/big.py": _own(*OWN[:i + 1])})
         out = _land(r)
         assert out.get("ok") is False and _lg1(out).startswith("base_moved:"), out
         assert "python -m pytest backend/tests/test_x.py" in _lg1(out), out
-        assert "backend/core/big.py" in _lg1(out), out
         assert r.state()["status"] == "active" and r.state().get("pending_landing") is None
         assert "report-tests" in json.dumps(r.v1("status")["next"])
         r.v1("report-tests", "--artifact", r.artifact(f"t{i}", r.report()))
@@ -289,7 +301,7 @@ def test_main_moving_three_times_with_long_test_commands_still_lands(rig):
 
     r.v1("report-tests", "--artifact", r.artifact("long0", long_report()))
     for i in range(3):
-        r.commit_on_main({f"other{i}.py": f"x = {i}\n", "backend/core/big.py": _main_big(i)})
+        r.commit_on_main({f"other{i}.py": f"x = {i}\n", "backend/core/big.py": _own(*OWN[:i + 1])})
         out = _land(r)
         assert out.get("ok") is False and _lg1(out).startswith("base_moved:"), out
         assert len(_lg1(out).encode()) > 1024, len(_lg1(out))
@@ -325,6 +337,70 @@ def test_main_moving_by_unrelated_commits_lands_without_testing_again(rig):
     # one fact, one line: TS-1's "not on the final code" is the carry itself
     assert "test report not on the final code" not in opened, opened
     assert "tests not run again after main moved" in quality and "+1 more" not in quality, quality
+
+
+EMPTY = {"delivered": [], "decisions": [], "corrections": [], "practices": [], "open_work": []}
+
+
+def _to_deliver(r: Rig) -> None:
+    r.create()
+    r.drive(until="deliver")
+    r.v1("reflect-prepare", "--artifact", r.artifact("reflect", EMPTY))
+
+
+def _last_lg1(r: Rig) -> dict:
+    return [e["payload"] for e in r.events() if e["kind"] == "check" and e["payload"].get("check_id") == "LG-1"][-1]
+
+
+@pytest.mark.parametrize("theirs", [
+    {"backend/core/big.py": _main_big(0)},                       # other lines of a file of the run
+    {"backend/core/big.py": BIG.replace("value_3 = 3\n", "value_3 = 33\n")},          # right beside
+    {LIST: UNION[LIST] + "- theirs\n"},                          # both appended: a union merge
+], ids=["code", "code beside it", "a list both appended to"])
+def test_a_file_main_changed_too_lands_without_testing_again(rig, theirs):
+    r = rig
+    _to_deliver(r)
+    r.commit_on_main(theirs)
+    out = _land(r)
+    assert r.state().get("landing") == "landed", out
+    detail = str(_last_lg1(r)["detail"])
+    assert "tests carried over a main move" in detail and "the run's change is the same change" in detail, detail
+    # nor does the REPORT say a reviewer missed something: the change is the reviewed one
+    assert "landed without review of" not in detail and "no review saw it" not in r.run_report()
+
+
+@pytest.mark.parametrize("resolved, stands", [
+    ("value_1 = 10\nvalue_2 = 2\n", True), ("value_1 = 12\nvalue_2 = 2\n", False),
+    ("value_2 = 2\nvalue_1 = 10\n", False)], ids=["the same change", "another change", "the line moved"])
+def test_a_resolved_conflict_is_judged_by_what_it_became(rig, resolved, stands):
+    r = rig
+    _to_deliver(r)
+    above = "value_0 = 0\nvalue_00 = 0\n"                         # main adds a line right above the run's
+    r.commit_on_main({"backend/core/big.py": BIG.replace("value_0 = 0\n", above)})
+    out = _land(r)
+    assert out.get("ok") is False and "merge_conflict" in str(out["failed"].get("LG-4")), out
+    wt = Path(r.worktree)
+    (wt / "backend/core/big.py").write_text(
+        _own(*OWN).replace("value_0 = 0\n", above).replace("value_1 = 10\nvalue_2 = 2\n", resolved))
+    subprocess.run(["git", "-C", str(wt), "add", "backend/core/big.py"], check=True)
+    out = _land(r)
+    if stands:
+        assert r.state().get("landing") == "landed", out
+        return
+    lg1 = _last_lg1(r)
+    assert not lg1["passed"] and lg1["cause"] == "base_moved" and "test the synced tree again" in str(lg1["detail"])
+    r.v1("report-tests", "--artifact", r.artifact("again", r.report()))
+    assert _land(r).get("ok") is True and r.state().get("landing") == "landed"
+    assert "landed without review of: repo:backend/core/big.py" in str(_last_lg1(r)["detail"]), _last_lg1(r)
+
+
+def test_a_whitespace_only_edit_after_test_is_another_change(rig):
+    r = rig
+    _to_deliver(r)
+    r.edit({"backend/core/big.py": _own(*OWN).replace("value_1 = 10\n", "value_1 =  10\n")})
+    r.commit_on_main({"elsewhere.py": "y = 1\n"})
+    out = _land(r)
+    assert out.get("ok") is False and r.state().get("landing") is None and not _last_lg1(r)["passed"], out
 
 
 def test_a_carried_report_needs_the_report_on_the_tree_before_the_sync(rig):

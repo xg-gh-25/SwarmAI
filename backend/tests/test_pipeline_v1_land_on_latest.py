@@ -4,10 +4,11 @@ docs/design/2026-12-15-build-workspace-reclaim-and-land-on-latest.md §2.2, §4 
 One question per test, through real runs (tests/pipeline_v1_rig.py) on a checkout whose
 branch tracks a bare ``origin``:
 - the checkout is only behind and the fetch works: is the worktree rebased onto the fetched
-  commit, does a move that changes none of the run's files keep the TEST report (E2), and
+  commit, does a move under the same change keep the TEST report (E2), and
   does the person's checkout end on the landed commit, whose parent is that commit, with
   the fast-forward to it a move of its own?
-- the upstream's new commits change a run file: does LG-1 ask for a new TEST report, and
+- the upstream makes a part of the run's change itself, so that what is left is another
+  change: does LG-1 ask for a new TEST report, and
   does the next attempt land on the same kept commit without fetching again?
 - a fetch that fails, a checkout with commits of its own, a checkout in an operation, a
   kept commit the checkout has since moved past: does the run land as before (on the
@@ -36,7 +37,7 @@ REFLECT = {"delivered": [], "decisions": [], "corrections": [], "practices": [],
 @pytest.fixture
 def rig(tmp_path, monkeypatch):
     r = Rig(tmp_path / "case", monkeypatch, profile="direct", extra={"backend/core/big.py": BIG})
-    r.CHANGE = {**Rig.CHANGE, "backend/core/big.py": BIG.replace("value_1 = 1", "value_1 = 10")}
+    r.CHANGE = {**Rig.CHANGE, "backend/core/big.py": BIG.replace("value_1 = 1", "value_1 = 10").replace("value_20 = 20", "value_20 = 200")}
     origin = r.root / "origin.git"
     _git(r.root, "clone", "-q", "--bare", str(r.repo), str(origin))
     _git(r.repo, "remote", "add", "origin", str(origin))
@@ -81,10 +82,10 @@ def _pin(r: Rig) -> dict:
                        / "landing_onto.json").read_text())
 
 
-def _upstream_far(i: int) -> str:
-    """big.py with a line far from the run's own edit changed: a clean rebase, but a file
-    the run changed."""
-    return BIG.replace(f"value_{30 + i} = {30 + i}", f"value_{30 + i} = {300 + i}")
+def _upstream_takes() -> str:
+    """big.py as the upstream has it after it made one of the run's two edits itself (and one of
+    its own): the rebase is clean, and what is left of the run's change is another change."""
+    return BIG.replace("value_20 = 20", "value_20 = 200").replace("value_30 = 30", "value_30 = 300")
 
 
 def test_a_checkout_only_behind_lands_on_the_fetched_upstream(rig):
@@ -104,10 +105,10 @@ def test_a_checkout_only_behind_lands_on_the_fetched_upstream(rig):
     assert "swarm: fast-forward to the upstream the work started from" in reflog, reflog
 
 
-def test_an_upstream_move_into_the_runs_files_tests_again_and_never_fetches_again(rig):
+def test_an_upstream_move_that_changes_the_runs_change_tests_again_and_never_fetches_again(rig):
     r = rig
     _to_deliver(r)
-    up = _push(r, {"backend/core/big.py": _upstream_far(0)})
+    up = _push(r, {"backend/core/big.py": _upstream_takes()})
     out = _land(r)
     assert out.get("ok") is False and str(out["failed"]["LG-1"]).startswith("base_moved:"), out
     step = r.v1("status")["next"]
@@ -127,7 +128,7 @@ def test_a_kept_commit_the_checkout_moved_past_gives_way_to_its_head(rig):
     as before, and says why."""
     r = rig
     _to_deliver(r)
-    _push(r, {"backend/core/big.py": _upstream_far(0)})
+    _push(r, {"backend/core/big.py": _upstream_takes()})
     out = _land(r)
     assert out.get("ok") is False and str(out["failed"]["LG-1"]).startswith("base_moved:"), out
     later = _push(r, {"elsewhere.py": "y = 2\n"}, "upstream moves again")
@@ -236,7 +237,7 @@ def test_a_commit_of_the_persons_after_a_landing_on_the_upstream_is_landed_onto(
     (rebase --onto), as before this change, never refused."""
     r = rig
     _to_deliver(r)
-    _push(r, {"backend/core/big.py": _upstream_far(0)})
+    _push(r, {"backend/core/big.py": _upstream_takes()})
     out = _land(r)
     assert out.get("ok") is False and str(out["failed"]["LG-1"]).startswith("base_moved:"), out
     mine = r.commit_on_main({"mine.py": "m = 1\n"}, "the person's own commit")

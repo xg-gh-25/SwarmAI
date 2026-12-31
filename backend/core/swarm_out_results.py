@@ -114,7 +114,7 @@ def _review_left(summary: dict, d: _Drops) -> dict[str, Any]:
     """What the run's end block says no reviewer saw or closed (core/pipeline_stage_events
     ``_review_left``): ``unreviewed`` (each file changed after the last reviewed tree, with
     its lines), ``open_findings`` (each finding left open, with its severity), how many
-    there are of each, and ``closed_unjudged`` (each HIGH closed by a test no expert
+    there are of each, and ``closed_unjudged`` (each finding closed by a test no expert
     judged). Keys absent for a Hive whose version does not say."""
     if not isinstance(summary.get("openFindings"), list):
         return {}

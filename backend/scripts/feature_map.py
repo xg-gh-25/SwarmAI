@@ -39,8 +39,7 @@ replay did not run there: ``verify`` judges them.
 
 **After newer upstream commits came in** (outside a pipeline run, whose landing has the same rule
 for its TEST report): ``replay --affected`` does not replay a feature whose walks all passed on a
-commit of this very change when what came in since changed no file of it (core/task_upstream
-``carried``). ``carried`` in the output names each with that commit, ``note`` says it in one line,
+commit of this very change, while it is still the same change (core/task_upstream ``carried``). ``carried`` in the output names each with that commit, ``note`` says it in one line,
 and nothing is written to the ledger: it holds what was observed. ``replay <feature>`` replays it.
 
 The daemon never runs this; a replay is a child process (the Brain's Features actions,
@@ -396,8 +395,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "replay" and args.affected and not run_facts and clean and mode == "repo":
         stands = _carried(root, fmap, chosen, rows, base)
         if stands:
-            out.update(carried=stands, note="not replayed, as they passed on this change before newer upstream "
-                       "commits that change no file of it: " + ", ".join(
+            out.update(carried=stands, note="not replayed, as they passed on this same change before newer "
+                       "upstream commits came in: " + ", ".join(
                            f"{c['feature']} (on {c['commit'][:12]}, {c['came']} commit(s) came in since)" for c in stands))
             chosen = [f for f in chosen if f.id not in {c["feature"] for c in stands}]
             if not chosen:

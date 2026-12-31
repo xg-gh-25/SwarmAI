@@ -208,9 +208,10 @@ _GIT_ENV = {"GIT_EDITOR": "true", "GIT_SEQUENCE_EDITOR": "true", "GIT_TERMINAL_P
 
 
 def git(cwd: "str | Path", *args: str, timeout: float = 60.0, env: "dict | None" = None,
-        input_text: "str | None" = None) -> subprocess.CompletedProcess:
+        input_text: "str | bytes | None" = None, text: bool = True) -> subprocess.CompletedProcess:
     """List-form git with a timeout; never opens an editor or a prompt. Raises
-    WorktreeError('git_failed') when git cannot run at all (timeout included)."""
+    WorktreeError('git_failed') when git cannot run at all (timeout included). *text* False:
+    bytes in and out, as git wrote them (text drops a CR and refuses what is not UTF-8)."""
     # Inherited git env is dropped: GIT_DIR & co. would retarget the command, and
     # GIT_CONFIG_* (COUNT/KEY_n/VALUE_n/PARAMETERS) could switch the final commit's
     # hooks off (core.hooksPath) or rewrite the author — seen leaking between shells.
@@ -223,7 +224,7 @@ def git(cwd: "str | Path", *args: str, timeout: float = 60.0, env: "dict | None"
         e.update(env)
     try:
         return process_group.run(["git", "-C", str(cwd), "-c", "core.quotepath=off", *args],
-                              capture_output=True, text=True, timeout=timeout, env=e,
+                              capture_output=True, text=text, timeout=timeout, env=e,
                               input=input_text,
                               stdin=None if input_text is not None else subprocess.DEVNULL)
     except subprocess.TimeoutExpired as exc:
@@ -561,7 +562,7 @@ def create(run_id: str, repo_name: str, main: "str | Path",
     links = _link_dependencies(main, path)
     _exclude_paths(common, links)
     entry = {"repo_name": repo_name, "main": str(main), "git_common_dir": common,
-             "integration_branch": head_ref, "base": head, "pre_sync_tip": None,
+             "integration_branch": head_ref, "base": head,
              "state": "active", "created_at": _now_iso(), "dep_links": links}
     if start is not None:
         entry["start"] = {"from": start["from"], "why": start["why"]}
@@ -670,25 +671,77 @@ def snapshot_ref(run_id: str, label: str) -> str:
     return f"{SNAPSHOT_REF_PREFIX}{run_id}/{label}"
 
 
+def _change(wt, a: str, b: str, path: "str | None") -> bytes:
+    """The diff from *a* to *b* (or its part in *path*) without the lines around each edit."""
+    p = git(wt, "--literal-pathspecs", "diff-tree", "-p", "-U0", "--binary", "--no-renames", "--full-index",
+            a, b, *(("--", path) if path is not None else ()), timeout=120, text=False)
+    if p.returncode:
+        raise WorktreeError("git_failed", f"git could not read the change: {p.stderr.decode('utf-8', 'replace')[:300]}")
+    return p.stdout
+
+
+def _patch_id(wt, diff: bytes) -> str:
+    p = git(wt, "patch-id", "--verbatim", input_text=diff, text=False)
+    if p.returncode:
+        raise WorktreeError("git_failed", f"git patch-id failed: {p.stderr.decode('utf-8', 'replace')[:300]}")
+    return p.stdout.decode().partition(" ")[0].strip()
+
+
 def change_patch_id(wt: "str | Path", base: str, tree: str) -> str:
-    """The stable patch-id of the change *base* -> *tree* ("" for no change). Two change
-    sets with the same patch-id carry the same edits, also on different bases: a rebase
-    that applied cleanly keeps it, any edit to the run's own change moves it, whitespace
-    (Python indentation) and binary content included (``--verbatim``, ``--binary``)."""
-    diff = _out(wt, "diff-tree", "-p", "--binary", "--no-renames", "--full-index", base, tree,
-                timeout=120)
-    if not diff.strip():
-        return ""
-    out = _out(wt, "patch-id", "--verbatim", input_text=diff).split()
-    return out[0] if out else ""
+    """The patch id of the change *base* -> *tree* ("" for no change): the lines it adds and
+    removes, per file and in order, whitespace (Python indentation) and binary content
+    included (``--verbatim``, ``--binary``). It says neither where in the file they are nor
+    what stands around them (``-U0``: someone else's edit beside the change, or a union merge
+    where both sides appended at a file's end, moves those and changes nothing of the
+    change); ``same_change`` also holds each edit to its place."""
+    return _patch_id(wt, _change(wt, base, tree, None))
 
 
-def _patch_id(wt, a: str, b: str, run_id: str) -> str:
-    diff = _out(wt, "diff", "--binary", "--no-renames", a, b, "--", ".",
-                f":(exclude){deliverable_prefix(run_id).rstrip('/')}", timeout=120)
-    if not diff.strip():
-        return ""
-    return _out(wt, "patch-id", "--stable", input_text=diff).split(" ")[0].strip()
+_HUNK_RE = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
+def _edits(diff: bytes) -> "list[tuple[bytes, int, int, int]]":
+    """(file, line, lines taken out, lines put in) of each edit of a ``_change``; with none
+    taken out, *line* is the one they were put after."""
+    out, file = [], b""
+    for line in diff.split(b"\n"):
+        if line.startswith(b"diff --git "):
+            file = line
+        elif m := _HUNK_RE.match(line):
+            out.append((file, int(m[1]), int(m[2] or 1), int(m[3] or 1)))
+    return out
+
+
+def _places(came: "list[tuple[bytes, int, int, int]]", file: bytes, at: int, gone: int) -> "set[int]":
+    """Where the edit at line *at* of *file* is once the edits *came* are in: one line, two
+    when they put lines in at the very same place (before or after them), none when they took
+    out lines around it."""
+    shift = beside = 0
+    for _f, line, out, put in (c for c in came if c[0] == file):
+        last = line + out - 1 if out else line
+        if last < at or (last == at and out and not gone):
+            shift += put - out
+        elif not out and last == at and not gone:
+            beside = put
+        elif out and line < at + max(gone, 1):
+            return set()
+    return {at + shift, at + shift + beside}
+
+
+def same_change(wt: "str | Path", was: "tuple[str, str]", now: "tuple[str, str]",
+                path: "str | None" = None) -> bool:
+    """Whether the change *now* (its base, the tree holding it) is the change *was* on another
+    base, in the whole tree or in *path*: the same lines added and removed in the same files
+    (``change_patch_id``), each edit where the old one is once the edits between the two bases
+    are in (a guard put after the call it guards is another change). Raises WorktreeError when
+    git cannot tell."""
+    then, after = _change(wt, *was, path), _change(wt, *now, path)
+    if _patch_id(wt, then) != _patch_id(wt, after):
+        return False
+    then, after, came = _edits(then), _edits(after), _edits(_change(wt, was[0], now[0], path))
+    return len(then) == len(after) and all(
+        (f, out, put) == (g, out2, put2) and line2 in _places(came, f, line, out)
+        for (f, line, out, put), (g, line2, out2, put2) in zip(then, after))
 
 
 # ── sync (before the landing, §7.2) ───────────────────────────────────────────────
@@ -723,8 +776,8 @@ def sync(run_id: str, entry: dict, main: "str | Path", onto: "str | None" = None
     ``core/upstream_start.landing_point``: a commit the branch's upstream has and the main
     checkout is only behind; the landing then fast-forwards main to it first:
     core/run_protocol/landing ``_catch_up``). Mutates *entry*
-    (base / pre_sync_tip) on success. Returns {"status": "noop"|"rebased", "base",
-    "patch_changed"} or raises WorktreeError: 'conflict' (rebase left in progress,
+    (base) on success. Returns {"status": "noop"|"rebased", "base"}
+    or raises WorktreeError: 'conflict' (rebase left in progress,
     ``unmerged`` listed), 'rebase_stopped' (git stopped the rebase with no unmerged path,
     e.g. no committer identity: git's reason; a first rebase is aborted and the worktree
     is back at its base, unless the abort fails too, which the message says; a
@@ -752,19 +805,19 @@ def sync(run_id: str, entry: dict, main: "str | Path", onto: "str | None" = None
                 raise WorktreeError("rebase_stopped", "the rebase stopped without a conflict "
                                     f"(it stays in progress): {_stopped(p)}", worktree=str(wt))
             raise WorktreeError("git_failed", (p.stderr or p.stdout).strip()[:300])
-        return _finish_rebase(run_id, entry, wt, onto, old_base)
+        return _finish_rebase(entry, wt, onto)
     if latest is not None and not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", str(latest)):
         raise WorktreeError("worktree_invalid", f"{str(latest)[:60]!r} is not a commit id")
     target = _rev(main, latest if latest is not None else entry["integration_branch"])
     if target == old_base:
-        return {"status": "noop", "base": old_base, "patch_changed": False}
+        return {"status": "noop", "base": old_base}
     if git(wt, "merge-base", "--is-ancestor", target, old_base).returncode == 0 \
             and _on_upstream(main, entry, old_base):
         # the run started from the upstream's tip and the main checkout is only behind
         # it (``create``): nothing to rebase onto; the landing fast-forwards main first. A
         # base the upstream does not have (main was reset behind a run that started at
         # its own HEAD) is not that: it is refused below, as a rewritten branch
-        return {"status": "noop", "base": old_base, "patch_changed": False}
+        return {"status": "noop", "base": old_base}
     _fold_hand_commits(run_id, wt, old_base)
     if _symbolic_head(wt) != branch_ref(run_id) or _rev(wt, "HEAD") != old_base:
         raise WorktreeError("worktree_invalid", "worktree HEAD is not the run's base "
@@ -787,7 +840,6 @@ def sync(run_id: str, entry: dict, main: "str | Path", onto: "str | None" = None
                             "branch (was it rewritten?)")
     tree = change_tree(wt, run_id)
     snap = _snapshot(wt, old_base, tree, f"swarm: pre-sync snapshot of {run_id}")
-    entry["pre_sync_tip"] = snap
     _out(wt, "reset", "-q", "--mixed", snap)
     try:
         p = git(wt, "rebase", "-q", *(("--onto", target, old_base) if across else (target,)),
@@ -820,7 +872,7 @@ def sync(run_id: str, entry: dict, main: "str | Path", onto: "str | None" = None
                                 "integration branch added — git add or delete them",
                                 files=_overwritten_list(err))
         raise WorktreeError("git_failed", err.strip()[:300])
-    return _finish_rebase(run_id, entry, wt, target, old_base)
+    return _finish_rebase(entry, wt, target)
 
 
 def landing_base(main: "str | Path", branch_ref: "str | None", base: "str | None",
@@ -885,13 +937,10 @@ def _overwritten_list(err: str) -> "list[str]":
     return out
 
 
-def _finish_rebase(run_id: str, entry: dict, wt: Path, onto: str, old_base: str) -> dict:
+def _finish_rebase(entry: dict, wt: Path, onto: str) -> dict:
     _out(wt, "reset", "-q", "--soft", onto)
     entry["base"] = onto
-    new_tree = change_tree(wt, run_id)
-    snap = entry.get("pre_sync_tip")
-    changed = bool(snap) and _patch_id(wt, old_base, snap, run_id) != _patch_id(wt, onto, new_tree, run_id)
-    return {"status": "rebased", "base": onto, "patch_changed": changed}
+    return {"status": "rebased", "base": onto}
 
 
 # ── the landing lock ─────────────────────────────────────────────────────────

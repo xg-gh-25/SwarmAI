@@ -159,7 +159,6 @@ def test_sync_rebases_onto_moved_branch_keeping_change_uncommitted(env):
     assert (wt / "b.py").read_text() == "b = 2\n" and (wt / "a.py").read_text() == "a = 2\n"
     assert rw.changed_paths(wt, c, rw.change_tree(wt, RUN)) == ["a.py"]
     assert (wt / "probe.txt").exists() and rw.untracked_new_files(wt, RUN) == ["probe.txt"]
-    assert res["patch_changed"] is False
 
 
 def test_sync_conflict_until_unmerged_list_is_empty(env):
@@ -176,7 +175,7 @@ def test_sync_conflict_until_unmerged_list_is_empty(env):
     _g(wt, "add", "a.py")
     res = rw.sync(RUN, e, env["main"])
     assert res["status"] == "rebased" and e["base"] == c
-    assert _g(wt, "rev-parse", "HEAD") == c and res["patch_changed"] is True
+    assert _g(wt, "rev-parse", "HEAD") == c
     assert rw.changed_paths(wt, c, rw.change_tree(wt, RUN)) == ["a.py"]
 
 
@@ -217,7 +216,7 @@ def test_sync_rebase_stopped_without_a_conflict_reports_gits_reason(env, monkeyp
     assert (wt / "a.py").read_text() == "a = 2\n"
     _identity(env["main"])
     res = rw.sync(RUN, e, env["main"])
-    assert res["status"] == "rebased" and e["base"] == c and res["patch_changed"] is False
+    assert res["status"] == "rebased" and e["base"] == c
 
 
 def test_sync_rebase_stopped_whose_abort_fails_says_it_stays_in_progress(env, monkeypatch):
@@ -268,7 +267,7 @@ def test_sync_continue_stopped_without_a_conflict_keeps_the_rebase(env, monkeypa
     assert (wt / "a.py").read_text() == "a = 'both'\n"
     _identity(env["main"])
     res = rw.sync(RUN, e, env["main"])
-    assert res["status"] == "rebased" and e["base"] == c and res["patch_changed"] is True
+    assert res["status"] == "rebased" and e["base"] == c
     assert (wt / "a.py").read_text() == "a = 'both'\n"
     assert rw.changed_paths(wt, c, rw.change_tree(wt, RUN)) == ["a.py"]
 
@@ -545,7 +544,7 @@ def test_sync_recovers_from_aborted_rebase(env):
     with pytest.raises(rw.WorktreeError):
         rw.sync(RUN, e, env["main"])
     _g(wt, "rebase", "--abort")             # the model gives up on the conflict
-    assert _g(wt, "rev-parse", "HEAD") == e["pre_sync_tip"]
+    assert _g(wt, "rev-parse", "HEAD^") == e["base"]          # the change, as one commit on its base
     with pytest.raises(rw.WorktreeError) as ei:  # re-entry: invariant restored, conflict again
         rw.sync(RUN, e, env["main"])
     assert ei.value.code == "conflict"

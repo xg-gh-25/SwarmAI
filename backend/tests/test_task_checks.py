@@ -133,7 +133,7 @@ def test_task_text_names_task_checks(ws):  # noqa: F811 — test_task_spec's wor
     # when: the changed code's tests while working, the checks once at the end, and a
     # failing check alone again after its fix
     assert task_spec.WHEN_TO_RUN_CHECKS in by_id
-    assert "Run each once, when the work is done" in by_id
+    assert "Run them once, when the work is done" in by_id
     # what finds something to change comes before them, so they run once
     assert "the replay of the page walks come first" in by_id
     assert "fix it and run that check again (the others keep the result they had)" in by_id
@@ -143,7 +143,7 @@ def test_task_text_names_task_checks(ws):  # noqa: F811 — test_task_spec's wor
     assert "once more without `--run`, on the work order's clone" in piped
     assert "reports that pass and runs nothing" in piped
     assert task_spec.WHEN_TO_RUN_CHECKS in piped and "BUILD does not call them" in piped
-    assert "Run each once, when the work is done" not in piped       # TEST says when
+    assert "Run them once, when the work is done" not in piped       # TEST says when
     plain = task_spec.segment(spec, None)
     assert "task_checks" not in plain and "Before you finish, run:" in plain
     assert task_spec.WHEN_TO_RUN_CHECKS in plain
@@ -152,8 +152,9 @@ def test_task_text_names_task_checks(ws):  # noqa: F811 — test_task_spec's wor
     assert "--detach" not in by_id and "task_checks wait" not in by_id
     detached = task_spec.segment(spec, None, work_id=W1, detach=True)
     assert f"scripts.task_checks setup {W1} --detach --wait <seconds>" in detached
-    assert f"scripts.task_checks run {W1} <id> --detach --wait <seconds>" in detached
-    assert f"scripts.task_checks wait {W1} <call> --wait <seconds>" in detached
+    assert f"scripts.task_checks run {W1} <id> <id> ... --detach --wait <seconds>" in detached
+    assert f"scripts.task_checks wait {W1} ... --wait <seconds>" in detached
+    assert "run them all in one call" in detached and "one id per call" not in detached
     assert f"scripts.task_checks stop {W1} <call>" in detached
     assert "outside your Bash call and its time limit" in detached
     assert "twice the check's time" not in detached and "twice the check's time" in by_id
@@ -204,7 +205,7 @@ def test_dispatch_sends_checks_by_id_only_to_a_capable_hive(ws, monkeypatch):  #
     asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
                                  returns="commits", seen_revision=rev, dispatched_by="person"))
     det = calls["dispatch"][-1]
-    assert f"scripts.task_checks run {det['dispatch_id']} <id> --detach --wait <seconds>" in det["segment"]
+    assert f"scripts.task_checks run {det['dispatch_id']} <id> <id> ... --detach --wait <seconds>" in det["segment"]
 
 
 def test_prepare_work_sends_checks_only_when_given():
@@ -684,7 +685,7 @@ def test_the_base_run_gets_its_own_setup(world, order):
     # the base's setup is not the task's: SETUP_FILE and env.json hold only the task's own
     cdir = hw.checks_dir(world["ws"], W1)
     assert len((cdir / task_checks.SETUP_FILE).read_text().splitlines()) == 1
-    assert (cdir / "base-setup-1.log").is_file()
+    assert len(list(cdir.glob("base-*-setup-1.log"))) == 1
 
 
 def test_a_setup_line_failing_on_the_base_makes_no_base_result(world, order):

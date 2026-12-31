@@ -359,9 +359,10 @@ def upstream_command(work_id: str) -> str:
 #: page walks (once: task_spec.PAGE_CHANGES),
 #: and what the report says
 AFTER_UPSTREAM = (
-    "When no file changed on both sides, nothing that passed is run again: a check or a page walk asked "
-    "for again reports its earlier pass. Otherwise run the tests your change reaches again on that code. "
-    "Replay its page walks there where this machine can (where it cannot, write \"not run here\" and why): "
+    "What passed on your change stands while it is still the same change: a check or a page walk asked for "
+    "again reports its earlier pass, and runs only when a conflict made your change another one. Where both "
+    "sides changed the same code files, run the tests that reach those files, never the whole check set. "
+    "Replay your change's page walks there where this machine can (where it cannot, write \"not run here\" and why): "
     "outside a pipeline run that is the one time they are replayed. Say in your report "
     "which upstream commit your commits sit on.")
 
@@ -374,7 +375,7 @@ def _upstream_text(work_id: str) -> str:
             "commits on its newest commit and names the files both sides changed; on a conflict it says how "
             "to go on: resolve it keeping what both sides meant. " + AFTER_UPSTREAM + " In a pipeline run, "
             "run it right before `land`: the landing then takes the run onto that commit and asks for the "
-            "tests again where both sides changed a file. When it cannot fetch (a private remote this machine "
+            "tests again only when its change is no longer the one they ran on. When it cannot fetch (a private remote this machine "
             "has no access to), it says so: write that in your report, and the commits come back on the commit "
             "they started from. Apart from that command do not clone, fetch, pull or check out anything: the "
             "workspace is ready.")

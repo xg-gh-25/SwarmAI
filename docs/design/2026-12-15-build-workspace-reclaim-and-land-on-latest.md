@@ -34,7 +34,7 @@ related:
 **代码现状**：
 - `ProfileWorkspace` 只有 `prepare`、`list`、`remove` 三个字段，并且是 `extra="forbid"`（`core/code_host_profiles.py:139-152`）。`lines()` 只列出这三条，`_programs()` 和工具包同步都是按 `lines()` 收集的。
 - 落地前，`engine._sync_moved_bases`（`core/run_protocol/engine.py:4184`）以"run 的起点"对比"主 checkout 的 HEAD"。主 checkout 落后于起点时，`run_worktree.sync` 直接返回 `noop`、`main_behind`（`core/run_worktree.py:795-798`），`land` 再把主 checkout 快进到起点（`core/run_worktree.py:1133-1150`）。整个过程中没有任何一步去看上游此刻的状态。
-- 落地前 sync 移动过的代码树，LG-1 只在一种情况下要求重新提交 TEST 报告：主 checkout 的新提交碰到了 run 自己的文件。没碰的话，旧报告继续有效（`_carried_test_trees`，`engine.py:4315-4323`、`:4445-4449`）。这是有意的决定（设计 2026-11-01-pipeline-delivery-friction E2：DELIVER 要顺畅）。因为主 checkout 落后，被移动的次数还会计入 `BASE_MOVED_CAP = 10`（`run_protocol/lifecycle.py:46`）。
+- 落地前 sync 移动过的代码树，LG-1 只在一种情况下要求重新提交 TEST 报告：主 checkout 的新提交碰到了 run 自己的文件。没碰的话，旧报告继续有效（`_carried_test_trees`，`engine.py:4315-4323`、`:4445-4449`）。（2026-12-31 起改为：run 的改动还是同一个改动，报告就继续有效，两边改了同一个文件不算，见 2026-11-01-pipeline-delivery-friction E2。）这是有意的决定（设计 2026-11-01-pipeline-delivery-friction E2：DELIVER 要顺畅）。因为主 checkout 落后，被移动的次数还会计入 `BASE_MOVED_CAP = 10`（`run_protocol/lifecycle.py:46`）。
 - sync 的目标是主 checkout 的本地分支，"主 checkout 落后"这个判断也是在 `sync` 里面做的（`run_worktree.py:789-798`），而不是在 `_sync_moved_bases` 里。Hive 上永远不 fetch（`upstream_start.start_point`，`upstream_start.py:203`），Hive 的 agent 也不做 clone、fetch 或 checkout（`hive_workspace.py:10-12`）。
 - Hive 上的原生任务：检查在 clone 里跑（`scripts/task_checks.py`）。Host 落地时只把人的 checkout 追到任务的起点（`core/hive_return.py:556 _catch_up`），不会重新跑检查。
 - SHIP 交付时，会在一个临时 worktree 里把落地的提交 rebase 到 `origin/<b>` 上，再调交付命令（`core/ship_engine.py:144-150`）。这里没有构建，第一阶段（§5）已经定了这一点：DELIVER 要保持顺畅。

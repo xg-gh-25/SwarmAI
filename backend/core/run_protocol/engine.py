@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Sequence
 if TYPE_CHECKING:  # the annotation only; core.caller_identity is imported where it is used
     from core.caller_identity import Caller
 
-from core import run_worktree
+from core import run_worktree, task_upstream
 from core.doc_paths import is_doc_path, is_test_path
 from core.run_protocol import (checks, git_tree, lifecycle, review, unreviewed,
                                validation_report)
@@ -63,9 +63,8 @@ class IntegrationRequired(EngineError):
 def _patch_paths_changed(root: str, then_base: str, then_tree: str, now_base: str,
                          now_tree: str) -> list[str]:
     """The paths whose part of the run's patch differs between (then_base -> then_tree)
-    and (now_base -> now_tree), compared file by file as LG-1's patch id does: line
-    numbers and blob ids aside, every other byte counts (whitespace and indentation
-    included). A path in one patch only counts; renames are a delete plus an add. Paths
+    and (now_base -> now_tree), compared file by file (core/run_worktree ``same_change``). A path in one patch only counts; renames are a
+    delete plus an add. Paths
     come from git's NUL-separated list, never parsed out of a diff header (a space or a
     quoted non-ASCII name would be misread)."""
     def names(base: str, tree: str) -> set[str]:
@@ -78,14 +77,12 @@ def _patch_paths_changed(root: str, then_base: str, then_tree: str, now_base: st
             raise EngineError(f"git diff-tree failed: {exc}") from exc
         return {p for p in out.split("\0") if p}
 
-    def patch(base: str, tree: str, path: str) -> str:
-        body = _git(root, "--literal-pathspecs", "diff-tree", "-p", "--binary",
-                    "--no-renames", base, tree, "--", path).splitlines()
-        return "\n".join(re.sub(r"^@@ -[0-9,]+ \+[0-9,]+ @@", "@@", line) for line in body
-                         if not line.startswith(("index ", "diff --git ")))
     then, now = names(then_base, then_tree), names(now_base, now_tree)
-    return sorted(path for path in then | now if path not in then or path not in now
-                  or patch(then_base, then_tree, path) != patch(now_base, now_tree, path))
+    try:
+        return sorted(path for path in then | now if path not in then or path not in now
+                      or not run_worktree.same_change(root, (then_base, then_tree), (now_base, now_tree), path))
+    except run_worktree.WorktreeError as exc:
+        raise EngineError(str(exc)) from exc
 
 
 def _not_before(at: Any, start: Any) -> bool:
@@ -1316,7 +1313,7 @@ class RunEngine:
                             "git_common_dir": str(common_path.resolve()),
                             "integration_branch": _git(main, "symbolic-ref", "HEAD"),
                             "base": _git(root, "rev-parse", "HEAD"),
-                            "pre_sync_tip": None, "state": "active",
+                            "state": "active",
                             "created_at": self.contract["created_at"], "dep_links": []})
         return entries
 
@@ -1874,7 +1871,7 @@ class RunEngine:
     def review_proof(self, artifact: Mapping[str, Any]) -> dict[str, Any]:
         """Close findings with evidence the engine checks: after R2, a ``diff_assertion`` or
         ``refuted`` proof; once the run's review is over, a ``reported_test`` proof of a
-        HIGH / CRITICAL finding still open (``_late_proof``). In REVIEW, TEST and DELIVER:
+        finding still open (``_late_proof``). In REVIEW, TEST and DELIVER:
         nothing sends the run back to REVIEW, so what R2 settled can still be closed."""
         state = self.projection()
         if state["status"] != "active" or state["stage"] not in ("review", "test", "deliver"):
@@ -1965,7 +1962,7 @@ class RunEngine:
 
     def _late_proof(self, orchestrator, row: Mapping[str, Any], supplied: Mapping[str, Any],
                     events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-        """The ``reported_test`` proof of a HIGH / CRITICAL finding the run's last review
+        """The ``reported_test`` proof of a finding the run's last review
         round left open: the same test evidence a fixing pass takes (a passing command of
         a report on the current code, with its mutation result), judged by no expert, since
         no round is left. Raises EngineError, before anything is written, when it does not
@@ -2774,7 +2771,8 @@ class RunEngine:
             self.store.append_new(
                 writer=self.authority.writer("cli"), kind="validation_report", at=_now(),
                 ordinal=NEXT, payload=validation_report.event_payload(
-                    stage, report, code_trees[report["repo"]], check_ids))
+                    stage, report, code_trees[report["repo"]], check_ids,
+                    base=bases[report["repo"]]))
         if stage == "test":
             self._record_feature_checks(roots, code_trees, bases, changed)
 
@@ -4078,14 +4076,12 @@ class RunEngine:
     def _sync_moved_bases(self) -> None:
         """Main moved past a repo's run base, or the run lands on the latest upstream
         (``_landing_onto``): rebase that worktree onto it (S6-1). The
-        code tree then changes, so LG-1 asks for a TEST report on the new tree
-        (``report-tests``), unless the new commits change none of the run's files (E2,
-        ``_carried_test_trees``). A sync that changed the run's own patch (a conflict
-        resolution) is new code no review saw: ``_patch_changed`` (LG-1 lets it land once
-        it is tested, and names it).
+        code tree then changes; the TEST report stands while the run's change is the same
+        change (``_carried_test_trees``), and LG-1 asks for one on the new tree
+        (``report-tests``) when it is not: a conflict resolved to another change is new
+        code no review saw, which lands once it is tested, named.
         ``_synced_repos``: the repos this call rebased onto a moved main or upstream."""
         self._synced_repos: set[str] = set()
-        self._patch_changed: set[str] = set()
         for entry in self._active_entries():
             name = entry["repo_name"]
             main = self.contract["repo_roots"][name]
@@ -4117,56 +4113,6 @@ class RunEngine:
             self._code_facts, self._bases = None, (None,)   # the tree and base moved
             if sync.get("status") == "rebased":
                 self._synced_repos.add(name)    # this landing moved the run onto main / upstream
-            if sync.get("patch_changed"):
-                self._patch_changed.add(name)
-
-    def _before_sync(self) -> dict[str, dict[str, Any]]:
-        """Per repo, before a landing's sync: the run base, the code tree and the tree of
-        the latest TEST report (what ``_base_moved_note`` compares after it)."""
-        expected = list(self.contract["expected_repos"])
-        trees = self._current_code(expected)[1]
-        reports = validation_report.latest(self.store.read_events(), "test")
-        out: dict[str, dict[str, Any]] = {}
-        for name, root in self.effective_repos().items():
-            try:
-                base = self._fork_base(name, root)
-            except EngineError:
-                base = None
-            payload = (reports.get(name) or {}).get("payload") or {}
-            # a report with a failed command is not fresh evidence, whatever its tree
-            out[name] = {"base": base, "tree": trees.get(name),
-                         "report_tree": payload.get("code_tree")
-                         if not payload.get("n_fail") else None}
-        return out
-
-    def _main_moves(self, before: Mapping[str, Mapping[str, Any]]
-                    ) -> "dict[str, dict[str, Any]] | None":
-        """Per repo the landing's sync moved under a fresh TEST report: ``{"from", "to",
-        "report_tree", "overlap"}``, overlap being the run's own files main's new commits
-        also changed. None when a repo's TEST report was not on its tree before the sync
-        (it was stale, or had a failed command): then nothing moved under fresh evidence."""
-        moves: dict[str, dict[str, Any]] = {}
-        for name, root in self.effective_repos().items():
-            then = before.get(name) or {}
-            if not then.get("tree") or then.get("report_tree") != then.get("tree"):
-                return None
-            try:
-                now = self._fork_base(name, root)
-            except EngineError:
-                return None
-            if not then.get("base") or now == then["base"]:
-                continue
-            try:
-                main_paths = set(_git(root, "diff", "--name-only", "--no-renames",
-                                      then["base"], now).splitlines())
-                own = set(_git(root, "diff", "--name-only", "--no-renames", now,
-                               git_tree.write_tree(root, (_reserved_dir(self.run_id),))).splitlines())
-                overlap = sorted(path for path in main_paths & own if path)
-            except EngineError:
-                overlap = None          # unknown: never carried over
-            moves[name] = {"from": then["base"], "to": now,
-                           "report_tree": then["report_tree"], "overlap": overlap}
-        return moves
 
     def main_overlap(self) -> dict[str, list[str]]:
         """Per repo, the run's own changed files that main's commits since the run's base
@@ -4186,60 +4132,49 @@ class RunEngine:
                 base, head = self._fork_base(name, root), _git(main, "rev-parse", "HEAD")
                 if base == head or not trees.get(name):
                     continue
-                main_paths = set(_git(root, "diff", "--name-only", "--no-renames",
-                                      base, head).splitlines())
-                own = set(_git(root, "diff", "--name-only", "--no-renames",
-                               base, trees[name]).splitlines())
+                hit = sorted((task_upstream.changed(Path(root), base, head) or set())
+                             & (task_upstream.changed(Path(root), base, trees[name]) or set()))
             except Exception as e:  # noqa: BLE001 -- information only
                 logger.debug("engine: main-moved check skipped %s: %s", name, e)
                 continue
-            hit = sorted(path for path in main_paths & own if path)
             if hit:
                 out[name] = hit
         return out
 
-    def _last_lg1_carried(self) -> bool:
-        """The most recent LG-1 passed by carrying a TEST report over a main move."""
-        last = None
-        for event in self.store.read_events():
-            payload = event.get("payload") or {}
-            if event.get("kind") == "check" and payload.get("check_id") == "LG-1":
-                last = payload
-        return bool(last and last.get("passed")
-                    and checks.CARRIED_MARK in str(last.get("detail") or ""))
+    def _carried_test_trees(self, code_trees: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+        """repo -> ``{"report_tree", "base", "came"}`` of a TEST report that is not on the
+        landing tree and still stands: the run's change is the one it ran on, on a newer
+        base (core/task_upstream ``carried``, the one rule every earlier pass is judged by).
+        LG-1 accepts it; the REPORT and the Quality cell say the tests ran before main moved."""
+        out: dict[str, dict[str, Any]] = {}
+        for name, event in validation_report.latest(self.store.read_events(), "test").items():
+            tree, now = event["payload"]["code_tree"], code_trees.get(name)
+            root = self.effective_repos().get(name)
+            if root is None or not now or tree == now:
+                continue
+            base = event["payload"].get("base")
+            came = task_upstream.carried(Path(root), (base, tree), (self._fork_base(name, root), now))
+            if came:
+                out[name] = {"report_tree": tree, "base": base, "came": came}
+        return out
 
-    def _carried_test_trees(self, moves: "Mapping[str, Mapping[str, Any]] | None"
-                            ) -> dict[str, str]:
-        """repo -> the TEST report tree that still stands after the sync (design 2026-11-01-
-        pipeline-delivery-friction E2): main moved under a fresh report by commits that
-        change none of the run's own files, and the rebase kept the run's patch (the
-        landing passes no moves when the sync changed the patch). LG-1 accepts that
-        report; the REPORT and the Quality cell say the tests ran before main moved."""
-        return {name: str(move["report_tree"]) for name, move in (moves or {}).items()
-                if move.get("overlap") == []}
-
-    def _base_moved_note(self, before: Mapping[str, Mapping[str, Any]]) -> str | None:
-        """When LG-1 failed only because the sync moved main under a fresh TEST report:
-        what moved, the last TEST commands to run again and the run's files main also
-        changed (information; it releases nothing). None otherwise: no base moved, or a
-        repo's TEST report was not on its tree before the sync (design 2026-10-26-
-        pipeline-review-closure §5.2 point 2). A sync conflict or a changed patch never
-        gets here (LG-4 fails with it)."""
-        moves = self._main_moves(before)
-        if not moves:
+    def _main_moved_note(self) -> str | None:
+        """Why LG-1 failed when this landing moved the run onto a newer main or upstream and
+        its change is no longer the one the TEST report ran on: what to run again. Main moved,
+        so it counts with main's moves (N1), never as one of the run's own landing failures.
+        None when nothing moved, or a moved repo's last TEST report is missing or has a failed
+        command (that is not main's doing)."""
+        reports = validation_report.latest(self.store.read_events(), "test")
+        if not self._synced_repos or any(
+                name not in reports or reports[name]["payload"]["n_fail"] for name in self._synced_repos):
             return None
-        moved = [f"{name} {str(m['from'])[:12]}->{str(m['to'])[:12]}"
-                 for name, m in moves.items()]
-        overlap = [f"{name}:{path}" for name, m in moves.items() for path in m["overlap"] or ()]
-        commands = []
-        for repo, report in sorted(self._test_reports(self.store.read_events()).items()):
-            for cmd in (report or {}).get("commands") or ():
-                if isinstance(cmd, Mapping) and cmd.get("command"):
-                    commands.append(f"{repo}: `{cmd['command']}` (cwd {cmd.get('cwd') or '.'})")
-        return ("main moved (" + ", ".join(moved) + "); test again with the last TEST "
-                "commands: " + ("; ".join(commands[:8]) or "none recorded")
-                + ("; main's new commits also changed the run's " + ", ".join(overlap[:20])
-                   if overlap else ""))
+        commands = [f"{repo}: `{cmd['command']}` (cwd {cmd.get('cwd') or '.'})"
+                    for repo, report in sorted(self._test_reports(self.store.read_events()).items())
+                    for cmd in (report or {}).get("commands") or ()
+                    if isinstance(cmd, Mapping) and cmd.get("command")]
+        return (f"main or its upstream moved, the run was rebased onto it ({', '.join(sorted(self._synced_repos))}) "
+                "and its change is not the one that was tested; test the synced tree again with the last TEST "
+                "commands: " + ("; ".join(commands[:8]) or "none recorded"))
 
     def _landing_lock(self):
         """One landing of this run at a time (fixing spec C4): land / run-land hold it
@@ -4324,7 +4259,6 @@ class RunEngine:
 
         try:
             carry_error: IntegrationRequired | None = None
-            before_sync = self._before_sync()
             try:
                 self._sync_moved_bases()
             except IntegrationRequired as exc:
@@ -4333,17 +4267,14 @@ class RunEngine:
             code_trees = tree.build_code_trees(
                 repos, self.run_id, git_tree.write_tree, git_tree.list_reserved)
             context = self.check_context()
-            # a sync that changed the run's own patch never carries the old report
-            moves = self._main_moves(before_sync) \
-                if carry_error is None and not self._patch_changed else None
-            carried = self._carried_test_trees(moves)
+            carried = self._carried_test_trees(code_trees) if carry_error is None else {}
             branches, trusted = self._recorded_branches(), self._trusted_bases()
             run_bases = context.run.get("run_bases") or {}
             # main only behind a base its upstream has is fast-forwarded there by the
             # landing, so it stands at that base (run_worktree.landing_base): a run that
             # started from the upstream's tip, or that this sync put on it (_landing_onto)
             run_facts = {**dict(context.run), "code_trees": code_trees,
-                         "carried_test_trees": carried,
+                         "carried_test_trees": {n: c["report_tree"] for n, c in carried.items()},
                          "landing_bases": {name: run_worktree.landing_base(
                              root, branches.get(name), run_bases.get(name),
                              trusted.get(name, ()))
@@ -4353,36 +4284,15 @@ class RunEngine:
             lg1_passed, lg1_detail = checks.evaluate("LG-1", context)
             lg1_cause = None
             if not lg1_passed and carry_error is None:
-                moved = self._base_moved_note(before_sync)
+                moved = self._main_moved_note()
                 if moved:
                     lg1_detail = f"{lifecycle.BASE_MOVED_PREFIX} {moved} | {lg1_detail}"[:1500]
                     lg1_cause = "base_moved"
-                elif self._synced_repos and all(
-                        (before_sync.get(name) or {}).get("report_tree")
-                        for name in self._synced_repos):
-                    # (a TEST report with a failed command is not main's doing: no prefix)
-                    # this landing rebased the run onto a moved main (a resolved merge
-                    # conflict, or a report already stale): the synced tree needs its
-                    # tests. Main moved, so it counts with main's moves (N1), never as
-                    # one of the run's own landing failures
-                    lg1_detail = (f"{lifecycle.BASE_MOVED_PREFIX} main or its upstream moved "
-                                  "and the run was rebased onto it "
-                                  f"({', '.join(sorted(self._synced_repos))}"
-                                  f"); test the synced tree again | {lg1_detail}")[:1500]
-                    lg1_cause = "base_moved"
-                elif self._last_lg1_carried():
-                    # the previous landing carried the report over a main move and then
-                    # did not commit (a refused commit): the synced tree still needs its
-                    # tests, and that is still main's move, not the run's own failure
-                    lg1_detail = (f"{lifecycle.BASE_MOVED_PREFIX} the last landing kept the "
-                                  "TEST report across main's move and did not commit; test "
-                                  f"the synced tree again | {lg1_detail}")[:1500]
-                    lg1_cause = "base_moved"
             if lg1_passed and carried:
                 lg1_detail = (f"{lg1_detail}; {checks.CARRIED_MARK} " + ", ".join(
-                    f"{name} (main {str(moves[name]['from'])[:12]}->{str(moves[name]['to'])[:12]})"
-                    for name in sorted(carried)) + ": main's new commits change none of "
-                    "the run's files, so the TEST report from before the sync stands")[:1500]
+                    f"{name} ({c['came']} commit(s) came in since {str(c['base'])[:12]})"
+                    for name, c in sorted(carried.items())) + ": the run's change is the same "
+                    "change, so the TEST report from before the move stands")[:1500]
             record("LG-1", lg1_passed, lg1_detail, lg1_cause)
             if carry_error is not None:
                 conflict = carry_error.code in ("merge_conflict", "conflict_unresolved")

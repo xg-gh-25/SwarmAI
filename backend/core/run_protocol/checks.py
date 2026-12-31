@@ -349,8 +349,8 @@ def _report_check(check_id: str, context: CheckContext) -> Result:
     of BUILD (BX-3) or TEST (TS-1, LG-1) is on the repo's current code tree; TS-1 and
     LG-1 also refuse a TEST report with a failed command (the agent reported a failure,
     so the change is not delivered). LG-1 also accepts the report a landing carried over
-    a main move (``run["carried_test_trees"]``, set by the engine only when main's new
-    commits change none of the run's files and the rebase kept the run's patch), and a
+    a main move (``run["carried_test_trees"]``, set by the engine only when the run's change
+    is still the one those tests ran on: core/task_upstream ``carried``), and a
     change that differs from the reviewed one, whatever changed it (named in its detail
     and in the REPORT; SOUL P5: a review that did not run is noted, never what stops the
     landing). It refuses a change no REVIEW of the run ever completed."""
@@ -393,8 +393,9 @@ def _report_check(check_id: str, context: CheckContext) -> Result:
 
 def _reviewed_change(context: CheckContext, expected: list[str]) -> tuple[str | None, bool]:
     """(why the change cannot land at all or None, whether it differs from the one a REVIEW
-    completion recorded). Compared by patch id, so a clean rebase onto a moved main keeps
-    the binding and any edit breaks it."""
+    completion recorded). Compared by patch id, and by the files that changed since a round saw
+    them (a line only moved keeps the id), so a clean rebase onto a moved main keeps the
+    binding and any edit breaks it."""
     current = context.run.get("patch_ids")
     reviewed = [row for row in context.run.get("reviewed_patches") or []
                 if isinstance(row, Mapping)]
@@ -404,8 +405,8 @@ def _reviewed_change(context: CheckContext, expected: list[str]) -> tuple[str | 
         # its run ended before REVIEW
         return ("this change was never reviewed: no REVIEW of this run completed; it "
                 "cannot land"), False
-    return None, not any(all(row.get(repo) == current[repo] for repo in expected)
-                         for row in reviewed)
+    return None, bool(context.run.get("changed_since_review")) or not any(
+        all(row.get(repo) == current[repo] for repo in expected) for row in reviewed)
 
 
 # how much of the file list LG-1's detail carries: a longer detail leaves the event line

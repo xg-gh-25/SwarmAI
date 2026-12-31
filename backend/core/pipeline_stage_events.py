@@ -414,7 +414,7 @@ def _review_left(run_dir: Optional[str]) -> dict[str, Any]:
     are rendered from): ``unreviewed`` ``[{repo, path, lines, added, deleted, dropped}]``, the
     files changed after the last reviewed tree, documents left out; ``openFindings``
     ``[{severity, kind, file, line, claim}]``, a HIGH first; how many of each; and
-    ``closedUnjudged``, the HIGHs closed by a test no expert judged. {} when
+    ``closedUnjudged``, the findings closed by a test no expert judged. {} when
     the audit is missing or unreadable, or an older version wrote it without them."""
     if not run_dir:
         return {}

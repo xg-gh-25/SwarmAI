@@ -296,13 +296,16 @@ def fail_to_pass(events: Sequence[Mapping[str, Any]]) -> int:
 
 
 def event_payload(stage: str, report: Mapping[str, Any], code_tree: str,
-                  check_ids: Sequence[str] = ()) -> dict[str, Any]:
+                  check_ids: Sequence[str] = (), *, base: "str | None" = None) -> dict[str, Any]:
     """The ``validation_report`` event payload: summary inline, the report as a blob;
-    ``checks`` ({id: result}) when a row names one of *check_ids*."""
+    ``checks`` ({id: result}) when a row names one of *check_ids*. *base*: the commit the
+    run's change in *code_tree* counts from, so a landing on a newer one can tell whether
+    the change is still the one these tests ran on."""
     counts = {r: sum(1 for c in report["commands"] if c["result"] == r) for r in RESULTS}
     fail_to_pass = fail_to_pass_rows(report)
     named = _named_checks(report, check_ids)
     return {"stage": stage, "repo": report["repo"], "code_tree": code_tree,
+            **({"base": base} if base else {}),
             "n_pass": counts["pass"], "n_fail": counts["fail"],
             "n_not_run": counts["not_run"],
             **({"n_pre_existing": counts["pre_existing"]} if counts["pre_existing"] else {}),

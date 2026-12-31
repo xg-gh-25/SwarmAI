@@ -1,7 +1,7 @@
 ---
 title: Pipeline 交付摩擦 — 审查预算随规模、覆盖可见、单一输出契约、文档分类统一
 created: 2026-11-01
-updated: 2026-12-28
+updated: 2026-12-31
 project: SwarmAI
 status: r3 — XG 定稿（native 实施，「DELIVER / REFLECT 别整太严」）；已实施，见 §6
 ---
@@ -87,7 +87,12 @@ run_dab63338（35 项、248 个文件、约 2.7 万行）跑通了，但暴露�
 
 - `reflect.prepare_lenient`：每条合法的 unit 保留，不合法的（形状、section、证据不属于本 run、关闭的 gap 不是 open）丢掉并在回复的 `dropped` 里写明原因；缺的 section 当空。只有旧的 lesson 列表整份拒收。RF 复查用的严格 `prepare` 是同一套校验加 raise。
 
-### E2 main 只动了与 run 无关的文件时，TEST 报告保留
+### E2 main 动了，run 的改动还是同一个改动，TEST 报告保留
+
+> **2026-12-31 更新，取代下面"没有交集"的条件：** 改动没变，通过就算数。rebase 之后，run 的改动在同样的文件里增删同样的行（`git diff -U0` 的 patch id，保留空白），同步前那份 TEST 报告就继续有效；两边改了同一个文件不算，冲突解决后改动还是那几行也继续有效。改动变了（冲突解成别的、改了一处，包括只改空白），或 git 说不清，就重测。
+> - 只有一个函数判断：`core/task_upstream.carried`。派出去的任务的检查（`scripts/task_checks`）、页面走查（`scripts/feature_map`）和落地的 LG-1（`_carried_test_trees`）都问它；引擎自己算文件交集的那一份删掉了。TEST 报告事件多记一个 `base`（改动从哪个提交算起），所以落地没成功再来一次时也能判断。
+> - 起因：12 月 28 到 31 日的 868 次派发里，几乎每个任务都碰 AGENTS.md、features.yaml 或测试清单，"没有交集"很少成立；12 月 29 日起 10 次落地被要求重测，6 次只重叠在这类清单或文档上。main 动了之后的约 490 次重跑里，4 次 BVT 失败都是 main 本来就红，1 次 lint 失败是任务后来自己改的行，没有一次是两边合起来造成的。落地后的提交 CI 照样跑。
+
 
 - 落地同步时，main 的新 commit 与 run 改动的文件没有交集、rebase 干净（patch 不变），同步前那份 TEST 报告继续有效：LG-1 读 `run["carried_test_trees"]`（engine 由两组 git 路径算出）。REPORT 写明"main 移动后没有重跑测试"。有交集仍按旧规则重测。这改了 2026-10-26 §5.2 第 2 点"main 动了就重测"，依据是 XG 的要求和 P5（测试由 agent 汇报，push 由人决定）。
 

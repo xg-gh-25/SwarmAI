@@ -1,15 +1,17 @@
-"""What passed on a task's change stands after newer upstream commits came in under it, when
-none of them changed a file of it (core/task_upstream ``carried``): a check is not run again
-(scripts/task_checks), a page walk is not replayed (scripts/feature_map).
+"""What passed on a task's change stands after newer upstream commits came in under it, while
+it is still the same change, whatever files they changed too (core/task_upstream ``carried``):
+a check is not run again (scripts/task_checks), a page walk is not replayed
+(scripts/feature_map). A pipeline landing's TEST report: test_pipeline_v1_base_moved.
 
 Real git end to end: the bare remote, the host's checkout and the Hive's clone of
 test_return_onto_moved_upstream, moved with the task's own command. Each check appends a line
 to a file and the replay is a stub that counts, so a test sees whether anything ran.
 
-Questions: after the move, with (1) no common file, (2) a common file, (3) a change that a
-resolved conflict made another one, (4) an earlier failure or none: does it run or stand; what
+Questions: after the move, with (1) no common file, (2) a common file (a document, a list both
+sides appended to, code), (3) a conflict resolved to the same change or to another one, (4) an
+earlier failure or none: does it run or stand; what
 do the call, the record, the card and ``return-prepare`` say; does a second move keep the
-commit the check really ran on; is git that cannot answer ever "nothing in common"?
+commit the check really ran on; is git that cannot answer ever "the same change"?
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ import json
 
 import pytest
 
-from core import hive_workspace as hw, swarm_out_actor, swarm_out_results as sor, task_upstream
+from core import hive_workspace as hw, run_worktree, swarm_out_actor, swarm_out_results as sor, task_upstream
 from scripts import feature_map, task_checks
 from tests.test_return_onto_moved_upstream import DID, commit, git, w  # noqa: F401 — the fixture
 
@@ -79,7 +81,7 @@ def _walks(task, capsys) -> tuple[int, dict]:
 
 # ── checks ───────────────────────────────────────────────────────────────────
 
-def test_no_common_file_reports_the_earlier_pass_and_runs_nothing(task, capsys):
+def test_the_same_change_reports_the_earlier_pass_and_runs_nothing(task, capsys):
     assert task.check() == 0
     first = task.line()
     assert first["commit"] == task.mine
@@ -89,7 +91,7 @@ def test_no_common_file_reports_the_earlier_pass_and_runs_nothing(task, capsys):
     capsys.readouterr()
     assert task.check() == 0 and task.ran() == 1
     said, = capsys.readouterr().out.strip().splitlines()
-    assert task.mine[:12] in said and "2 commit(s) came in since, no file in common" in said and "not run again" in said
+    assert task.mine[:12] in said and "2 commit(s) came in since, and your change is still the same" in said and "not run again" in said
     assert task.line()["carried"] == {"commit": task.mine, "came": 2} and task.line()["exit"] == 0
     assert task.line()["reused_from"] == first["started_at"]
     # asked once more on that code, and after one more move: still the commit it ran on
@@ -119,11 +121,47 @@ def test_the_card_and_return_prepare_show_it_as_run_with_its_commit(task, monkey
         assert got["exit"] == 0 and got.get("carried") in (None, {"commit": None, "came": 1})
 
 
-def test_a_common_file_runs_it(task):
+WALK = "  - {{id: {0}-page-x9, title: N, target: web, spec: specs/a.spec.ts, owns: [{0}.txt]}}\n"
+GUIDE = "# Guide\n\n## One\n\nfirst\n\n## Two\n\nsecond\n\n## Three\n\nthird\n"
+LIST = ".swarmai/features/features.yaml"
+
+
+@pytest.mark.parametrize("path, before, mine, theirs", [
+    ("AGENTS.md", GUIDE, GUIDE.replace("first", "first, and mine"), GUIDE.replace("third", "third, and theirs")),
+    # both append at the file's end: the union driver keeps both, so what stands above my
+    # line is another one after the move, and my change is still that one line
+    (LIST, FEATURES, FEATURES + WALK.format("m"), FEATURES + WALK.format("t")),
+    ("mod.py", BODY, BODY.replace("3\n", "3\nx = 1\n"), BODY.replace("9\n", "nine\n")),
+    # right beside my line: only the lines around it differ
+    ("mod.py", BODY, BODY.replace("3\n", "3\nx = 1\n"), BODY.replace("5\n", "five\n")),
+], ids=["a document", "a list both appended to", "code", "code beside it"])
+def test_a_file_both_sides_changed_does_not_matter(task, capsys, path, before, mine, theirs):
+    commit(task.host, {".gitattributes": "features.yaml merge=union\n", path: before}, "the file")
+    git(task.host, "push", "-q", "origin", "main")
+    assert task.bring() == 0
+    commit(task.clone, {path: mine}, "my part of it")
+    assert task.check() == 0 and task.ran() == 1
+    task.upstream({path: theirs}, "their part of it")
+    capsys.readouterr()
+    assert task.bring() == 0
+    said = capsys.readouterr().out
+    assert f"both sides changed {path}" in said and "never the whole check set" in said
+    assert "stands while it is the same change" in said
+    both = (task.clone / path).read_text()
+    assert set(mine.splitlines()) - set(before.splitlines()) <= set(both.splitlines())
+    assert set(theirs.splitlines()) - set(before.splitlines()) <= set(both.splitlines())
+    assert task.check() == 0 and task.ran() == 1 and task.line()["carried"]["came"] == 1
+
+
+def test_a_conflict_resolved_to_the_same_change_stands(task):
     _stood(task)
-    task.upstream({"a.txt": UPPER}, "the same file, other lines")
-    assert task.bring() == 0                               # git put it on top: the same patch
-    assert task.check() == 0 and task.ran() == 2 and "carried" not in task.line()
+    task.upstream({"a.txt": BODY + "theirs\nend\n"}, "a line right above mine")
+    assert task.bring() == 1
+    (task.clone / "a.txt").write_text(BODY + "theirs\nmine\n")         # still: -end +mine
+    git(task.clone, "add", "a.txt")
+    git(task.clone, "rebase", "--continue")
+    assert task.bring() == 0
+    assert task.check() == 0 and task.ran() == 1 and task.line()["carried"]["came"] == 2
 
 
 def test_a_change_that_a_resolution_or_an_edit_made_another_one_runs_it(task):
@@ -136,11 +174,43 @@ def test_a_change_that_a_resolution_or_an_edit_made_another_one_runs_it(task):
     git(task.clone, "rebase", "--continue")
     assert task.bring() == 0
     assert task.check() == 0 and task.ran() == 2
-    # no file in common this time, but the change got one more file
+    # nothing to resolve this time, but the change got one more file
     task.upstream({"b.txt": "theirs\n"}, "someone else")
     assert task.bring() == 0
     commit(task.clone, {"new.txt": ""}, "an empty file")
     assert task.check() == 0 and task.ran() == 3 and "carried" not in task.line()
+
+
+CALLS = "def drop(user):\n    log(user)\n    delete_all(user)\n    log(user)\n\n\ndef keep(user):\n    log(user)\n"
+GUARD = "    require_admin(user)\n"
+
+
+@pytest.mark.parametrize("how", ["by the resolution of a conflict", "by an edit after the move",
+                                 "by an edit beside a function like it"])
+def test_the_same_line_put_in_another_place_is_another_change(task, how):
+    """A check of the user before the call it guards, or after it: the same added line."""
+    guarded = CALLS.replace("    delete_all", GUARD + "    delete_all")
+    useless = CALLS.replace("delete_all(user)\n", "delete_all(user)\n" + GUARD)
+    commit(task.host, {"mod.py": CALLS}, "the module")
+    git(task.host, "push", "-q", "origin", "main")
+    assert task.bring() == 0
+    commit(task.clone, {"mod.py": guarded}, "guard it")
+    assert task.check() == 0 and task.ran() == 1
+    if how != "by the resolution of a conflict":
+        more = CALLS.replace("drop", "purge").replace("keep", "hold") if "like it" in how else ""
+        task.upstream({"b.txt": "theirs\n", "mod.py": CALLS + more}, "someone else")
+        assert task.bring() == 0
+        assert (task.clone / "mod.py").read_text() == guarded + more
+        assert task.check() == 0 and task.ran() == 1                 # in its place: it stands
+        commit(task.clone, {"mod.py": useless + more}, "moved")
+    else:
+        task.upstream({"mod.py": CALLS.replace("    delete_all", "    count(user)\n    delete_all")}, "beside it")
+        assert task.bring() == 1
+        (task.clone / "mod.py").write_text(useless.replace("    delete_all", "    count(user)\n    delete_all"))
+        git(task.clone, "add", "mod.py")
+        git(task.clone, "rebase", "--continue")
+        assert task.bring() == 0
+    assert task.check() == 0 and task.ran() == 2 and "carried" not in task.line()
 
 
 def test_an_earlier_failure_or_none_runs_it(task):
@@ -183,26 +253,42 @@ def test_a_task_that_changed_nothing_has_no_pass_to_carry(task):
     assert task.check() == 1 and "carried" not in task.line()
 
 
-def test_git_that_cannot_answer_is_never_nothing_in_common(task, monkeypatch, capsys):
+def test_git_that_cannot_answer_is_never_the_same_change(task, monkeypatch, capsys):
     _stood(task)
     task.upstream({"b.txt": "theirs\n"}, "someone else")
     monkeypatch.setattr(task_upstream, "changed", lambda *_a: None)
+
+    def cannot(*_a, **_k):
+        raise run_worktree.WorktreeError("git_failed", "no answer (test)")
+    monkeypatch.setattr(run_worktree, "same_change", cannot)
     before = (git(task.clone, "merge-base", "HEAD", "origin/main"), git(task.clone, "rev-parse", "HEAD"))
     capsys.readouterr()
     assert task.bring() == 0
     said = capsys.readouterr().out
-    assert "could not be read" in said and "nothing is run again" not in said
+    assert "could not be read" in said and "no file changed on both sides" not in said
     now = (git(task.clone, "merge-base", "HEAD", "origin/main"), git(task.clone, "rev-parse", "HEAD"))
     assert task_upstream.carried(task.clone, before, now) is None
     assert task.check() == 0 and task.ran() == 2
 
 
+def test_a_clone_with_no_commit_of_the_task_yet_says_so(task, capsys):
+    """A pipeline run before its landing: its change is in the run's worktree, so the clone
+    cannot say that nothing is shared with what came in."""
+    git(task.clone, "reset", "-q", "--hard", "HEAD^")
+    task.upstream({"a.txt": UPPER}, "a file the run changes too")
+    capsys.readouterr()
+    assert task.bring() == 0
+    said = capsys.readouterr().out
+    assert "no commit of this task is here yet" in said and "no file changed on both sides" not in said
+
+
 # ── page walks ───────────────────────────────────────────────────────────────
 
-def test_walks_with_no_common_file_are_not_replayed(task, capsys):
+@pytest.mark.parametrize("theirs", [{"b.txt": "theirs\n"}, {"a.txt": UPPER}], ids=["another file", "the same file"])
+def test_walks_of_the_same_change_are_not_replayed(task, capsys, theirs):
     code, out = _walks(task, capsys)
     assert code == 0 and task.replayed == ["a-page-x1"] and "carried" not in out
-    task.upstream({"b.txt": "theirs\n"}, "someone else")
+    task.upstream(theirs, "someone else")
     assert task.bring() == 0
     code, out = _walks(task, capsys)
     assert code == 0 and task.replayed == ["a-page-x1"] and out["results"] == []
@@ -214,7 +300,7 @@ def test_walks_with_no_common_file_are_not_replayed(task, capsys):
     assert task.replayed == ["a-page-x1"] * 2
 
 
-@pytest.mark.parametrize("why", ["common file", "changed patch", "earlier failure", "uncommitted"])
+@pytest.mark.parametrize("why", ["changed patch", "earlier failure", "uncommitted"])
 def test_walks_are_replayed_when_the_pass_does_not_stand(task, capsys, why):
     _walks(task, capsys)
     task.upstream({"z.txt": "z\n"}, "far from it")
@@ -231,7 +317,7 @@ def test_walks_are_replayed_when_the_pass_does_not_stand(task, capsys, why):
             git(task.clone, "checkout", "-q", "a.txt")
         task.verdict = "pass"
     task.replayed.clear()
-    task.upstream({"a.txt": UPPER} if why == "common file" else {"b.txt": "theirs\n"}, "someone else")
+    task.upstream({"b.txt": "theirs\n"}, "someone else")
     assert task.bring() == 0
     if why == "changed patch":
         commit(task.clone, {"a.txt": BODY + "mine, edited\n"}, "edited")

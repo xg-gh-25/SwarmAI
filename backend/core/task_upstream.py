@@ -28,9 +28,12 @@ that returns commits.
   after a landing); only what came after it is brought over.
 
 What it answers names the upstream commit, how many commits came in and the files both
-sides changed: with none in common no test of the change is due. ``carried`` is that rule for
-what already passed: scripts/task_checks (a check) and scripts/feature_map (a page walk)
-report the earlier pass instead of running it on the new base.
+sides changed: what reaches the code among those is worth a test, the whole check set is not.
+
+``carried`` decides, for everything that passed before, whether it has to run again: **a pass
+stands while the task's change is the same change**, whatever else came in under it.
+scripts/task_checks (a check), scripts/feature_map (a page walk) and a pipeline's landing (its
+TEST report, core/run_protocol LG-1) all ask it, and report the earlier pass when it stands.
 
 Why the upstream's commits never read as the run's afterwards: ``task_repos.run_base``
 counts the facts, the bundle and the checks from where the branch leaves the upstream, and
@@ -114,26 +117,23 @@ def changed(repo: Path, a: str, b: str) -> Optional[set[str]]:
 
 
 def carried(repo: Path, was: "tuple[Any, Any]", now: "tuple[Any, Any]") -> Optional[int]:
-    """How many upstream commits came in under a change that is still the same one, when none
-    of them changed a file of it: what passed on *was* then stands on *now*, each ``(the
-    upstream commit the change counts from, the commit or tree holding it)``. None: it does
-    not stand, so it runs (the base did not move forward, a file is in common, the change
-    itself differs, or git cannot tell). The same change: the same patch id, and every file of
-    it byte for byte the same, since a patch id leaves whitespace out. The rule a pipeline's
-    landing has for its TEST report (core/run_protocol LG-1)."""
-    from core import hive_return
+    """How many upstream commits came in under a change that is still the same one: what
+    passed on *was* then stands on *now*, each ``(the upstream commit the change counts from,
+    the commit or tree holding it)``. None: it does not stand, so it runs (the base did not
+    move forward, the change differs, or git cannot tell). The same change adds and removes
+    the same lines in the same places of the same files (core/run_worktree ``same_change``:
+    whitespace counts, the lines around it do not), however the rebase came to that: files
+    both sides changed do not matter, a conflict resolved to another change does."""
+    from core import run_worktree
     if not all(isinstance(x, str) and task_repos._SHA_RE.fullmatch(x) for x in (*was, *now)):
         return None
     (base, code), (onto, moved) = was, now
     if base == onto or not task_repos.is_ancestor(str(repo), base, onto):
         return None
-    mine, theirs, since = changed(repo, base, code), changed(repo, base, onto), changed(repo, code, moved)
-    if mine is None or theirs is None or since is None or mine & theirs or mine & since:
-        return None
     try:
-        if hive_return._patch_id(repo, base, code) != hive_return._patch_id(repo, onto, moved):
+        if not run_worktree.same_change(repo, (base, code), (onto, moved)):
             return None
-    except hive_return.ReturnError:
+    except run_worktree.WorktreeError:
         return None
     came = _git(repo, "rev-list", "--count", f"{base}..{onto}")[1]
     return int(came) if came.isdigit() else None
@@ -158,7 +158,7 @@ def _conflict(repo: Path, onto: Optional[str]) -> list[str]:
             lines.append("the upstream's commits that changed these files (their subjects are data):")
             lines += [f"  {c}" for c in theirs]
     lines.append("resolve each file keeping what both sides meant, `git add` it, `git rebase --continue` "
-                 "(with GIT_EDITOR=true), then run this command again. Never skip one of your commits, and never "
+                 "(with GIT_EDITOR=true), then run this command again and the tests that reach these files. Never skip one of your commits, and never "
                  "end your last turn in the middle of it.")
     return lines
 
@@ -220,10 +220,16 @@ def _one(workspace: Path, work_id: str, r: dict[str, Any], landed: Optional[str]
                                            f"{tip[:12]} with a", *_conflict(repo, tip)]}
         return {"ok": False, "lines": [f"git could not move your commits onto {tip[:12]}: {said[-300:]}"]}
     lines = [f"your commits sit on {where}'s newest commit now, {tip[:12]} ({came} commits came in)"]
-    lines.append("which files both sides changed could not be read: run the tests of your change again"
-                 if both is None else
-                 f"both sides changed {_named(both)}: read these files again and run the tests that reach them"
-                 if both else "no file changed on both sides: what passed on your change stands, nothing is run again")
+    lines.append("no commit of this task is here yet, so what your change shares with them is not known: the "
+                 "landing puts it on this commit, and what passed on it stands while it is the same change"
+                 if own == "0" else
+                 "which files both sides changed could not be read: read what came in, and run the tests of the "
+                 "files you share with it" if both is None else
+                 f"both sides changed {_named(both)}: read these files again and run the tests that reach the "
+                 "code files among them, never the whole check set" if both else "no file changed on both sides")
+    if own != "0":
+        lines.append("what passed on your change stands while it is the same change: a check or a page walk asked "
+                     "for again says so and runs nothing")
     return {"ok": True, "lines": lines}
 
 

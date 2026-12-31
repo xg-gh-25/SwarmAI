@@ -203,14 +203,13 @@ def _proof(row: dict[str, Any], event: Mapping[str, Any],
         raise FindingError("proof code_tree must be a git tree id")
     if etype in ("diff_assertion", "refuted") and event["producer"] != "cli":
         raise FindingError(f"{etype} proof must come from cli")
-    # a HIGH the last review round left open, closed by its test alone (engine.
+    # a finding the last review round left open, closed by its test alone (engine.
     # review_proof); also one whose earlier test no R2 line ever judged
     late = payload.get("after_rounds") is True
-    if late and (etype != "reported_test" or row["expert"] == GATE0_EXPERT
-                 or row["severity"] not in ("HIGH", "CRITICAL") or is_closed(row)):
+    if late and (etype != "reported_test" or row["expert"] == GATE0_EXPERT or is_closed(row)):
         raise FindingError("a proof after the review rounds is a reported_test of an open "
-                           f"HIGH / CRITICAL finding: {row['canonical_id']} is "
-                           f"{row['severity']} {row['status']} with a {etype} proof")
+                           f"review finding: {row['canonical_id']} is "
+                           f"{row['status']} with a {etype} proof")
     if row["status"] not in ("open", "invalid_test") \
             and not (late and row["status"] == "closed_proven"):
         raise FindingError(f"proof cannot replace a terminal finding state: "
