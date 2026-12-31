@@ -96,3 +96,6 @@ scan_path = ["backend/.venv/bin", "backend/.venv/Scripts"]
 # built-in exposure rules ship_range_scan.py terms loads by path)
 rules = ["bandit-baseline.json", ".secrets.baseline", "cors-baseline.json", "backend/.bandit",
          ".gitignore", "backend/core/exposure_rules.py"]
+# release.yml builds and checks a whole release every night and belongs to no push: a red night
+# wakes a session (core/ship_ci "Watched workflows"). It holds no push and turns no landing red.
+watch = ["release.yml"]

@@ -165,6 +165,12 @@ def ship_scans(mp, tmp):
                       ({**base, "case": "found"}, "nobody", {})])
 
 
+def ship_watch(mp, tmp):
+    base = {**_RED, "kind": "watch", "workflow": "nightly.yml", "run": 41, "attempt": 2}
+    return _ship(mp, [({**base, "url": "https://github.com/acme/app/actions/runs/41"}, "nobody", {}),
+                      ({**base, "url": None, "repo": "", "logs": []}, "woken", {})])
+
+
 def _ship_repos(monkeypatch, tmp_path, ledger):
     from core import ship_ledger
     repo = tmp_path / "app"

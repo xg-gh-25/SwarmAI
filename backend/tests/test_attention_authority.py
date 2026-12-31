@@ -547,6 +547,7 @@ def _ctx_item(**ctx):
     ({"kind": "ship", "red": "abc", "unowned": False}, "agent"),
     ({"kind": "ship", "fact": "diverged", "unowned": True}, "agent"),
     ({"kind": "ship", "fact": "scan", "unowned": True, "needs_restart": True}, "person"),
+    ({"kind": "ship", "fact": "watch", "unowned": True, "needs_restart": False}, "agent"),
     ({"kind": "ship", "fact": "delivery", "step": "settings"}, "person"),
     ({"kind": "ship", "fact": "delivery", "step": "behind"}, "agent"),
     ({"kind": "ship", "fact": "toolkit_profiles"}, "person"),

@@ -66,12 +66,30 @@ replace the ledger's red that holds floor 5, and says nothing about the landings
 result with a required run still running (a rerun in progress), ``wait``, ``superseded``
 and a reader that raises change nothing: the red stays as it is.
 
+**Watched workflows** (``[ship] watch``, ``_watch_flows``). A workflow that runs on the
+branch by itself (a nightly schedule, a manual run) belongs to no push, so nothing above
+reads it. Each pass reads at most one workflow file the table names, the one read longest
+ago, each at most once every ``WAIT_SLOW_EVERY_S``: its newest run with a result
+(``_flow_verdict`` over ``ci_reader.branch_runs``: whatever started it but a pull request). It
+is red when the run failed and a job of it ran a step and failed (``_ran_and_failed``); a run
+red only because jobs got no runner, a cancelled or skipped one and one that cannot be read
+change nothing. A red whose run is being rerun is in flight: nobody is woken until the rerun
+ends. A red is not a landing's CI: it touches no landing, no ledger entry and no red of the
+record, so floor 5 never sees it. It is one fact of ``open_facts`` (kind ``watch``, one
+per run and attempt), closed by the workflow's next green run (a green rerun of the same run
+included), replaced by its next red one, or closed by whoever takes it with ``fixed`` on the
+run id: a fix landed, or none is needed, and the next run tells. Without the key nothing is
+read or recorded. On the person's private SSH machine Hive nothing is
+read: the Host reads the same runs.
+
 **The CI record** is ``<ship state dir>/<repo key>.ci.json`` next to the ledger (the ledger's
 schema is part A's contract and is not widened): ``pending`` (sha → branch, first seen,
 problems), ``decided`` (sha → the newer sha that decided it) and ``reds`` (sha → its
 conclusion, round, failed workflows, runs, last green, the range's landings and owners, the
 tip landing, saved logs, ``in_flight``, ``reread_at``, ``closed`` and what owners did: ``reruns``,
-``fixes``, ``reverts``). Its writers are the watch (on the ledger pool) and the owner
+``fixes``, ``reverts``), and, once a workflow is watched, ``watch`` (branch -> workflow file -> when it
+was read, why it could not be, its last concluded run and attempt and, for a red, what
+``open_facts`` says of it and ``done``). Its writers are the watch (on the ledger pool) and the owner
 commands (on the ``ship_io`` pool), each a locked read-modify-write under
 ``ship_ledger``'s per-key lock, written with temp file + rename. A red's **round** counts
 how often its sha concluded red or infra: a rerun that fails again is a new round, so a new
@@ -99,7 +117,7 @@ table holds the session (``attention_authority.session_confirmed``'s rule).
 (``gh run rerun <id> --failed`` through ``_gh_rerun``, the one seam; at most
 ``MAX_RERUNS_PER_RED``, counted with ``ship_ledger.count`` on the red's tip landing;
 when gh reruns none of the failed runs, CI on the red sha is read once more and a green
-there closes the red instead of an error),
+there closes the red instead of an error; a watched workflow's red takes ``fixed`` only),
 ``fixed`` (a landing is the fix; at most ``MAX_FIX_ROUNDS`` per red landing, counted on the
 caller's own landings of the range, the steward's on all of them; the two counters bound
 an agent's rounds, never the person's: what is still open goes to the person, P5) and
@@ -114,7 +132,7 @@ files. Blocking throughout; callers run it off the event loop.
 **What SHIP recorded for an owner** (``open_facts``, part E): a divergence the last SHIP
 pass found (``ship[<branch>].diverged``) and each landing an exposure scan holds; core/
 swarm_out_wake wakes who takes them (``recipients``: the owners first, else the steward)
-with the red line's rules.
+with the red line's rules. A red run of a watched workflow (above) is one too.
 
 Public: ``watch``, ``load_record``, ``open_reds``, ``open_facts``,
 ``fingerprint``, ``live_sessions``, ``recipients``, ``status``, ``rerun``, ``fixed``,
@@ -394,6 +412,11 @@ def _watch(repo: Path, branch: str) -> dict:
     _retry_logs(repo, branch)
     _update_flight(repo, branch)
     _prune(repo)
+    try:
+        _watch_flows(repo, branch, tip)
+    except Exception as e:  # noqa: BLE001 — never costs the pass what it read of the pushes
+        logger.warning("ship_ci: reading the watched workflows of %s failed (%s)", repo.name,
+                       type(e).__name__)
     return {"read": read, "reread": reread,
             "pending": sum(1 for p in load_record(repo)["pending"].values()
                            if p.get("branch") == branch)}
@@ -776,6 +799,13 @@ def _last_green(repo: Path, led: dict, red: str) -> Optional[str]:
     return None
 
 
+def _range_rows(landings: list) -> list:
+    """The landings of a red's range as a record names them."""
+    return [{"id": lg["id"], "owner": lg.get("owner") or {}, "commits": len(lg.get("shas") or ()),
+             "first": (lg.get("shas") or [""])[0], "last": (lg.get("shas") or [""])[-1]}
+            for lg in landings]
+
+
 def _conclude(repo: Path, branch: str, sha: str, res: "ci_reader.CiResult", settings) -> None:
     state = _LEDGER_STATE[res.state]
     runs = _runs(res)
@@ -828,9 +858,7 @@ def _conclude(repo: Path, branch: str, sha: str, res: "ci_reader.CiResult", sett
             "branch": branch, "state": state, "at": now,
             "round": int(prev.get("round") or 0) + 1,
             "reader": settings.ci, "failed": failed, "runs": runs, "last_green": last_green,
-            "landings": [{"id": lg["id"], "owner": lg.get("owner") or {}, "commits": len(lg.get("shas") or ()),
-                          "first": (lg.get("shas") or [""])[0], "last": (lg.get("shas") or [""])[-1]}
-                         for lg in landings],
+            "landings": _range_rows(landings),
             "owners": [lg.get("owner") or {} for lg in landings],
             "tip_landing": landings[-1]["id"] if landings else None,
             "logs": [], "log_problems": [], "log_tries": 0, "log_round": 0,
@@ -919,6 +947,199 @@ def _prune(repo: Path) -> None:
         shutil.rmtree(_logs_dir(rec["key"], s), ignore_errors=True)
 
 
+# ── watched workflows: runs that belong to no push (module doc) ──────────────
+
+#: (checkout, branch) -> (origin's tip, what ``_watched`` read there): once per tip
+_WATCHED: "dict[tuple[str, str], tuple[str, Optional[tuple[str, ...]]]]" = {}
+#: a run's conclusions that may be a code result; its jobs tell whether one is
+_RUN_FAILED = ("failure", "timed_out")
+#: failed runs one read asks the jobs of: a run no runner served is passed over for the next
+MAX_FLOW_JOB_READS = 3
+
+
+def _watched(repo: Path, branch: str, tip: str) -> "Optional[tuple[str, ...]]":
+    """The workflow files watched as of origin's *tip*; None when that is not known (the
+    table cannot be read, or its ``watch`` is malformed)."""
+    from core.repo_pipeline_config import ship_settings
+    kept = _WATCHED.get((str(repo), branch))
+    if kept is None or kept[0] != tip:
+        settings, problems = ship_settings(repo, tip)
+        if problems:
+            return None
+        kept = _WATCHED[(str(repo), branch)] = (tip, settings.watch)
+    return kept[1]
+
+
+def _flows(rec: dict, branch: str) -> "dict[str, dict]":
+    """Workflow file -> what the record holds of it on *branch* (a checkout can be bound on
+    several branches: each has its own)."""
+    rows = (rec.get("watch") or {}).get(branch)
+    return rows if isinstance(rows, dict) else {}
+
+
+def _flow_logs(key: str, branch: str, name: str) -> Path:
+    from urllib.parse import quote
+    return _logs_dir(key, f"watch-{quote(branch, safe='')}@{name}")
+
+
+def _watch_flows(repo: Path, branch: str, tip: Optional[str]) -> None:
+    """The watched workflows' part of a pass (module doc): forget the ones *branch* no
+    longer watches, then read the one that is due and was read longest ago."""
+    if not tip or ship_policy._synced_here():
+        return
+    names = _watched(repo, branch, tip)
+    rec = load_record(repo)
+    rows, now = _flows(rec, branch), _now()
+    if names is None:
+        names = tuple(rows)      # not known now: an open red is still read, so it can close
+    gone = [n for n in rows if n not in names]
+    if gone:
+        with _update(repo) as r:
+            for n in gone:
+                _flows(r, branch).pop(n, None)
+        for n in gone:
+            shutil.rmtree(_flow_logs(rec["key"], branch, n), ignore_errors=True)
+    read_at = {n: int((rows.get(n) or {}).get("read_at") or 0) for n in names}
+    due = [n for n in names if now - read_at[n] >= WAIT_SLOW_EVERY_S]
+    if due:
+        _read_flow(repo, branch, min(due, key=read_at.__getitem__), rec)
+
+
+def _ran_and_failed(jobs: list, since: int = 0) -> bool:
+    """Whether a job of the run ran a step and failed in an attempt after *since*, by
+    ``_job_states`` (a rerun that got no runner does not hide the failure before it). A job
+    cancelled midway counts (a job stopped at its time limit) unless a job got no runner:
+    that fails the run, and GitHub then cancels its siblings."""
+    states = _job_states(jobs)
+    failing = tuple(c for c in JOB_FAILED if c != "cancelled" or "unstarted" not in states.values())
+    return any(states[j.name] == "failed" and _ran(j) and j.attempt > since
+               and (j.conclusion or "").lower() in failing for j in jobs)
+
+
+def _flow_verdict(repo: Path, runs: list, old: dict) -> "tuple[Optional[str], Any, bool]":
+    """What *runs* (newest first) say beyond *old*, the record's row: (``green``, ``red`` or
+    ``no_runner``, the run that says it), or (None, None) for nothing new; then whether the
+    recorded run is being rerun.
+
+    The newest run with a result decides, among those newer than the recorded one. A first
+    attempt with no result (still going, cancelled, skipped, never started), or red only for
+    jobs no runner picked up, is passed over. A rerun with no result hides the one its run
+    had, so no older run is asked then. When none of them says anything, a newer attempt of
+    the recorded run does: green closes it, a new failure is a new red, a rerun no runner
+    served leaves it as it is, and one whose failures passed but for a job without a runner is
+    no red any more."""
+    had, tried, asked = int(old.get("run") or 0), int(old.get("attempt") or 0), 0
+
+    def word(run) -> str:
+        return run.conclusion.lower() if run.status.lower() == "completed" else ""
+
+    for run in (r for r in runs if r.id > had):
+        if word(run) == "success":
+            return "green", run, False
+        if word(run) in _RUN_FAILED:
+            if asked >= MAX_FLOW_JOB_READS:
+                break
+            asked += 1
+            if _ran_and_failed(ci_reader.run_jobs(repo, run.id)):
+                return "red", run, False
+        elif run.attempt > 1:
+            break
+    run = next((r for r in runs if r.id == had and r.attempt > tried), None)
+    if run is None:
+        return None, None, False
+    if word(run) == "success":
+        return "green", run, False
+    if word(run) in _RUN_FAILED:
+        jobs = ci_reader.run_jobs(repo, run.id)
+        if _ran_and_failed(jobs, tried):
+            return "red", run, False
+        if "failed" not in _job_states(jobs).values():
+            return "no_runner", run, False
+    return None, None, run.status.lower() != "completed"
+
+
+def _read_flow(repo: Path, branch: str, name: str, rec: dict) -> None:
+    """Read watched workflow *name* once and record what is new (``_flow_verdict``)."""
+    old = _flows(rec, branch).get(name) or {}
+    new, problem, rerunning, runs, now = None, None, False, [], _now()
+    try:
+        runs = ci_reader.branch_runs(repo, name, branch)
+        state, run, rerunning = _flow_verdict(repo, runs, old)
+        if run is not None:
+            # the newest green run up to this one; the record's when the listing goes back less far
+            green = next((r.sha for r in runs if r.id <= run.id and r.status.lower() == "completed"
+                          and r.conclusion.lower() == "success"), old.get("last_green"))
+            new = {"state": state, "run": run.id, "attempt": run.attempt, "sha": run.sha, "at": now,
+                   "last_green": green}
+            if state == "red":
+                new.update(url=_safe_url(run.url), landings=None, owners=[], logs=[], log_tries=0,
+                           done=None)
+    except Exception as e:  # noqa: BLE001 — nothing is concluded; read again later
+        problem = str(e)[:200] if isinstance(e, ci_reader.CiReadError) else type(e).__name__
+        logger.info("ship_ci: watched workflow %s of %s could not be read (%s)", name, repo.name,
+                    problem)
+    red = new or old
+    late: "dict[str, Any]" = {}
+    if red.get("state") == "red" and not red.get("done"):
+        # what a red still lacks, looked for before it is recorded so its first wake has it
+        if red.get("landings") is None:
+            landings = _flow_range(repo, red.get("last_green"), red["sha"])
+            if landings is not None:
+                late.update(landings=landings, owners=[lg["owner"] for lg in landings])
+        if not red.get("logs") and int(red.get("log_tries") or 0) < MAX_LOG_TRIES:
+            late.update(logs=_flow_log(repo, _flow_logs(rec["key"], branch, name), red["run"],
+                                       fresh=new is not None),
+                        log_tries=int(red.get("log_tries") or 0) + 1)
+    with _update(repo) as r:
+        # the row as it is now: ``fixed`` may have closed the red meanwhile
+        row = new or _flows(r, branch).get(name) or {}
+        row.update(late, read_at=now, problem=problem, in_flight=rerunning)
+        r.setdefault("watch", {}).setdefault(branch, {})[name] = row
+
+
+def _flow_log(repo: Path, dest: Path, run_id: int, *, fresh: bool) -> "list[str]":
+    """The saved log of a red run, [] when it cannot be saved. *dest* keeps one run's."""
+    if fresh:
+        shutil.rmtree(dest, ignore_errors=True)
+    try:
+        return [str(ci_reader.failed_log(repo, run_id, dest))]
+    except (ci_reader.CiReadError, ValueError, OSError) as e:
+        logger.info("ship_ci: the log of run %s in %s could not be saved (%s)", run_id, repo.name,
+                    type(e).__name__)
+        return []
+
+
+def _flow_range(repo: Path, green: Optional[str], sha: str) -> "Optional[list[dict]]":
+    """The landings in (*green*, *sha*] as a record names them; None when that is not known:
+    no green run is known, or a commit is not in this checkout yet (looked at again on the
+    next reads)."""
+    if green is None:
+        return None
+    try:
+        return _range_rows(ship_ledger.landings_in_range(ship_ledger.load(repo), green, sha))
+    except ship_ledger.LedgerError as e:
+        logger.info("ship_ci: the range of a watched run in %s is unknown (%s)", repo.name, e)
+        return None
+
+
+def _flow_facts() -> "list[dict]":
+    """Each open red of a watched workflow, of every bound repo, as ``open_facts`` lists it
+    (none on a machine that leaves them to the Host, ``_watch_flows``)."""
+    if ship_policy._synced_here():
+        return []
+    # the checkout bound now, not the one the record was first written for
+    return [{"kind": "watch", "repo": str(repo), "key": rec["key"],
+             "branch": branch, "sha": _sha_or_none(x.get("sha")), "workflow": name,
+             "run": x.get("run"), "attempt": x.get("attempt"), "url": _safe_url(x.get("url")),
+             "last_green": x.get("last_green"), "owners": x.get("owners") or [],
+             "landings": x.get("landings") or [], "range_known": x.get("landings") is not None,
+             "logs": x.get("logs") or [], "missing": [], "in_flight": bool(x.get("in_flight")),
+             "fingerprint": _fact_fp("watch", rec["key"], branch, name, str(x.get("run")),
+                                     str(x.get("attempt")))}
+            for repo, branch, rec in _records() for name, x in _flows(rec, branch).items()
+            if x.get("state") == "red" and not x.get("done")]
+
+
 # ── reds, and who takes them ────────────────────────────────────────────────
 
 def fingerprint(key: str, sha: str, red: dict) -> str:
@@ -991,7 +1212,7 @@ def live_sessions() -> "Optional[dict[str, str]]":
 def recipients(red: dict, live: "dict[str, str]") -> "tuple[str, list[str]]":
     """(role, app session ids) of who takes *red* now: ``owners`` (the live owners of its
     range's landings, for a red), ``steward`` (one session) or ``nobody``. A fact of
-    ``open_facts`` (a divergence, a scan hold) is taken the same way: its owners first."""
+    ``open_facts`` (a divergence, a scan hold, a watched workflow's red) is taken the same way: its owners first."""
     owners_first = red.get("state") == "red" or red.get("kind") in FACT_KINDS
     owned = [o for o in red.get("owners") or () if isinstance(o, dict)
              and o.get("kind") != "outside" and o.get("session") in live]
@@ -1012,7 +1233,7 @@ def recipients(red: dict, live: "dict[str, str]") -> "tuple[str, list[str]]":
 # ── what SHIP recorded for an owner (design §5.2 floors 2 and 3) ─────────────
 
 #: the facts ``open_facts`` lists besides the reds
-FACT_KINDS = ("diverged", "scan")
+FACT_KINDS = ("diverged", "scan", "watch")
 #: saved scan outputs and missing programs one fact names at most
 MAX_FACT_ITEMS = 5
 #: the shape of a [ship] scan placeholder (``ship_engine._PLACEHOLDER``)
@@ -1028,8 +1249,9 @@ def _sha_or_none(value: Any) -> Optional[str]:
 
 
 def open_facts() -> "list[dict]":
-    """The facts SHIP (core/ship_engine) recorded that an owner takes, of every bound repo
-    whose ship grant is ``auto`` (with the grant off nothing ships, and nothing is woken):
+    """The facts recorded for an owner to take. Two are SHIP's (core/ship_engine), of every
+    bound repo whose ship grant is ``auto`` (with the grant off nothing ships, and nothing is
+    woken about them):
 
     - ``diverged``: the last pass found origin moved elsewhere (``ship[<branch>].diverged``,
       floor 2). Its owners are those of the landings it keeps on this machine; one change is
@@ -1039,6 +1261,11 @@ def open_facts() -> "list[dict]":
       (``ship_ledger.on_branch``). Its owner is the landing's; one change is the
       hold's why (a new range, result or program). Its saved outputs and missing programs
       come from ``hold.facts`` (never from the why text).
+
+    One is the CI watch's, whatever the grant, as for a red: ``watch``, a red run of a
+    watched workflow (module doc; also ``workflow``, ``run``, ``attempt``, ``url``,
+    ``last_green``, ``range_known``, ``in_flight``). Its owners are those of the landings between that workflow's last green
+    run and the red one; one change is the run and its attempt.
 
     Each: ``kind``, ``repo``, ``key``, ``branch``, ``sha``, ``owners``, ``landings``,
     ``logs``, ``missing``, ``fingerprint`` (and ``origin`` / ``local`` / ``landing``); a
@@ -1100,7 +1327,7 @@ def open_facts() -> "list[dict]":
                         "found": scan_found(facts)[:MAX_FACT_ITEMS],
                         "fingerprint": _fact_fp("scan", key, branch, str(lg.get("id")),
                                                 str(hold.get("why") or ""))})
-    return out
+    return out + _flow_facts()
 
 
 def _role(red: dict, session: Optional[str], person: bool, live: "dict[str, str]") -> Optional[str]:
@@ -1279,13 +1506,72 @@ def _green_now(repo: Path, branch: str, sha: str) -> Optional[dict]:
     return (load_record(repo)["reds"].get(sha) or {}).get("closed")
 
 
-def fixed(red_sha: str, landing_id: str, *, session: Optional[str], person: bool, why: Any,
+def _flow_role(fact: dict, session: Optional[str], person: bool, live: "dict[str, str]") -> Optional[str]:
+    """``_role`` for a watched workflow's red; besides, ``steward`` for a session woken about
+    it (who the steward is moves with every landing, and it was told to close the run), and
+    ``swarm`` for the Swarm Out session, which a Needs You item no owner takes is sent to
+    (core/attention_auto)."""
+    role = _role(fact, session, person, live)
+    if role is None and session:
+        from core import swarm_hub, swarm_out_wake
+        if session in swarm_out_wake.ship_woken(fact["fingerprint"]):
+            return "steward"
+        try:
+            role = "swarm" if swarm_hub.find() == session else None
+        except OSError as e:
+            logger.warning("ship_ci: the Swarm Out session could not be told (%s)", type(e).__name__)
+    return role
+
+
+def _flow_fixed(run: str, landing_id: Optional[str], *, session: Optional[str], person: bool,
+                why: Optional[str], repo: Optional[str]) -> Optional[dict]:
+    """``fixed`` on a watched workflow's open red, named by its run id: it closes, and that
+    run and attempt wake nobody again. One that closed already says so. None when *run* is
+    no recorded run of a watched workflow."""
+    for x in _flow_facts():
+        if str(x["run"]) != run or not _is_repo(repo, Path(x["repo"])):
+            continue
+        role = _flow_role(x, session, person, live_sessions() or {})
+        if role is None:
+            raise ShipRefused("only a session that owns a landing in this run's range, its steward, "
+                              "the Swarm Out session or the person may close it (`swarm_out ship "
+                              "status` shows who)")
+        path = Path(x["repo"])
+        if landing_id is not None and not any(
+                lg.get("id") == landing_id for lg in ship_ledger.load(path)["landings"]):
+            raise ShipError(f"no landing {str(landing_id)[:40]!r} in the ledger yet: leave "
+                            "--landing out and say in --why what you landed")
+        with _update(path) as r:
+            row = _flows(r, x["branch"]).get(x["workflow"]) or {}
+            if (row.get("run"), row.get("attempt")) != (x["run"], x["attempt"]):
+                raise ShipError(f"run {run} was rerun or a newer run concluded meanwhile "
+                                "(`swarm_out ship status` shows it)")
+            row["done"] = {"at": _now(), "by": role, "session": _key(session), "why": why,
+                           "landing": landing_id}
+        return {"ok": True, "run": x["run"], "workflow": x["workflow"], "closed": True}
+    for path, branch, rec in _records():
+        for name, row in _flows(rec, branch).items() if _is_repo(repo, path) else ():
+            if str(row.get("run")) == run and (row.get("state") != "red" or row.get("done")):
+                return {"ok": True, "run": row["run"], "workflow": name, "closed": True,
+                        "note": f"run {run} is closed already"}
+    return None
+
+
+def fixed(red_sha: str, landing_id: Optional[str] = None, *, session: Optional[str], person: bool, why: Any,
           repo: Optional[str] = None) -> dict:
     """Record that *landing_id* (a landing above the red) is its fix: one fix round on each
     landing it counts on (``_fix_targets``), at most ``MAX_FIX_ROUNDS`` each for an agent
-    (the person records a fix past it)."""
+    (the person records a fix past it). *red_sha* may be the run id of a watched workflow's
+    red instead (``_flow_fixed``): no landing is needed then, and nothing is counted."""
     text = _why(why, required=True)
     with _CMD_LOCK:
+        done = _flow_fixed(str(red_sha), landing_id, session=session, person=person, why=text, repo=repo)
+        if done is not None:
+            return done
+        if not landing_id:
+            raise ShipError(f"{str(red_sha)[:12]} is no recorded run of a watched workflow "
+                            "(`swarm_out ship status` lists them; a newer run may have replaced "
+                            "it), and the fix of a red commit needs its landing (--landing)")
         path, _branch, sha, red = _find_red(red_sha, repo)
         role = _authorize(red, session, person)
         led = ship_ledger.load(path)
@@ -1360,12 +1646,15 @@ def status(repo: Optional[str] = None, *, session: Optional[str], person: bool) 
     ``ship_ledger.unshipped`` says, each with ``left_branch``; ``counts``: those per state,
     except the ones that left the branch with their change not on origin, counted as
     ``left_branch`` only, plus ``shipped``), its open reds with their range, owners,
-    steward, saved logs and what the caller and each owner may still do, and the pushed
+    steward, saved logs and what the caller and each owner may still do, its watched
+    workflows (``watch``: each one's last result, or why it could not be read; an open red
+    with its range, who takes it and its saved log), and the pushed
     shas waiting on CI (``waiting``: ``runner`` when jobs wait for a runner, named in
     ``no_runner``, else ``ci``)."""
     from core.app_session_id import session_key as _sk
     live = live_sessions() or {}
     now = _now()
+    flow_facts = {(x["key"], x["branch"], x["workflow"]): x for x in _flow_facts()}
     repos = []
     for path, branch, rec in _records():
         if not _is_repo(repo, path):
@@ -1422,7 +1711,22 @@ def status(repo: Optional[str] = None, *, session: Optional[str], person: bool) 
                     "waiting": "runner" if p.get("no_runner") else "ci",
                     "no_runner": p.get("no_runner") or []}
                    for s, p in rec["pending"].items() if p.get("branch") == branch]
-        repos.append({"repo": str(path), "branch": branch, "key": rec["key"],
+        watch = []
+        for name, x in _flows(rec, branch).items():
+            row = {"workflow": name, "state": x.get("state"), "run": x.get("run"),
+                   "attempt": x.get("attempt"), "sha": x.get("sha"), "at": x.get("at"),
+                   "read_at": x.get("read_at"), "problem": x.get("problem"), "open": False,
+                   "done": x.get("done")}
+            fact = flow_facts.get((rec["key"], branch, name))
+            if fact is not None:
+                role, ids = recipients(fact, live)
+                you = _flow_role(fact, session, person, live)
+                row.update(open=True, url=fact["url"], last_green=fact["last_green"],
+                           landings=fact["landings"], range_known=fact["range_known"],
+                           in_flight=fact["in_flight"], logs=fact["logs"], role=role,
+                           woken=[_sk(i) for i in ids], you=you, may=["fixed"] if you else [])
+            watch.append(row)
+        repos.append({"repo": str(path), "branch": branch, "key": rec["key"], "watch": watch,
                       "remote": ship_ledger._remote_tip(path, branch), "counts": counts,
                       "landings": [_landing_row(lg) for lg in reversed(open_)][:30],
                       "reds": reds, "pending": pending})

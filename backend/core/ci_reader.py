@@ -52,11 +52,13 @@ as one of another.
 raises CiReadError when the answer is not the whole list in the expected shape (core/ship_ci
 tells a job no runner picked up from one that ran and failed with it, so a partial list
 must never pass for a whole one).
+``branch_runs`` lists the newest runs of one workflow file on one branch, whatever started
+them but a pull request (core/ship_ci's watched workflows, which belong to no push).
 
 Synchronous; async callers wrap it in ``asyncio.to_thread``.
 
-Public: ``read``, ``conclude``, ``run_jobs``, ``run_workflow``, ``failed_log``, ``CiRun``,
-``CiJob``, ``CiWorkflow``, ``CiResult``, ``CiReadError``, ``STATES``.
+Public: ``read``, ``conclude``, ``run_jobs``, ``run_workflow``, ``branch_runs``,
+``failed_log``, ``CiRun``, ``CiBranchRun``, ``CiJob``, ``CiWorkflow``, ``CiResult``, ``CiReadError``, ``STATES``.
 """
 from __future__ import annotations
 
@@ -71,7 +73,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Union
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from core import process_group
 from core.repo_pipeline_config import GITHUB_ACTIONS, ShipSettings
@@ -104,8 +106,8 @@ _COMMAND_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LANGUAGE", "TZ", "TM
 
 
 class CiReadError(RuntimeError):
-    """``failed_log`` could not save the log, or ``run_jobs`` could not list the jobs (gh
-    failed, timed out, answered something else, or no GitHub origin)."""
+    """``failed_log`` could not save the log, or ``run_jobs`` / ``branch_runs`` could not list
+    the jobs or runs (gh failed, timed out, answered something else, or no GitHub origin)."""
 
 
 @dataclass(frozen=True)
@@ -135,6 +137,17 @@ class CiWorkflow:
     """The workflow file one run ran (``path``, from the repository root, as GitHub names
     it: a dynamic run's is not a file)."""
     path: str
+
+
+@dataclass(frozen=True)
+class CiBranchRun:
+    """One run of a workflow file on a branch, at its newest attempt."""
+    id: int
+    attempt: int
+    conclusion: str          # "" while the run is not completed
+    status: str
+    url: str
+    sha: str
 
 
 @dataclass(frozen=True)
@@ -442,6 +455,49 @@ def run_workflow(repo: Union[str, Path], run_id) -> CiWorkflow:
     if not isinstance(path, str) or not path:
         raise CiReadError("gh api did not answer with the expected run JSON")
     return CiWorkflow(path.split("@", 1)[0])
+
+
+#: the newest runs one ``branch_runs`` lists
+MAX_BRANCH_RUNS = 50
+
+
+def branch_runs(repo: Union[str, Path], workflow: str, branch: str) -> "list[CiBranchRun]":
+    """The runs of workflow file *workflow* on *branch*, newest first, among its last
+    ``MAX_BRANCH_RUNS``, whatever started them but a pull request (one from a fork can carry
+    the same branch name). Raises CiReadError when gh cannot answer or the answer is not the
+    expected JSON."""
+    raw = _api(repo, f"actions/workflows/{quote(workflow, safe='')}/runs?branch={quote(branch, safe='')}"
+                     f"&exclude_pull_requests=true&per_page={MAX_BRANCH_RUNS}")
+    runs = _parse_branch_runs(raw, branch)
+    if runs is None:
+        raise CiReadError("gh api did not answer with the expected runs JSON")
+    return runs
+
+
+def _parse_branch_runs(raw: bytes, branch: str) -> Optional[list]:
+    """The runs on *branch* no pull request started, newest first (a run's id grows with
+    its creation); None when the answer is not the expected JSON."""
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, ValueError):
+        return None
+    items = data.get("workflow_runs") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return None
+    out = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        run_id, attempt = item.get("id"), item.get("run_attempt", 1)
+        event, status, url, sha = (item.get(k) for k in ("event", "status", "html_url", "head_sha"))
+        conclusion = item.get("conclusion") or ""
+        if (not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in (run_id, attempt))
+                or not all(isinstance(t, str) for t in (event, status, url, sha, conclusion))
+                or not _SHA_RE.fullmatch(sha)):
+            return None
+        if item.get("head_branch") == branch and not event.startswith("pull_request"):
+            out.append(CiBranchRun(run_id, attempt, conclusion, status, url, sha.lower()))
+    return sorted(out, key=lambda r: r.id, reverse=True)
 
 
 def run_jobs(repo: Union[str, Path], run_id) -> list:

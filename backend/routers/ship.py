@@ -38,8 +38,10 @@ class RerunBody(BaseModel):
 
 
 class FixedBody(BaseModel):
-    red: str = Field(min_length=7, max_length=64)
-    landing: str = Field(min_length=1, max_length=40)
+    # a red commit's sha (at least 7 digits, core/ship_ci checks), or the run id of a watched
+    # workflow's red, which needs no landing
+    red: str = Field(min_length=1, max_length=64)
+    landing: Optional[str] = Field(default=None, min_length=1, max_length=40)
     why: str = Field(min_length=1, max_length=1000)
     repo: Optional[str] = Field(default=None, max_length=1000)
 
@@ -105,7 +107,8 @@ async def ship_rerun(request: Request, body: RerunBody):
 
 @router.post("/fixed")
 async def ship_fixed(request: Request, body: FixedBody):
-    """Record that a landing is a red's fix (one fix round per red landing it counts on)."""
+    """Record that a landing is a red's fix (one fix round per red landing it counts on), or
+    close a watched workflow's red run: a fix landed, or none is needed."""
     from core import ship_ci
     session, person = _who(request)
     return await _run(ship_ci.fixed, body.red, body.landing, session=session, person=person,

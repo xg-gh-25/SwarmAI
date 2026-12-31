@@ -38,6 +38,7 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship status [--repo <path>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship rerun --red <sha> [--why <w>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship fixed --red <sha> --landing <id> --why <w>
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship fixed --red <run id> --why <w>   (a watched workflow's red run)
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ship reverted --red <sha> --commit <sha> --why <w>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out update-hive --hive <name> [--version <v>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out start-hive --hive <name>
@@ -1041,11 +1042,13 @@ def _parser() -> argparse.ArgumentParser:
     srr.add_argument("--red", required=True, help="the red commit's sha")
     srr.add_argument("--repo", default=None)
     srr.add_argument("--why", default=None, help="why a rerun (a flaky job, a runner error)")
-    sfx = shs.add_parser("fixed", help="record the landing that fixes a red (at most 2 fix rounds per landing)")
-    sfx.add_argument("--red", required=True, help="the red commit's sha")
-    sfx.add_argument("--landing", required=True, help="the fix's landing id (l_…, from `ship status`)")
+    sfx = shs.add_parser("fixed", help="record the landing that fixes a red (at most 2 fix rounds per landing), "
+                                       "or close a watched workflow's red run")
+    sfx.add_argument("--red", required=True, help="the red commit's sha, or a watched workflow's run id")
+    sfx.add_argument("--landing", default=None, help="the fix's landing id (l_…, from `ship status`); "
+                                                     "required for a red commit")
     sfx.add_argument("--repo", default=None)
-    sfx.add_argument("--why", required=True, help="what the fix changes")
+    sfx.add_argument("--why", required=True, help="what the fix changes, or why a watched run needs none")
     srv = shs.add_parser("reverted", help="record the commit that reverts your landing of a red")
     srv.add_argument("--red", required=True, help="the red commit's sha")
     srv.add_argument("--commit", required=True, help="the revert commit's sha")

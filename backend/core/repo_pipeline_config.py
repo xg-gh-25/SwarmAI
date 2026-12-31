@@ -24,6 +24,9 @@ web = ["api/schema.json", "shared/fixtures"]
 ci = "github-actions"    # github-actions (default) | a command: never run from here; the
                          # person's own CI reader command (core/ship_policy) is read with
 ci_workflows = ["CI"]    # the GitHub Actions workflows whose conclusions decide
+watch = []               # workflow files (["nightly.yml"]) that run on the branch by themselves
+                         # (a schedule, a manual run): a red run of one wakes a session, and
+                         # holds no push (core/ship_ci)
 scans = []               # exposure scans run on a range before SHIP pushes it (default none):
                          # one-line commands, {origin} = the origin tip; exit 0 = clean
 scan_path = []           # the repository's own environment for its scans: dirs of the person's
@@ -44,7 +47,9 @@ repository is edited in place.
 §5.1). Callers pass ``origin/<branch>`` as the rev, so a local edit takes effect only once
 it is pushed. Unlike ``[landing]`` it returns why it fell back: a bad ``[ship]`` table, an
 invalid file or an unreadable rev gives the defaults plus a ``problems`` list. Unknown
-keys in ``[ship]`` are ignored.
+keys in ``[ship]`` are ignored. A wrong ``watch`` alone is logged and read as None (not
+known), never a problem: SHIP pushes nothing while a table has one (core/ship_engine
+``settings_invalid``), and what is watched holds no push.
 
 ``[hive_return] protected`` is read by ``hive_return_protected``, and ``[checks.reads]``
 by ``check_reads``; both fail closed (an unreadable file refuses), unlike the fields
@@ -64,6 +69,7 @@ Public: ``RepoPipelineConfig``, ``parse``, ``read_at``, ``load_at``, ``hive_retu
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import tomllib
 from dataclasses import dataclass, field
@@ -246,6 +252,8 @@ def reads_for(declared: dict[str, tuple[str, ...]], cwd: str) -> tuple[str, ...]
 
 GITHUB_ACTIONS = "github-actions"
 _MAX_SHIP_FIELD = 500
+#: a workflow file as ``[ship] watch`` names it: its name in .github/workflows, no path
+_WORKFLOW_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}\.ya?ml")
 
 
 @dataclass(frozen=True)
@@ -259,8 +267,9 @@ class ShipSettings:
     first, and does not use a directory a commit put files in), and the paths the scans read
     as their rules (``rules``: repo-relative files or directories, such as a baseline or a
     scanner's config; core/ship_engine sets each to origin's version in the scan tree, so a
-    landing cannot loosen the scan that checks it). A table an older version
-    wrote may still carry ``guarded`` and ``suppressions`` (the inputs of the removed
+    landing cannot loosen the scan that checks it), and the workflow files whose own runs
+    on the branch are read besides (``watch``, None when it is malformed; core/ship_ci). A
+    table an older version wrote may still carry ``guarded`` and ``suppressions`` (the inputs of the removed
     confirmation of push-rule changes): they are ignored, like any key this does not
     read."""
     ci: str = GITHUB_ACTIONS
@@ -268,6 +277,7 @@ class ShipSettings:
     scans: tuple[str, ...] = ()
     scan_path: tuple[str, ...] = ()
     rules: tuple[str, ...] = ()
+    watch: Optional[tuple[str, ...]] = ()
 
 
 def _one_line(value: object) -> bool:
@@ -322,7 +332,15 @@ def ship_settings_of(data: dict) -> tuple[ShipSettings, list[str]]:
             isinstance(r, str) and _valid_link(r.rstrip("/")) for r in rules):
         return ShipSettings(), [f"{CONFIG_PATH}: ship.rules must be a list of repo-relative "
                                 "paths; defaults used"]
-    return ShipSettings(ci=ci, ci_workflows=names,
+    named = table.get("watch", [])
+    watch: Optional[tuple[str, ...]] = None
+    if isinstance(named, list) and all(isinstance(w, str) and _WORKFLOW_NAME.fullmatch(w) for w in named):
+        watch = tuple(dict.fromkeys(named))
+    else:
+        # not a problem: a problem stops every push (module doc)
+        logger.warning("%s: ship.watch ignored: it must be a list of workflow file names, such "
+                       "as [\"nightly.yml\"]", CONFIG_PATH)
+    return ShipSettings(ci=ci, ci_workflows=names, watch=watch,
                         scans=tuple(dict.fromkeys(c.strip() for c in scans)),
                         scan_path=tuple(dict.fromkeys(PurePosixPath(d).as_posix() for d in scan_path)),
                         rules=tuple(dict.fromkeys(PurePosixPath(r).as_posix() for r in rules))), []
