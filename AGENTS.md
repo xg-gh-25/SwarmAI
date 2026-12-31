@@ -942,13 +942,14 @@ form lives here.
 
 ## Release checklist
 
-Releases run through the SwarmAI DDD's `s_swarm-release` skill (`./prod.sh release`). Before
-tagging:
+Releases run through the SwarmAI DDD's `s_swarm-release` skill. The commit that bumps `VERSION`
+starts the packages (`release.yml`); the tag on it publishes them (`.github/workflows/README.md`).
+Before the bump:
 
 1. The local quality gate above is green (Build, Tests), and so is the eval check:
    `cd backend && python scripts/ci_eval_gate.py`, a *pure check* (zero Bedrock cost) that the
    latest committed eval report is FRESH (its code_digest matches current eval-relevant code)
-   and GREEN. `./prod.sh release` runs it.
+   and GREEN.
 2. **The changelog covers the version.** The commit that bumps `VERSION` also turns
    `## [Unreleased]` in `CHANGELOG.md` into `## [X.Y.Z] - YYYY-MM-DD` with what changed
    (a few lines; long notes go to `docs/releases/vX.Y.Z.md` and are linked).

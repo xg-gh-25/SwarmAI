@@ -10,7 +10,7 @@ Questions:
   --with-live-ddd branch;
 - does release.yml build the published package without --with-live-ddd, verify it
   with --public and install-and-start it (smoke_package.sh) before uploading it, and
-  publish only after that job;
+  release-publish.yml publish only from a run that passed as a whole;
 - does the provisioner refuse a downloaded package whose .sha256 is missing or differs.
 """
 import json
@@ -140,8 +140,9 @@ def test_release_workflow_publishes_only_a_verified_public_package():
     smoke = next(i for i, r in enumerate(runs) if "hive/smoke_package.sh" in r)
     upload = next(i for i, s in enumerate(steps) if "upload-artifact" in s.get("uses", ""))
     assert runs.index(package[0]) < verify < smoke < upload
-    assert "build-hive" in jobs["publish"]["needs"]
-    pub = " ".join(s.get("run", "") for s in jobs["publish"]["steps"])
+    publish = yaml.safe_load((REPO / ".github" / "workflows" / "release-publish.yml").read_text())
+    assert "build-hive" in jobs["ready"]["needs"]       # published only from a run that passed as a whole
+    pub = " ".join(s.get("run", "") for s in publish["jobs"]["publish"]["steps"])
     assert "hive-package" in pub
 
 

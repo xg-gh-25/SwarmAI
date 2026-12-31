@@ -6,12 +6,12 @@ name: Release rerun
 # leave main red without having run. A job that ran and failed is left for a person. At most
 # five automatic reruns per run (run_attempt 1 to 5), from the second one on after a
 # five-minute wait: on some days the macOS arm64 pool misses four 15-minute waits in a row,
-# and two reruns left main red until a person reran it. A run a newer run of the same workflow
-# and branch has superseded is not rerun (CI cancels in-progress runs of its group, so the
-# rerun would cancel the newer one).
+# and two reruns left main red until a person reran it. A CI run a newer one of the same branch
+# has superseded is not rerun (CI cancels in-progress runs of its group, so the rerun would
+# cancel the newer one).
 on:
   workflow_run:
-    workflows: [Release, CI]
+    workflows: [Release, Release publish, CI]
     types: [completed]
 
 permissions:

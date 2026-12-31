@@ -136,11 +136,11 @@ One `SessionUnit` per app session ID lives in `SessionRouter._units`; details in
   (the script's `TARGETS` array is authoritative).
 - CI (`.github/workflows/ci.yml`) runs 6 jobs on push and PR: backend, frontend,
   backend-macos, backend-windows, version-check, security.
-- Release: `commit → push → CI green → tag → release.yml` builds macOS arm64/x64, Windows x64
-  and Linux x64 (AppImage), runs `scripts/verify_installer.sh` on each installer, and publishes a
-  draft only when every target built and passed. It also builds the Hive package from the clean
-  checkout (`hive/release.sh`, no workspace content; `verify_package.sh --public`; then
-  `hive/smoke_package.sh` installs and starts it) and attaches it
-  with its `.sha256`. Hives can download it only after the draft is published.
+- Release: the commit that bumps `VERSION` lands → `release.yml` prepares the packages (macOS
+  arm64/x64, Windows x64, Linux x64 AppImage, each installed by `scripts/verify_installer.sh`;
+  the Hive package from the clean checkout, `hive/release.sh`, no workspace content,
+  `verify_package.sh --public`, then `hive/smoke_package.sh` installs and starts it) → the tag
+  `v<version>` on that commit → `release-publish.yml` publishes them. Nothing partial: only a run
+  that passed as a whole is published. Hives can download the package once the release is public.
   `./hive/release.sh --with-live-ddd` adds this machine's DDD: local only, never published.
-- Never tag with red CI.
+- Never tag a commit whose `release.yml` run is red.

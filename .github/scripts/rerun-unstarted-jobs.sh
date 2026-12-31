@@ -9,9 +9,10 @@
 # leave the release a draft until someone reran it. A job that ran a step and failed is a
 # real result: then nothing is rerun and the run stays red for a person to read. CI's macOS
 # job meets the same capacity gap, and a run of it cancelled that way would leave main red.
-# A run that a newer run of the same workflow, branch and event has superseded is not rerun:
-# CI cancels the in-progress runs of its concurrency group, so rerunning the old run would
-# cancel the newer one, which tests a later commit anyway.
+# A CI run that a newer one of the same branch and event has superseded is not rerun: CI cancels
+# the in-progress runs of its concurrency group, so rerunning the old run would cancel the newer
+# one, which tests a later commit anyway. A release run is always rerun: nothing cancels it, and
+# its commit may be the one that is tagged.
 #
 # <attempt> is the attempt of the run that just failed. From the second one on, the rerun
 # waits RERUN_WAIT_S seconds (default 300) before it checks and reruns: capacity that was
@@ -31,9 +32,9 @@ if [ "$attempt" -ge 2 ]; then
 fi
 
 # ':' is never in a git ref name, so it separates the fields even when the branch is empty
-IFS=: read -r workflow branch event <<< "$(gh api "repos/${GH_REPO}/actions/runs/${run}" \
-  --jq '"\(.workflow_id):\(.head_branch // ""):\(.event)"')"
-if [ -n "$branch" ]; then
+IFS=: read -r workflow branch event file <<< "$(gh api "repos/${GH_REPO}/actions/runs/${run}" \
+  --jq '"\(.workflow_id):\(.head_branch // ""):\(.event):\(.path)"')"
+if [ -n "$branch" ] && [[ "$file" == .github/workflows/ci.yml* ]]; then
   newest="$(gh api -X GET "repos/${GH_REPO}/actions/workflows/${workflow}/runs" \
     -f branch="$branch" -f event="$event" -F per_page=1 --jq '.workflow_runs[0].id // empty')"
   if [ -n "$newest" ] && [ "$newest" != "$run" ]; then

@@ -2,9 +2,11 @@
 §3.1, §5.1, §7 r14).
 
 - release.yml builds macOS arm64 / x64, Windows x64 and Linux x64 (AppImage) through the one
-  developer build path (build-backend.sh -> npm run build -> tauri-build.sh), runs
-  scripts/verify_installer.sh on each installer in its own job, and publishes only when every
-  build and every verification succeeded (no `always()`, no partial release).
+  developer build path (build-backend.sh -> npm run build -> tauri-build.sh) and runs
+  scripts/verify_installer.sh on each installer: in its own job, macOS arm64 in its build job
+  (one runner of the kind GitHub is short of). It publishes nothing.
+- release-publish.yml makes a release public only from a release.yml run that passed as a whole
+  on the tag's commit, whichever of the two came last (find-prepared-release.sh).
 - collect-installer.sh gives each target's files unique names (both macOS builds would ship a
   SwarmAI.app.tar.gz).
 - verify_installer.sh reads install-manifest.json without python/jq (awk) the same way the
@@ -22,12 +24,13 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows" / "release.yml"
 VERIFY = ROOT / "scripts" / "verify_installer.sh"
+PUBLISH_WF = ROOT / ".github" / "workflows" / "release-publish.yml"
 COLLECT = ROOT / ".github" / "scripts" / "collect-installer.sh"
 TARGETS = {"macos-arm64", "macos-x64", "windows-x64", "linux-x64"}
 
 
-def _wf():
-    return yaml.safe_load(WF.read_text())
+def _wf(path=WF):
+    return yaml.safe_load(path.read_text())
 
 
 def test_four_targets_build_through_the_developer_path():
@@ -43,18 +46,36 @@ def test_four_targets_build_through_the_developer_path():
     assert "build:all" not in runs   # one path for every target
 
 
-def test_every_installer_is_verified_and_publish_needs_all_of_it():
+def test_every_installer_is_verified_and_a_failure_fails_the_run():
     jobs = _wf()["jobs"]
     verify = jobs["verify"]
-    assert {i["name"] for i in verify["strategy"]["matrix"]["include"]} == TARGETS
+    assert {i["name"] for i in verify["strategy"]["matrix"]["include"]} == TARGETS - {"macos-arm64"}
     assert "scripts/verify_installer.sh" in "\n".join(s.get("run", "") for s in verify["steps"])
-    pub = jobs["publish"]
-    assert set(pub["needs"]) >= {"build", "verify"}
-    # no always()/failure()/cancelled(): a failed target or verification blocks the release;
-    # the only condition is the dry run (manual or nightly), which skips publishing
-    assert pub.get("if") == "needs.prepare.outputs.publish == 'true'"
-    assert not any(f in pub["if"] for f in ("always()", "failure()", "cancelled()"))
-    assert "gen-latest-json.sh" in "\n".join(s.get("run", "") for s in pub["steps"])
+    own = {s["name"]: s for s in jobs["build"]["steps"] if s.get("if") == "matrix.name == 'macos-arm64'"}
+    assert any("scripts/verify_installer.sh --dmg" in s["run"] for s in own.values())
+    # nothing here may pass over a failed target: the run's own success is what publishes
+    assert not any(j.get("continue-on-error") or "if" in j for j in jobs.values())
+    assert not any(s.get("continue-on-error") for j in jobs.values() for s in j.get("steps", []))
+
+
+def test_a_release_asks_for_one_macos_arm64_runner():
+    """GitHub leaves about one request in four for this runner without one (15 minutes each)."""
+    jobs = _wf()["jobs"]
+    asked = [n for n, j in jobs.items() for leg in (j.get("strategy", {}).get("matrix", {}).get("include") or [{}])
+             if leg.get("os", j.get("runs-on")) == "macos-latest"]
+    assert asked == ["build"]
+    assert jobs["ci"]["with"] == {"skip_macos": True}
+    ci = _wf(ROOT / ".github" / "workflows" / "ci.yml")
+    assert ci[True]["workflow_call"]["inputs"]["skip_macos"]["default"] is False
+    mac = ci["jobs"]["backend-macos"]
+    assert mac["if"] == "${{ !inputs.skip_macos }}"
+    # the same tests, on the runner the build already has, without the signing identity
+    bvt = next(s["run"] for s in mac["steps"] if "run_bvt.sh" in s.get("run", ""))
+    steps = jobs["build"]["steps"]
+    names = [s.get("name") for s in steps]
+    mine = next(s for s in steps if s.get("run") == bvt)
+    assert mine["if"] == "matrix.name == 'macos-arm64'" and mine["env"] == {"SWARMAI_SIGNING_IDENTITY": ""}
+    assert names.index("Upload installer") < names.index("Remove the signing keychain (macOS)") < steps.index(mine)
 
 
 def test_collect_renames_macos_bundles_per_arch(tmp_path):
@@ -119,45 +140,6 @@ def test_windows_runtime_root_matches_rust(monkeypatch, tmp_path):
     monkeypatch.setattr(rp.sys, "platform", "win32")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert rp.runtime_root() == tmp_path / "SwarmAI" / "runtime"
-
-
-def test_a_dry_run_builds_and_verifies_but_publishes_nothing():
-    wf = _wf()
-    inputs = wf[True]["workflow_dispatch"]["inputs"]   # yaml reads the `on` key as True
-    assert inputs["dry_run"]["type"] == "boolean" and inputs["dry_run"]["default"] is False
-    jobs = wf["jobs"]
-    for job in ("prepare", "build", "build-hive", "verify"):
-        assert "dry_run" not in str(jobs[job].get("if", "")), job
-        assert "publish" not in str(jobs[job].get("if", "")), job
-    assert jobs["prepare"]["outputs"]["publish"] == "${{ steps.version.outputs.publish }}"
-    assert "needs.prepare.outputs.publish == 'true'" in jobs["publish"]["if"]
-    assert "needs.prepare.outputs.publish == 'true'" in jobs["agentcore-image"]["if"]
-
-
-def _version_step(event: str, dry_run: str, ref: str, tmp_path):
-    """Run prepare's version step as GitHub would for *event*: its expressions substituted,
-    VERSION in the working directory, the outputs read back from GITHUB_OUTPUT."""
-    step = next(s for s in _wf()["jobs"]["prepare"]["steps"] if s.get("id") == "version")
-    script = (step["run"].replace("${{ github.event_name }}", event)
-              .replace("${{ github.event.inputs.version }}", "7.7.7")
-              .replace("${{ github.event.inputs.dry_run }}", dry_run))
-    assert "${{" not in script
-    (tmp_path / "VERSION").write_text("2.9.0\n")
-    out = tmp_path / "out"
-    out.write_text("")
-    subprocess.run(["bash", "-c", script], check=True, cwd=tmp_path, timeout=10,
-                   env={"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(out), "GITHUB_REF_NAME": ref})
-    return dict(line.split("=", 1) for line in out.read_text().split())
-
-
-@pytest.mark.parametrize("event, dry_run, ref, version, publish", [
-    ("push", "", "v2.8.1", "2.8.1", "true"),                    # a release tag publishes
-    ("workflow_dispatch", "false", "main", "7.7.7", "true"),
-    ("workflow_dispatch", "true", "main", "7.7.7", "false"),    # a manual dry run does not
-    ("schedule", "", "main", "2.9.0", "false"),                 # nor does the nightly run
-])
-def test_only_a_tag_or_a_manual_non_dry_run_publishes(event, dry_run, ref, version, publish, tmp_path):
-    assert _version_step(event, dry_run, ref, tmp_path) == {"version": version, "publish": publish}
 
 
 def test_the_whole_release_is_built_and_verified_every_night_from_main():
@@ -230,7 +212,7 @@ def test_a_release_with_its_notes_and_every_asset_goes_public_with_those_notes(t
     assert body.read_text() == "\n# Release v9.9.9\n\nBody.\n"     # frontmatter dropped
 
 
-def test_without_notes_in_the_tagged_commit_the_release_stays_a_draft(tmp_path):
+def test_without_notes_the_release_stays_a_draft(tmp_path):
     r, log, _ = _publish(tmp_path, None)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "release edit" not in log
@@ -248,19 +230,146 @@ def test_a_draft_that_does_not_hold_exactly_this_runs_files_is_not_published(tmp
     assert "SwarmAI_9.9.9_x64.dmg" in r.stdout
 
 
-def test_the_release_goes_public_only_after_ci_on_the_tagged_commit_in_the_same_run():
-    jobs = _wf()["jobs"]
-    ci = jobs["ci"]
-    assert ci["uses"] == "./.github/workflows/ci.yml"
-    assert "if" not in ci          # every run, dry runs included: the nightly run proves the call
-    pub = jobs["publish"]
-    assert "ci" in pub["needs"]
+def test_packages_are_prepared_when_the_version_lands_and_publishing_is_the_tag():
+    prepare, publish = _wf(), _wf(PUBLISH_WF)
+    assert prepare[True]["push"] == {"branches": ["main"], "paths": ["VERSION"]}
+    assert prepare["permissions"] == {"contents": "read"}            # it cannot publish
+    assert not any("contents: write" in str(j.get("permissions")) for j in prepare["jobs"].values())
+    ready = prepare["jobs"]["ready"]
+    assert set(ready["needs"]) == set(prepare["jobs"]) - {"ready"}     # the last job: all of it passed
+    assert ready["steps"][-1]["run"] == 'bash .github/scripts/find-prepared-release.sh ready'
+    pub = publish["jobs"]["publish"]
     names = [s.get("name") for s in pub["steps"]]
-    step = pub["steps"][names.index("Publish the release")]
+    create, public = (pub["steps"][names.index(n)] for n in ("Create GitHub Release", "Publish the release"))
     assert names.index("Create GitHub Release") < names.index("Publish the release")
-    assert "publish-release.sh" in step["run"]
-    assert 'docs/releases/v${{ needs.prepare.outputs.version }}.md' in step["run"]
-    assert step["env"]["GH_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
+    assert create["with"]["draft"] is True and "publish-release.sh" in public["run"]
+    fetched = [s["with"] for s in pub["steps"] if "download-artifact" in s.get("uses", "")]
+    assert len(fetched) == 2 and all(w["run-id"] == "${{ steps.find.outputs.run }}" for w in fetched)
+    # the look at the tag, at what is public and at the runs is in the job that publishes: a
+    # rerun of it looks again (a tag can have moved), and nothing goes on without an answer
+    look = names.index("Which run's packages")
+    assert all(s["if"] == "steps.find.outputs.run != ''" for s in pub["steps"][look + 2:])
+
+
+def test_only_a_tag_reaches_the_tokens_that_publish():
+    """`workflow_run` matches a workflow by its name, and a fork's pull request can bring one
+    named Release: its commit would then run with these tokens (review of 2026-12-31)."""
+    publish = _wf(PUBLISH_WF)
+    assert publish[True] == {"push": {"tags": ["v*"]}, "workflow_dispatch": None}
+    jobs = publish["jobs"]
+    assert jobs["publish"]["if"] == "github.ref_type == 'tag'"         # a branch named v1.2.3 is none
+    assert all(j["needs"] == "publish" for n, j in jobs.items() if n != "publish")
+    assert not any("ref" in s.get("with", {}) for j in jobs.values() for s in j["steps"]
+                   if "checkout" in s.get("uses", ""))                 # the tagged commit's own scripts
+
+
+def test_no_other_run_cancels_the_ci_inside_a_release():
+    # release runs share the ref main (a night, a newer version, by hand)
+    group = _wf(ROOT / ".github" / "workflows" / "ci.yml")["concurrency"]["group"]
+    assert group == "ci-${{ github.workflow == 'CI' && github.ref || github.run_id }}"
+
+
+FIND = ROOT / ".github" / "scripts" / "find-prepared-release.sh"
+
+FAKE_GH_RUNS = r"""#!/usr/bin/env bash
+# `release view` answers as $FAKE_RELEASE says; the runs of the commit are $FAKE_RUNS
+# ("<id> <status> <conclusion>" lines, newest first), from the second look on $FAKE_THEN when it
+# is set; a run's `ready` job has started when $FAKE_READY names the run; a started workflow is
+# recorded.
+case "$*" in
+  "release view "*)
+    case "$FAKE_RELEASE" in
+      none) echo "release not found" >&2; exit 1 ;;
+      down) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;;
+      *) echo "$FAKE_RELEASE" ;;
+    esac ;;
+  "workflow run "*)
+    if [ "$FAKE_LOST" = 1 ] && [ ! -e "$FAKE_LOG.lost" ]; then touch "$FAKE_LOG.lost"; echo "HTTP 502" >&2; exit 1; fi
+    shift 2; echo "$*" >> "$FAKE_LOG" ;;
+  *"/jobs?"*) case "$2" in */runs/"$FAKE_READY"/*) echo ready ;; esac ;;
+  *release.yml/runs*)
+    if [ -e "$FAKE_LOG.looked" ] && [ "$FAKE_THEN" != - ]; then printf '%s' "$FAKE_THEN"; else printf '%s' "$FAKE_RUNS"; fi
+    touch "$FAKE_LOG.looked" ;;
+  *) exit 3 ;;
+esac
+"""
+
+
+def _find(tmp_path, what: str, *, tags=("v9.9.9",), runs: str = "", then: str = "-", ready: str = "-",
+          release: str = "none", tag: str = "v9.9.9", moved: bool = False, lost: bool = False):
+    """find-prepared-release.sh in a clone of a repository whose tip is VERSION 9.9.9."""
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    subprocess.run([*git, "init", "-q", str(origin)], check=True)
+    (origin / "VERSION").write_text("9.9.9\n")
+    subprocess.run([*git, "-C", str(origin), "add", "."], check=True)
+    subprocess.run([*git, "-C", str(origin), "commit", "-qm", "release"], check=True)
+    subprocess.run([*git, "clone", "-q", str(origin), str(clone)], check=True)
+    if moved:
+        subprocess.run([*git, "-C", str(origin), "commit", "-q", "--allow-empty", "-m", "later"], check=True)
+    for t in tags:                                       # annotated, as a release's tag is
+        subprocess.run([*git, "-C", str(origin), "tag", "-a", t, "-m", "r"], check=True)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "gh").write_text(FAKE_GH_RUNS)
+    (bindir / "gh").chmod(0o755)
+    out, log = tmp_path / "out", tmp_path / "log"
+    out.touch(), log.touch()
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path), "GH_REPO": "o/r", "GITHUB_OUTPUT": str(out),
+           "FAKE_LOG": str(log), "FAKE_RUNS": runs, "FAKE_THEN": then, "FAKE_READY": ready,
+           "FAKE_RELEASE": release, "FAKE_LOST": str(int(lost)), "POLL_S": "0"}
+    r = subprocess.run(["bash", str(FIND), *(["ready"] if what == "ready" else ["tag", tag])], cwd=clone,
+                       capture_output=True, text=True, env=env, timeout=30)
+    return r, dict(line.split("=", 1) for line in out.read_text().splitlines()), log.read_text().splitlines()
+
+
+@pytest.mark.parametrize("kw, started", [
+    ({}, ["release-publish.yml --ref v9.9.9"]),
+    ({"lost": True}, ["release-publish.yml --ref v9.9.9"]),                      # one lost call is made again
+    ({"tags": ("v9.9.8", "v9.9.9")}, ["release-publish.yml --ref v9.9.9"]),      # the version's own tag
+    ({"tags": ()}, []),
+    ({"moved": True}, []),                                                       # the tag is on another commit
+])
+def test_packages_that_pass_after_the_tag_publish_it_and_without_a_tag_nothing(tmp_path, kw, started):
+    r, _, ran = _find(tmp_path, "ready", **kw)
+    assert r.returncode == 0, r.stderr
+    assert ran == started
+
+
+TAKES_8 = {"run": "8", "version": "9.9.9"}
+
+
+@pytest.mark.parametrize("kw, want, started", [
+    # a newer run of the commit failed (a night): the one that passed is still the release's
+    ({"runs": "9 completed failure\n8 completed success\n"}, TAKES_8, []),
+    ({"runs": "8 completed success\n", "release": "true"}, TAKES_8, []),         # a draft is not public
+    ({"runs": "8 completed success\n", "release": "false"}, {}, []),             # public already
+    ({"runs": "8 in_progress null\n"}, {}, []),                                  # its last job will find the tag
+    # its last job had started, and may have looked before the tag was there: wait for its end
+    ({"runs": "8 in_progress null\n", "ready": "8", "then": "8 completed success\n"}, TAKES_8, []),
+    ({}, {}, ["release.yml --ref v9.9.9"]),                                      # nothing was prepared for it
+    ({"then": "8 queued null\n"}, {}, []),                                       # its push came just before
+    ({"runs": "9 completed failure\n"}, {}, []),                                 # its rerun comes back
+])
+def test_a_tag_publishes_the_packages_its_commit_has(tmp_path, kw, want, started):
+    r, out, ran = _find(tmp_path, "tag", **kw)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (out, ran) == (want, started)
+
+
+@pytest.mark.parametrize("kw, said", [
+    ({"release": "down"}, "cannot tell whether v9.9.9 is public"),      # an error is not "no release"
+    ({"moved": True}, "no longer points at"),
+])
+def test_a_tag_is_not_published_on_a_doubt(tmp_path, kw, said):
+    r, out, ran = _find(tmp_path, "tag", runs="8 completed success\n", **kw)
+    assert r.returncode == 1 and said in r.stdout
+    assert out == {} and ran == []
+
+
+def test_a_tag_that_is_not_the_commits_version_is_refused(tmp_path):
+    r, out, ran = _find(tmp_path, "tag", tag="v9.9.8", tags=("v9.9.8",), runs="8 completed success\n")
+    assert r.returncode == 1 and out == {} and ran == []
 
 
 def test_ci_can_run_inside_the_release_without_cancelling_mains_ci():
@@ -268,7 +377,7 @@ def test_ci_can_run_inside_the_release_without_cancelling_mains_ci():
     assert "workflow_call" in ci[True]
     # a called workflow sees the caller's ref: a manual release from main would otherwise
     # share main's group and cancel, or be cancelled by, main's own CI run
-    assert "github.workflow" in ci["concurrency"]["group"]
+    assert "github.workflow == 'CI'" in ci["concurrency"]["group"]
 
 
 # ── a job no runner ever picked up is rerun, nothing else ───────────────────────
@@ -279,7 +388,13 @@ FAKE_GH_JOBS = r"""#!/usr/bin/env bash
 # `api .../jobs --jq ...` prints the "<conclusion>\t<steps>\t<name>" lines of $FAKE_JOBS the
 # script's filter selects (failure, cancelled, timed_out; the real filter is checked against
 # a real run's jobs); `run rerun` is recorded.
+# `api .../runs/<id>` alone answers $FAKE_META, `api ... -F per_page=1` (the newest run of its
+# branch and event) 200.
 echo "$*" >> "$FAKE_LOG"
+case "$*" in
+  "api repos/o/r/actions/runs/123 --jq "*) echo "$FAKE_META"; exit 0 ;;
+  "api -X GET "*) echo 200; exit 0 ;;
+esac
 case "$1" in
   api) grep -E '^(failure|cancelled|timed_out)'$'\t' "$FAKE_JOBS" || true ;;
   run) [ "$2" = rerun ] || exit 3 ;;
@@ -293,7 +408,7 @@ echo "sleep $*" >> "$FAKE_LOG"
 """
 
 
-def _rerun(tmp_path, jobs: list[tuple[str, int, str]], *args: str):
+def _rerun(tmp_path, jobs: list[tuple[str, int, str]], *args: str, meta: str = ":::"):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     (bindir / "gh").write_text(FAKE_GH_JOBS)
@@ -302,7 +417,7 @@ def _rerun(tmp_path, jobs: list[tuple[str, int, str]], *args: str):
     (bindir / "sleep").chmod(0o755)
     (tmp_path / "jobs").write_text("".join(f"{c}\t{n}\t{name}\n" for c, n, name in jobs))
     env = {"PATH": f"{bindir}:/usr/bin:/bin", "FAKE_LOG": str(tmp_path / "log"),
-           "FAKE_JOBS": str(tmp_path / "jobs"), "GH_REPO": "o/r"}
+           "FAKE_JOBS": str(tmp_path / "jobs"), "GH_REPO": "o/r", "FAKE_META": meta}
     r = subprocess.run(["bash", str(RERUN), "123", *args], capture_output=True, text=True, env=env, timeout=30)
     log = (tmp_path / "log").read_text() if (tmp_path / "log").exists() else ""
     return r, [line for line in log.splitlines() if line.startswith(("run rerun", "sleep"))]
@@ -337,9 +452,17 @@ def test_a_run_with_a_failure_that_ran_is_left_for_a_person(tmp_path, jobs):
     assert reruns == []
 
 
+@pytest.mark.parametrize("file, reruns", [("ci.yml", []), ("release.yml", ["run rerun 123 --failed"])])
+def test_a_newer_run_supersedes_a_ci_run_and_never_a_release(tmp_path, file, reruns):
+    # both are pushes to main; the older release may be the one that is tagged
+    r, calls = _rerun(tmp_path, [("cancelled", 0, "build (macos-arm64)")], meta=f"7:main:push:.github/workflows/{file}")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert calls == reruns
+
+
 def test_the_rerun_follows_every_failed_release_run_a_bounded_number_of_times():
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "release-rerun.yml").read_text())
-    assert wf[True]["workflow_run"] == {"workflows": ["Release", "CI"], "types": ["completed"]}
+    assert wf[True]["workflow_run"] == {"workflows": ["Release", "Release publish", "CI"], "types": ["completed"]}
     assert wf["permissions"] == {"actions": "write", "contents": "read"}
     job = wf["jobs"]["rerun"]
     assert "github.event.workflow_run.conclusion == 'failure'" in job["if"]

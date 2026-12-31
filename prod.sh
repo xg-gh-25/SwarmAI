@@ -3,7 +3,7 @@
 # Usage:
 #   ./prod.sh build          — Build backend binary + deploy to daemon + restart (never the
 #                              app: it says when the installed app is now older)
-#   ./prod.sh release        — Full release (backend + DMG + tag + publish)
+#   ./prod.sh release        — Local release build (backend + DMG); the public one is the tag's
 #   ./prod.sh verify         — Verify existing binary capabilities
 #   ./prod.sh status         — Show daemon health, binary versions, staleness
 #   ./prod.sh walks          — Replay every page walk once (before a release)
@@ -1059,36 +1059,10 @@ cmd_release_all() {
     fi
     echo ""
 
-    # Offer to create GitHub release (desktop artifacts only)
-    echo -e "  ${CYAN}Create GitHub Release:${NC}"
-    echo ""
-    local -a release_files=()
-    if [ -n "$dmg" ]; then
-        release_files+=("$PROJECT_ROOT/dist/$(basename "$dmg")")
-    fi
-    release_files+=("$checksums")
-    echo "    gh release create v${version} \\"
-    echo "      --title \"SwarmAI v${version}\" \\"
-    echo "      --generate-notes \\"
-    echo "      ${release_files[*]}"
-    echo ""
-
-    echo -n "  Create release now? [y/N] "
-    read -r answer
-    if [[ "$answer" =~ ^[Yy] ]]; then
-        _log "Creating GitHub release v${version}..."
-        if gh release create "v${version}" \
-            --title "SwarmAI v${version}" \
-            --generate-notes \
-            "${release_files[@]}"; then
-            _ok "GitHub Release v${version} created"
-        else
-            _err "The GitHub release v${version} was NOT created. The packages above are built: run the command above to create it."
-            return 1
-        fi
-    else
-        _log "Skipped. Run the command above to create the release."
-    fi
+    # The public release is never made from here: this DMG is one platform of four, and a release
+    # that is already public is left alone by .github/workflows/release-publish.yml.
+    echo "  The GitHub release is made by pushing the tag v${version}: it publishes the packages"
+    echo "  release.yml built and checked for every platform."
 
     echo ""
     echo -e "${BOLD}════════════════════════════════════════${NC}"
@@ -1124,9 +1098,9 @@ case "${1:-help}" in
         echo ""
         echo "Build & Deploy:"
         echo "  build            Build backend binary + verify + deploy to daemon + restart"
-        echo "  release          Full release: build + DMG + tag + publish"
+        echo "  release          Local release build: checks + backend + DMG"
         echo "  release-hive     Hive release: package tar.gz + verify"
-        echo "  release-all      Unified: Desktop DMG + Hive tar.gz + GitHub Release"
+        echo "  release-all      Unified: Desktop DMG + Hive tar.gz (this machine's)"
         echo "  verify           Run post-build capability verification"
         echo "  preflight        Check readiness (tests, dirty tree, version) without building"
         echo "  status           Show daemon health, binary versions, staleness"
@@ -1143,7 +1117,7 @@ case "${1:-help}" in
         echo "  daemon logs      Tail daemon logs"
         echo ""
         echo "Typical workflows:"
-        echo "  ./prod.sh release-all          # Ship everything: Desktop + Hive + GitHub"
+        echo "  ./prod.sh release-all          # Everything local: Desktop + Hive"
         echo "  ./prod.sh release              # Desktop only: check → build → DMG"
         echo "  ./prod.sh release-hive         # Hive only: tar.gz + verify"
         echo "  ./prod.sh deploy               # Auto-detect changes → build + E2E verify"

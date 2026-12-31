@@ -3,18 +3,16 @@
 #
 # Usage: publish-release.sh <version> <dir of this run's release files> <notes file>
 #
-# release.yml runs this as the publish job's last step, so it runs only once every target
-# built and passed the clean-machine install, the Hive package passed its smoke test, CI
-# passed on the tagged commit inside the same run, and the draft was created. A release
-# used to go public only when an agent session flipped the draft about an hour after the
-# tag; a session that ended first left it a draft for hours.
+# release-publish.yml runs this as the publish job's last step, on the release's tag, with the
+# files of a release.yml run that passed as a whole on that commit (every target built and
+# installed, the Hive package smoke-tested, CI green). No session is needed: a release used to
+# go public only when an agent session flipped the draft, and one that ended first left it a
+# draft for hours.
 #
-# - No notes file in the tagged commit (docs/releases/v<version>.md): the release stays a
-#   draft, to be published by hand. The notes are written before the tag, so the tag means
-#   "publish this".
-# - Every file this run built must be on the draft with the same sha256 (the asset digest
-#   GitHub records): a draft re-used after a re-tag can hold an earlier run's build, and a
-#   missing or different file fails the step without publishing.
+# - No notes file: the release stays a draft, to be published by hand.
+# - Every file of that run must be on the draft with the same sha256 (the asset digest GitHub
+#   records): a draft re-used after a re-tag can hold an earlier run's build, and a missing or
+#   different file fails the step without publishing.
 # - The notes' YAML frontmatter (docs/ files carry one) is dropped from the release body.
 set -euo pipefail
 
@@ -24,7 +22,7 @@ notes="$3"
 tag="v${version}"
 
 if [ ! -f "$notes" ]; then
-  echo "::notice::$notes is not in the tagged commit, so $tag stays a draft: publish it by hand"
+  echo "::notice::there are no notes for $tag (docs/releases/$tag.md on main), so it stays a draft: publish it by hand"
   echo "$tag stays a draft (no release notes)"
   exit 0
 fi

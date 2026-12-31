@@ -1,0 +1,168 @@
+name: Release publish
+
+# Makes a release public from the packages a release.yml run built and checked for the tag's
+# commit. The tag v<version> is the decision to publish; the packages are usually there already,
+# so it takes minutes. When the tag came first, that run's last job starts this workflow
+# (.github/scripts/find-prepared-release.sh). It runs on a tag only, and never on another
+# workflow's completion: `workflow_run` matches a workflow by its name, a fork's pull request can
+# bring one of that name, and this workflow's tokens can publish.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:      # on a tag
+
+# One at a time per tag; a second one finds the release public and does nothing.
+concurrency:
+  group: release-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Finding the packages and publishing them are one job: a rerun of it looks again at the tag, at
+  # what is public and at the runs, and never goes on from an earlier answer.
+  publish:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45      # a hang guard: the packages are 2 GB, down and up
+    permissions:
+      actions: write      # another run's packages; to start release.yml on a tag without any
+      contents: write
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+      version: ${{ steps.find.outputs.version }}
+      agentcore: ${{ steps.agentcore.outputs.enabled }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Which run's packages
+        id: find
+        env:
+          TAG: ${{ github.ref_name }}
+        run: bash .github/scripts/find-prepared-release.sh tag "$TAG"
+
+      # A job's `if` cannot read secrets, so whether the elastic Hive image is pushed
+      # (agentcore-image) is decided here: only when both its settings are present.
+      - name: Is the elastic Hive image pushed
+        id: agentcore
+        env:
+          REPO: ${{ vars.AGENTCORE_IMAGE_REPO }}
+          ROLE: ${{ secrets.AGENTCORE_PUSH_ROLE_ARN }}
+        run: |
+          if [ -n "$REPO" ] && [ -n "$ROLE" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "AGENTCORE_IMAGE_REPO or AGENTCORE_PUSH_ROLE_ARN is not set: the elastic Hive image is not pushed"
+          fi
+
+      - name: Download all installers
+        if: steps.find.outputs.run != ''
+        uses: actions/download-artifact@v7
+        with:
+          run-id: ${{ steps.find.outputs.run }}
+          github-token: ${{ github.token }}
+          pattern: installer-*
+          path: artifacts
+
+      # Kept out of artifacts/: the updater manifest is generated from that directory only.
+      - name: Download the Hive package
+        if: steps.find.outputs.run != ''
+        uses: actions/download-artifact@v7
+        with:
+          run-id: ${{ steps.find.outputs.run }}
+          github-token: ${{ github.token }}
+          name: hive-package
+          path: hive-package
+
+      - name: Prepare release files
+        if: steps.find.outputs.run != ''
+        run: |
+          mkdir -p release
+          find artifacts -type f -exec cp {} release/ \;
+          find hive-package -type f -exec cp {} release/ \;
+          ls -la release/
+
+      # The Tauri updater manifest. Every platform must have its bundle and a non-empty
+      # signature, or the publish fails (see gen-latest-json.sh).
+      - name: Generate latest.json (updater manifest)
+        if: steps.find.outputs.run != ''
+        env:
+          VERSION: ${{ steps.find.outputs.version }}
+        run: |
+          bash .github/scripts/gen-latest-json.sh "$VERSION" artifacts release/latest.json
+          echo "--- release/latest.json ---"
+          cat release/latest.json
+
+      - name: Create GitHub Release
+        if: steps.find.outputs.run != ''
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: "v${{ steps.find.outputs.version }}"
+          name: "SwarmAI v${{ steps.find.outputs.version }}"
+          draft: true
+          generate_release_notes: true
+          files: |
+            release/*
+
+      # Public once the draft holds exactly these files and its notes are on main
+      # (docs/releases/v<version>.md): read there and not in the tagged commit, so that the
+      # notes can still be corrected after the packages were built. Without notes: a draft.
+      - name: Publish the release
+        if: steps.find.outputs.run != ''
+        env:
+          VERSION: ${{ steps.find.outputs.version }}
+        run: |
+          git fetch --depth=1 origin main
+          notes="docs/releases/v${VERSION}.md"
+          git show "FETCH_HEAD:$notes" > "$RUNNER_TEMP/notes.md" || rm -f "$RUNNER_TEMP/notes.md"
+          bash .github/scripts/publish-release.sh "$VERSION" release "$RUNNER_TEMP/notes.md"
+
+  agentcore-image:
+    # The elastic Hive image (design docs/design/2026-11-20-swarm-out-multi-carrier.md §6.3):
+    # the release's Hive package, plus hive/agentcore/supervisor.py, as a linux/arm64 image
+    # pushed as <version> (no moving tag: a Host pins its digest) to the public ECR repository AGENTCORE_IMAGE_REPO
+    # (e.g. public.ecr.aws/<alias>/swarmai-hive). Skipped when that variable or the
+    # AGENTCORE_PUSH_ROLE_ARN secret is not set; it runs after the release is public, so it never
+    # holds it back.
+    needs: publish
+    if: needs.publish.outputs.agentcore == 'true' && needs.publish.outputs.run != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+      id-token: write  # OIDC for the push role
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: hive/agentcore
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@v7
+        with:
+          run-id: ${{ needs.publish.outputs.run }}
+          github-token: ${{ github.token }}
+          name: hive-package
+          path: dist
+
+      # Public ECR is served from us-east-1 only.
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AGENTCORE_PUSH_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - uses: aws-actions/amazon-ecr-login@v2
+        with:
+          registry-type: public
+
+      - name: Build and push the elastic Hive image
+        env:
+          REPO: ${{ vars.AGENTCORE_IMAGE_REPO }}
+        run: bash hive/agentcore/build_image.sh "$VERSION" --push "$REPO"

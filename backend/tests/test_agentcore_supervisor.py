@@ -624,18 +624,18 @@ def test_build_image_accepts_its_own_checksum(tmp_path):
 
 
 def test_release_job_is_skipped_without_its_settings_and_never_holds_the_release():
-    wf = yaml.safe_load((REPO / ".github" / "workflows" / "release.yml").read_text())
+    wf = yaml.safe_load((REPO / ".github" / "workflows" / "release-publish.yml").read_text())
     jobs = wf["jobs"]
     job = jobs["agentcore-image"]
-    assert set(job["needs"]) >= {"prepare", "build-hive"}
-    assert job["if"] == "needs.prepare.outputs.agentcore == 'true' && needs.prepare.outputs.publish == 'true'"
+    assert job["needs"] == "publish"          # a run that passed as a whole, the Hive package included
+    assert job["if"] == "needs.publish.outputs.agentcore == 'true' && needs.publish.outputs.run != ''"
     assert job["runs-on"] == "ubuntu-24.04-arm"
     assert job["permissions"]["id-token"] == "write"
-    assert "agentcore-image" not in jobs["publish"]["needs"]
-    step = next(s for s in jobs["prepare"]["steps"] if s.get("id") == "agentcore")
+    assert "needs" not in jobs["publish"]
+    step = next(s for s in jobs["publish"]["steps"] if s.get("id") == "agentcore")
     assert step["env"] == {"REPO": "${{ vars.AGENTCORE_IMAGE_REPO }}",
                            "ROLE": "${{ secrets.AGENTCORE_PUSH_ROLE_ARN }}"}
-    assert jobs["prepare"]["outputs"]["agentcore"] == "${{ steps.agentcore.outputs.enabled }}"
+    assert jobs["publish"]["outputs"]["agentcore"] == "${{ steps.agentcore.outputs.enabled }}"
     for repo, role, want in (("", "", "false"), ("r", "", "false"), ("", "a", "false"), ("r", "a", "true")):
         out = Path(os.environ.get("TMPDIR", "/tmp")) / f"gho-{os.getpid()}-{repo}{role}"
         out.write_text("")
@@ -853,15 +853,16 @@ def test_the_image_build_fails_when_the_pinned_chromium_cannot_launch(tmp_path, 
 
 def test_the_release_rebuilds_the_elastic_image_from_the_package_it_just_built():
     """The Elastic image of a release is built from that release's own Hive package: the
-    agentcore-image job waits for build-hive (whose package passed its smoke), downloads its
-    hive-package artifact into dist/ (where build_image.sh reads it), then builds (with the
+    agentcore-image job takes the hive-package artifact of the run being published (whose
+    package passed its smoke) into dist/ (where build_image.sh reads it), then builds (with the
     launch check above) and pushes it."""
-    jobs = yaml.safe_load((REPO / ".github" / "workflows" / "release.yml").read_text())["jobs"]
-    job = jobs["agentcore-image"]
-    assert "build-hive" in job["needs"]
+    flows = REPO / ".github" / "workflows"
+    jobs = yaml.safe_load((flows / "release.yml").read_text())["jobs"]
+    job = yaml.safe_load((flows / "release-publish.yml").read_text())["jobs"]["agentcore-image"]
     steps = job["steps"]
     dl = next(i for i, s in enumerate(steps) if "download-artifact" in s.get("uses", ""))
-    assert steps[dl]["with"] == {"name": "hive-package", "path": "dist"}
+    assert steps[dl]["with"] == {"run-id": "${{ needs.publish.outputs.run }}", "github-token": "${{ github.token }}",
+                                 "name": "hive-package", "path": "dist"}
     upload = next(s for s in jobs["build-hive"]["steps"] if "upload-artifact" in s.get("uses", ""))
     assert upload["with"]["name"] == "hive-package"
     build = next(i for i, s in enumerate(steps) if "hive/agentcore/build_image.sh" in s.get("run", ""))

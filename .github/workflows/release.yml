@@ -5,90 +5,62 @@ name: Release
 # the same path a developer uses (build-backend.sh -> npm run build -> tauri-build.sh, which
 # bundles the backend via src-tauri/tauri.bundle.conf.json), then a separate job on a fresh
 # runner installs that installer the way a stranger would (scripts/verify_installer.sh, G1/G2).
-# Nothing is published unless every target built AND passed verification.
+# The Apple-chip Mac target is checked in its own build job instead (one runner, see `build`).
+#
+# This workflow prepares a release and publishes nothing. It runs as soon as a new VERSION lands
+# on main, so the wait for runners is over by the time the release is decided; pushing the
+# v<version> tag on that commit is the decision, and release-publish.yml then makes this run's
+# files public. A run is the release's only when it passed as a whole: every target built AND
+# verified, the Hive package smoke-tested, CI green on the same commit.
 #
 # The Hive package (build-hive) is built from this clean checkout, so it carries only what
 # the repo ships: hive/release.sh without --with-live-ddd, then verify_package.sh --public,
 # which fails if the seed holds anything beyond config + public context, then
 # smoke_package.sh installs and starts it as a Hive's first boot would. Users' Hives
 # download it, with its .sha256, from the release (backend/hive/provisioner.py
-# _sync_release_to_s3): only once the draft below is published — a draft is not visible.
+# _sync_release_to_s3): only once the release is public — a draft is not visible.
 
 on:
+  # The commit that bumps VERSION: its packages are the ones the tag publishes.
   push:
-    tags:
-      - 'v*'
-  # Every night the whole release is built and verified from main without publishing (the
-  # dry run below). The four-platform build and the clean-machine install run nowhere else,
-  # so a change that breaks one platform's packaging used to surface only on release day,
-  # one re-tag per fix. The run also keeps the grammar caches warm (a tag run restores
-  # main's caches; GitHub drops a cache unused for 7 days).
+    branches: [main]
+    paths: [VERSION]
+  # Every night the whole release is built and verified from main. The four-platform build and
+  # the clean-machine install run nowhere else, so a change that breaks one platform's packaging
+  # used to surface only on release day, one re-tag per fix. The run also keeps the grammar
+  # caches warm (a tag's run restores main's caches; GitHub drops a cache unused for 7 days).
   schedule:
     - cron: '0 19 * * *'   # 03:00 Beijing
+  # By hand: a rehearsal of a change to the installer or the build, or the packages of a later
+  # commit than the one that bumped VERSION. release-publish.yml starts it on a tag whose commit
+  # has no packages.
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version to release (e.g., 1.0.0)'
-        required: true
-        type: string
-      # A dry run builds and verifies every target on fresh runners (the clean-machine
-      # install, G1/G2) without publishing: no draft release, no tag, no elastic Hive image.
-      # Run it before tagging a release that changes the installer or the build.
-      dry_run:
-        description: 'Build and verify only; publish nothing'
-        required: false
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   prepare:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
-      agentcore: ${{ steps.agentcore.outputs.enabled }}
-      # 'true' only for a tag push and a manual run that is not a dry run: the nightly run
-      # never publishes, and neither does a manual dry run.
-      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v5
         with:
           sparse-checkout: VERSION
           sparse-checkout-cone-mode: false
 
-      # A job's `if` cannot read secrets, so whether the elastic Hive image is pushed
-      # (agentcore-image) is decided here: only when both its settings are present.
-      - name: Is the elastic Hive image pushed
-        id: agentcore
-        env:
-          REPO: ${{ vars.AGENTCORE_IMAGE_REPO }}
-          ROLE: ${{ secrets.AGENTCORE_PUSH_ROLE_ARN }}
-        run: |
-          if [ -n "$REPO" ] && [ -n "$ROLE" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "AGENTCORE_IMAGE_REPO or AGENTCORE_PUSH_ROLE_ARN is not set: the elastic Hive image is not pushed"
-          fi
-
       - name: Get version
         id: version
-        run: |
-          case "${{ github.event_name }}" in
-            workflow_dispatch)
-              echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
-              [ "${{ github.event.inputs.dry_run }}" = "true" ] && publish=false || publish=true ;;
-            schedule)
-              echo "version=$(tr -d '[:space:]' < VERSION)" >> $GITHUB_OUTPUT
-              publish=false ;;
-            *)
-              echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
-              publish=true ;;
-          esac
-          echo "publish=$publish" >> $GITHUB_OUTPUT
+        run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
 
+  # macOS arm64 is the runner GitHub is short of: about one request in four waits 15 minutes and
+  # is cancelled (169 requests, 2026-12-27 to 12-30), and a release that asked for three of them
+  # one after the other got all three at once less than half the time. So this workflow asks for
+  # one: the macos-arm64 job also runs the install check (`verify` for the other targets) and the
+  # backend BVT (`backend-macos` in ci.yml), and still ends before the Intel Mac build does. What
+  # it gives up is the fresh machine: verify_installer.sh runs the product under its own HOME, a
+  # stripped PATH and shims that record any call to a system python, as it does everywhere.
   build:
     needs: prepare
     # The macOS signing certificate's secrets live in this environment, which only release
@@ -249,6 +221,20 @@ jobs:
         working-directory: ./desktop
         run: bash scripts/macos-ci-keychain.sh cleanup
 
+      - name: Install and run it like a new user (macOS arm64)
+        if: matrix.name == 'macos-arm64'
+        timeout-minutes: 45      # a hang guard: it takes about two minutes
+        env:
+          SWARMAI_SIGNING_IDENTITY: ''      # set for the build steps only
+        run: bash scripts/verify_installer.sh --dmg "$(ls out/*.dmg)"
+
+      - name: Run BVT tests (macOS arm64)
+        if: matrix.name == 'macos-arm64'
+        timeout-minutes: 25      # a hang guard, as in ci.yml
+        env:
+          SWARMAI_SIGNING_IDENTITY: ''
+        run: bash scripts/run_bvt.sh --all
+
   build-hive:
     needs: prepare
     # arm64, like every Hive (m7g instances): the smoke test then installs the same
@@ -336,58 +322,19 @@ jobs:
             dist/swarmai-hive-*.build.json
           if-no-files-found: error
 
-  # CI on the tagged commit, inside this run: the release goes public only after it passes
-  # (a CI run on main can be cancelled by the next push, so it is not waited for). It runs
-  # on dry runs too, so the nightly run proves this call works before a tag depends on it.
+  # CI on this commit, inside this run: a release is published only from a run that passed (a CI
+  # run on main can be cancelled by the next push, so it is not waited for). Its macOS job is
+  # left out: the macos-arm64 build job runs the same tests on the one runner it already has.
   ci:
     needs: prepare
     uses: ./.github/workflows/ci.yml
-
-  agentcore-image:
-    # The elastic Hive image (design docs/design/2026-11-20-swarm-out-multi-carrier.md §6.3):
-    # the Hive package just built, plus hive/agentcore/supervisor.py, as a linux/arm64 image
-    # pushed as <version> (no moving tag: a Host pins its digest) to the public ECR repository AGENTCORE_IMAGE_REPO
-    # (e.g. public.ecr.aws/<alias>/swarmai-hive). Skipped when that variable or the
-    # AGENTCORE_PUSH_ROLE_ARN secret is not set; publish does not wait for it, so it never
-    # holds back the release.
-    needs: [prepare, build-hive]
-    if: needs.prepare.outputs.agentcore == 'true' && needs.prepare.outputs.publish == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      id-token: write  # OIDC for the push role
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          sparse-checkout: hive/agentcore
-          sparse-checkout-cone-mode: false
-
-      - uses: actions/download-artifact@v7
-        with:
-          name: hive-package
-          path: dist
-
-      # Public ECR is served from us-east-1 only.
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ secrets.AGENTCORE_PUSH_ROLE_ARN }}
-          aws-region: us-east-1
-
-      - uses: aws-actions/amazon-ecr-login@v2
-        with:
-          registry-type: public
-
-      - name: Build and push the elastic Hive image
-        env:
-          REPO: ${{ vars.AGENTCORE_IMAGE_REPO }}
-        run: bash hive/agentcore/build_image.sh "$VERSION" --push "$REPO"
+    with:
+      skip_macos: true
 
   verify:
     # G1/G2 on a fresh runner: no checkout of the build job, no build tools on the PATH the
     # product sees (verify_installer.sh runs it under a test HOME with a stripped PATH).
+    # macos-arm64 is checked in its build job.
     needs: [prepare, build]
     # a hang guard: a verify takes minutes; a stuck installer would otherwise hold the job
     # for the 6-hour default
@@ -396,10 +343,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macos-arm64
-            os: macos-latest
-            flag: --dmg
-            pattern: '*.dmg'
           - name: macos-x64
             os: macos-15-intel
             flag: --dmg
@@ -433,65 +376,31 @@ jobs:
           [ -n "$inst" ] || { echo "no ${{ matrix.pattern }} in the installer artifact"; exit 1; }
           bash scripts/verify_installer.sh ${{ matrix.flag }} "$inst"
 
-  publish:
-    # Only when every target built and passed G1/G2: one release, nothing partial (§7 r14).
-    # The `if` adds no status function, so the implicit success() of every need still holds;
-    # it only skips publishing on a dry run, manual or nightly (prepare's publish output).
-    needs: [prepare, build, verify, build-hive, ci]
-    if: needs.prepare.outputs.publish == 'true'
+  # Runs once everything above passed; the run is a release's packages when this passed too.
+  ready:
+    needs: [prepare, build, build-hive, ci, verify]
     runs-on: ubuntu-latest
+    timeout-minutes: 30      # a hang guard: downloads and one call
+    permissions:
+      actions: write      # to start release-publish.yml
+      contents: read
     steps:
-      - name: Checkout (for the latest.json generator script)
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
 
-      - name: Download all installers
-        uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v7
         with:
           pattern: installer-*
           path: artifacts
 
-      # Kept out of artifacts/: the updater manifest is generated from that directory only.
-      - name: Download the Hive package
-        uses: actions/download-artifact@v7
-        with:
-          name: hive-package
-          path: hive-package
-
-      - name: Prepare release files
+      # The updater manifest is made when publishing. Made here too, a bundle or a signature it
+      # misses shows in a nightly run and not first on release day.
+      - name: The updater manifest can be made from these packages
         run: |
-          mkdir -p release
-          find artifacts -type f -exec cp {} release/ \;
-          find hive-package -type f -exec cp {} release/ \;
-          ls -la release/
+          bash .github/scripts/gen-latest-json.sh "${{ needs.prepare.outputs.version }}" artifacts latest.json
+          cat latest.json
 
-      # The Tauri updater manifest. Every platform must have its bundle and a non-empty
-      # signature, or the publish fails (see gen-latest-json.sh).
-      - name: Generate latest.json (updater manifest)
-        run: |
-          bash .github/scripts/gen-latest-json.sh \
-            "${{ needs.prepare.outputs.version }}" \
-            artifacts \
-            release/latest.json
-          echo "--- release/latest.json ---"
-          cat release/latest.json
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: "v${{ needs.prepare.outputs.version }}"
-          name: "SwarmAI v${{ needs.prepare.outputs.version }}"
-          draft: true
-          generate_release_notes: true
-          files: |
-            release/*
+      - name: Publish it if its tag is already here
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # Public once its notes are in the tagged commit (docs/releases/v<version>.md) and the
-      # draft holds exactly this run's files; without notes it stays a draft.
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          bash .github/scripts/publish-release.sh "${{ needs.prepare.outputs.version }}" \
-            release "docs/releases/v${{ needs.prepare.outputs.version }}.md"
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/find-prepared-release.sh ready

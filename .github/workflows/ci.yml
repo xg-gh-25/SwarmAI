@@ -5,15 +5,20 @@ on:
     branches: [main]
   push:
     branches: [main]
-  # release.yml runs CI on the tagged commit inside the release run: the release goes
-  # public only after it passes there.
+  # release.yml runs CI on the release's commit inside its own run: the release goes public
+  # only from a run where it passed. It runs the macOS tests on its own macOS runner.
   workflow_call:
+    inputs:
+      skip_macos:
+        description: 'The caller runs the macOS BVT itself'
+        type: boolean
+        default: false
 
-# Cancel in-progress runs for the same branch/PR. github.workflow is the caller's name when
-# called, so a release run never shares main's group (it would cancel, or be cancelled by,
-# main's own CI).
+# Cancel in-progress runs for the same branch/PR. When called, github.workflow is the caller's
+# name: each such run has a group of its own, so the CI inside a release run is cancelled by
+# nothing (not by main's own CI, nor by the release run of a night or a newer version).
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow == 'CI' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -153,6 +158,7 @@ jobs:
   # same scripts/run_bvt.sh as the Linux job. When the macOS arm64 runner never arrives
   # (the job is cancelled with zero steps), release-rerun.yml reruns it.
   backend-macos:
+    if: ${{ !inputs.skip_macos }}      # no input (a push, a pull request) is not a skip
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
