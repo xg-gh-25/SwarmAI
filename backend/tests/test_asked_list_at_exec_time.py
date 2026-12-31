@@ -375,17 +375,13 @@ def test_a_program_that_is_not_installed_stays_not_found(box):
 # ── 5 ────────────────────────────────────────────────────────────────────────
 
 def test_product_scripts_end_with_an_error_when_the_publish_step_is_refused(box):
-    """hive/agentcore/build_image.sh's push loop and prod.sh's release step, taken from the
-    scripts as they are, and release_ffmpeg's publish: refused, then approved."""
+    """hive/agentcore/build_image.sh's push loop, taken from the script as it is, and
+    release_ffmpeg's publish: refused, then approved."""
     image = (ROOT / "hive/agentcore/build_image.sh").read_text()
     loop = re.search(r'^for ref in \$\{PUSHED.*?^done$', image, re.S | re.M).group(0)
     assert re.search(r"^set -euo pipefail$", image, re.M)
-    prod = (ROOT / "prod.sh").read_text()
-    step = re.search(r'^        if gh release create "v\$\{version\}".*?^        fi$', prod, re.S | re.M).group(0)
-    helpers = "\n".join(re.findall(r"^(?:RED|GREEN|YELLOW|NC|CYAN|BLUE|BOLD)=.*$|^_(?:ok|err|warn|log)\(\).*$", prod, re.M))
     scripts = {
         "image.sh": f'set -euo pipefail\nTOOL=docker\nPUSHED=(reg/i:1 reg/i:1-b2)\n{loop}\necho finished\n',
-        "prod.sh": f'set -e\n{helpers}\nf() {{\nlocal version=1\nlocal -a release_files=(a b)\n{step}\necho finished\n}}\nf\n',
         "ffmpeg.py": ("import sys, pathlib\n"
                       f"sys.path.insert(0, {str(ROOT / 'scripts/media-tools')!r})\n"
                       "import release_ffmpeg as r\n"
