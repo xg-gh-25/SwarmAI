@@ -2,7 +2,7 @@
  *  when and of what the next post is written, how topics become cards, what stops a post. */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '../../../i18n';
 import type { Channel } from '../routes';
 import { inLanguage } from '../words';
@@ -24,6 +24,9 @@ describe('how long a text is', () => {
 });
 
 describe('when the next one is written', () => {
+  // the made-up backend says what is due by the weekday of the clock, as the real one does: both have one day
+  beforeEach(() => { vi.useFakeTimers({ now: morning, toFake: ['Date'] }); });
+  afterEach(() => { vi.useRealTimers(); });
   const on = (over = {}) => bot({ settings: shared('en', { at: '12:00' }), channels: [pictures({ settings: own({ days: [2, 3] }) }), texts({ settings: own({ days: [4] }) })], ...over });
   const ids = (t: ReturnType<typeof nextTurn>) => ('channels' in t ? [t.is, ...t.channels.map((c) => c.id)] : [t.is]);
   it('today before its hour, for the platforms that have the day; after it on the next day one has', () => {
