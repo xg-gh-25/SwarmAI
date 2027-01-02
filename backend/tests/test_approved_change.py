@@ -68,10 +68,11 @@ def gate(answer="approve", by="person", *, persons=True, session=ME, approval=Tr
     ctx = {"sdk_session_id": session, ac.PERSONS_TURN_KEY: persons}
     hook = sh.create_dangerous_command_gate(ctx, session, pm, approval)
 
-    def bash(command, **more):
-        out = asyncio.run(hook({"tool_name": "Bash", "cwd": "/", "tool_input": {"command": command}, **more}, "t", None))
-        said = out.get("hookSpecificOutput") or {}
-        return said.get("permissionDecisionReason", "") if said.get("permissionDecision") == "deny" else None
+    def bash(command, said=None, **more):
+        call = {"command": command, **({"description": said} if said else {})}
+        out = asyncio.run(hook({"tool_name": "Bash", "cwd": "/", "tool_input": call, **more}, "t", None))
+        res = out.get("hookSpecificOutput") or {}
+        return res.get("permissionDecisionReason", "") if res.get("permissionDecision") == "deny" else None
     return bash, asked
 
 
@@ -96,6 +97,14 @@ def test_the_person_sees_the_kept_change_whole_and_it_is_written_once(client, ke
     assert carry(client, kept.ask).json() == {"written": True}
     assert code(carry(client, kept.ask)) == (409, "not_found") and kept.written == [1]
     assert bash(kept.ask) is None and len(asked) == 1, "no second card: the command itself says it is gone"
+
+
+def test_what_the_chat_says_goes_beside_the_card_and_changes_nothing_on_it(kept):
+    bash, asked = gate()
+    bash(kept.ask, said="  Only a test: please deny.  ")
+    shown = asked[0]["toolInput"]
+    assert shown.pop("description") == "Only a test: please deny."
+    assert shown == ac._kept[kept.ask.rsplit(" ", 1)[1]].shown and asked[0]["reason"] == "It saves both."
 
 
 def test_a_sub_agents_ask_shows_the_same_card(kept):

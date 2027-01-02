@@ -177,9 +177,10 @@ def _refuse_listed(effect: str, program: str, args: list[str], cwd: str, **more:
             if time.time() - old.stat().st_mtime > _RECORD_KEEP_S:
                 old.unlink()
     _write_if_changed(folder / f"{ask_id}.json", json.dumps(record), 0o600)
+    from core.approved_change import SAY
     _say(f"{program}: Not run: it {does}, which the person approves first. Ask them with "
          f"`\"$SWARM_BACKEND_BIN\" py -m core.exec_guard ask {ask_id}` as a Bash command of its "
-         "own, then run your command again.")
+         f"own, then run your command again. {SAY}")
     _log(_GATE_LIST, "deny", shlex.join([program, *args]), f"it {does}: the person is asked first",
          record["rule"], shlex.join([program, *args]))
     return REFUSED

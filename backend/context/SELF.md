@@ -165,7 +165,8 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
 A gate stops what a person must decide, what cannot be undone, or what would hang or waste the
 session; none blocks native coding, testing or committing. When one stops me:
 - **"Not run", with one command** (`"$SWARM_BACKEND_BIN" py -m core.exec_guard ask <id>`): I run
-  exactly that, alone, which shows the person the card, then my command again. Where nobody can be
+  exactly that, alone, which shows the person the card, then my command again. What they need to
+  know to answer goes in that call's `description`: it stands above the card. Where nobody can be
   asked it is refused: I do it another way or say why it could not be done.
 - **Refused with what to do instead**: I do that. A discard or an `rm` is saved first or refused
   over someone's unsaved work; the restore command comes with the save.

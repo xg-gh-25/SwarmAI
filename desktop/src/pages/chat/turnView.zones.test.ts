@@ -33,6 +33,7 @@
 import { describe, it, expect } from 'vitest';
 import { deriveTurnView } from './turnView';
 import type { ToolStep } from './turnView';
+import { zoneAttention } from './attention';
 import { mergeStrips, stripView, turnZones } from './turnZones';
 import type { Zone } from './turnZones';
 import type { ContentBlock, PipelineStageContent, ToolUseContent } from '../../types';
@@ -109,6 +110,74 @@ describe('turnZones — a chat turn', () => {
     const ask: ContentBlock = { type: 'ask_user_question', toolUseId: 'q', questions: [] } as unknown as ContentBlock;
     const zs = zones([tx('go'), tu('a'), tr('a'), ask, tu('b'), tr('b', true)]);
     expect(kinds(zs)).toEqual(['text', 'phase', 'needs', 'phase', 'failure']);
+  });
+
+  describe('what the agent said for a card stands right above it', () => {
+    const perm = (toolInput: Record<string, unknown>, toolName = 'Bash'): ContentBlock =>
+      ({ type: 'cmd_permission_request', requestId: 'p1', toolName, toolInput, reason: 'r' } as unknown as ContentBlock);
+    const above = (blocks: ContentBlock[], streaming = false) => {
+      const zs = zones(blocks, streaming);
+      const at = zs.findIndex((z) => z.kind === 'needs');
+      const said = zs.slice(0, at).flatMap((z) => (z.kind === 'text' && z.forCard ? [z.text] : []));
+      expect(zs.slice(at - said.length, at).every((z) => z.kind === 'text' && z.forCard)).toBe(true);
+      return { zs, said };
+    };
+
+    it.each([false, true])('its last text leaves the phase, the calls stay folded (streaming: %s)', (streaming) => {
+      const { zs, said } = above([tx('go'), tu('a'), tr('a'), tx('Please deny this one.'), tu('b'), tr('b'), tu('ask'), perm({ command: 'x' })], streaming);
+      expect(said).toEqual(['Please deny this one.']);
+      expect(kinds(zs).slice(0, 4)).toEqual(['text', 'phase', 'text', 'needs']);
+      const phase = zs[1] as Extract<(typeof zs)[number], { kind: 'phase' }>;
+      expect(phase.members.some((m) => m.kind === 'text')).toBe(false); // said once
+      expect(zoneAttention(zs[2])).toBe('know'); // not dimmed like a note of the work
+    });
+
+    it('a question gets it too', () => {
+      const ask = { type: 'ask_user_question', toolUseId: 'q', questions: [] } as unknown as ContentBlock;
+      expect(above([tx('go'), tu('a'), tr('a'), tx('Two ways:'), tu('b'), tr('b'), ask]).said).toEqual(['Two ways:']);
+    });
+
+    it.each([false, true])('wherever its work was folded: a file came between, or the next stage began (streaming: %s)', (streaming) => {
+      const file = { type: 'turn_product', toolUseId: 'w', kind: 'file', title: 'a.md' } as unknown as ContentBlock;
+      const { zs, said } = above([tx('go'), tu('a'), tr('a'), tx('Draft ready, please approve.'), tu('w'), tr('w'), file, tu('ask'), perm({ command: 'x' })], streaming);
+      expect(said).toEqual(['Draft ready, please approve.']);
+      expect(zs.flatMap((z) => (z.kind === 'phase' ? z.members : [])).some((m) => m.kind === 'text')).toBe(false);
+    });
+
+    it.each([false, true])('a question in a stage keeps its words in that stage, above it (streaming: %s)', (streaming) => {
+      const ask = { type: 'ask_user_question', toolUseId: 'q', questions: [] } as unknown as ContentBlock;
+      const zs = zones([runBlock(), row('plan', 'in_progress'), tu('a'), tr('a'), tx('Two ways:'), row('build', 'in_progress'), tu('b'), tr('b'), tx('I suggest one.'), ask], streaming);
+      const bodies = zs.flatMap((z) => (z.kind === 'stage' ? [kinds(z.body)] : []));
+      expect(bodies).toEqual([['phase'], ['phase', 'text', 'needs']]);
+      expect(zs.some((z) => z.kind === 'text')).toBe(false);
+    });
+
+    it('a text already on the first level stays there and is not dimmed', () => {
+      const zs = zones([tx('go'), tu('a'), tr('a'), perm({ command: 'x' }), tx('Deny this second one.'), tu('b'), { ...perm({ command: 'y' }), requestId: 'p2' } as ContentBlock]);
+      expect(kinds(zs).slice(2, 6)).toEqual(['needs', 'text', 'phase', 'needs']);
+      expect(zoneAttention(zs[3])).toBe('know');
+    });
+
+    it('what was said for an answered question is not the RESULT: the answer after it is', () => {
+      const ask = { type: 'ask_user_question', toolUseId: 'q', questions: [], answers: { a: 'b' } } as unknown as ContentBlock;
+      const zs = zones([tx('go'), tu('a'), tr('a'), tx('Two ways:'), ask, tx('Done as you chose.')]);
+      expect(zs.flatMap((z) => (z.kind === 'text' && z.result ? [z.text] : []))).toEqual(['Done as you chose.']);
+    });
+
+    it('a text it thought on after is about other work and stays in the phase', () => {
+      const { zs, said } = above([tx('go'), tu('a'), tr('a'), tx('Reading the log.'), tu('b'), tr('b'), th('hm'), tu('ask'), perm({ command: 'x' })]);
+      expect(said).toEqual([]);
+      expect(kinds(zs).slice(0, 3)).toEqual(['text', 'phase', 'needs']);
+    });
+
+    it('the words of the asking call stand there when the model wrote a thought instead of text', () => {
+      const words = { command: 'x', description: ' 这是测试，请点拒绝。 ' };
+      const blocks = (p: ContentBlock) => [tx('go'), tu('a'), tr('a'), th('tell them to deny'), tu('ask'), p];
+      expect(above(blocks(perm(words))).said).toEqual(['这是测试，请点拒绝。']);
+      expect(above(blocks(perm(words, 'approved_change'))).said).toEqual(['这是测试，请点拒绝。']);
+      expect(above(blocks(perm(words, 'mcp__tasks__create'))).said).toEqual([]); // its own input
+      expect(above([tx('go'), tu('a'), tr('a'), tx('Note: 这是测试，请点拒绝。'), tu('ask'), perm(words)]).said).toHaveLength(1); // not twice
+    });
   });
 
   it('a turn that ended with an unfinished call ends with stopped', () => {

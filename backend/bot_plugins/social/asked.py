@@ -145,4 +145,5 @@ def prepare(session: str, social: Social, shared: "dict | None", own: "dict[str,
     ask = approved_change.keep(session, title=title, says=_t(lang, "says"), parts=shown, write=write)
     return {"written": False, "change": title, "ask": ask,
             "next": "Nothing is written yet: the person approves it first. Run exactly the command in `ask`, alone, with the Bash "
-                    "tool. It shows them the card with every text in full, waits, and writes the change once they approve."}
+                    "tool. It shows them the card with every text in full, waits, and writes the change once they approve. "
+                    + approved_change.SAY}

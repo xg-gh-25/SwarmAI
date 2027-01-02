@@ -8,6 +8,8 @@ marks the change (``approve``). The command then calls ``POST /api/approved-chan
 (``carry_out``) and answers what came of it.
 
 - **The card is made here** from what is kept: the ask command holds an id, no text. Every text is in it whole.
+  What the chat wants to say with it goes into that call's ``description`` (``SAY``): the gate passes it on and the
+  chat shows it above the card, as the agent's words.
 - **What is written is what the card showed.** ``write`` is made with the change by who keeps it, and raises
   ``Refused`` when what stands there is no longer what the card said.
 - **Once, in its own chat.** A change is gone when it is written, refused, or answered with anything but the
@@ -20,7 +22,7 @@ marks the change (``approve``). The command then calls ``POST /api/approved-chan
 
 It guards against the honest mistake, not against a program that attacks this process's memory.
 
-Public: ``Part``, ``Change``, ``Refused``, ``PERSONS_TURN_KEY``, ``CARD``, ``watched``, ``asking_chat``, ``keep``,
+Public: ``Part``, ``Change``, ``Refused``, ``PERSONS_TURN_KEY``, ``CARD``, ``SAY``, ``watched``, ``asking_chat``, ``keep``,
 ``asked_by``, ``approve``, ``drop``, ``carry_out``, ``main``.
 """
 from __future__ import annotations
@@ -45,6 +47,9 @@ KEEP_MAX = 200
 #: ``toolInput`` as a change: what another tool puts into its own input never stands for what it does
 CARD = "approved_change"
 ASK = '"$SWARM_BACKEND_BIN" py -m core.approved_change ask {id}'
+#: told to the agent wherever it is given an ask command (here and core/exec_guard)
+SAY = ("In that call's `description`, tell the person in their language what this is for and what you suggest they "
+       "answer: it stands above the card. What you write before the call may be folded away.")
 _ASK_RE = re.compile(r'"?\$\{?SWARM_BACKEND_BIN\}?"? py -m core\.approved_change ask ([0-9a-f]{12})')
 
 

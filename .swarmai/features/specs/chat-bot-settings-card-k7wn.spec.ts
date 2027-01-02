@@ -37,6 +37,13 @@ test('settings a chat asks for are saved once approved, and not when the page ch
 
   // the card: each setting by its name on the page, what stands there and what will, whole
   const card = await ask(page, 'bot-settings');
+  // what Swarm said for it is above the card, not folded with the work and not in the card
+  for (const said of ['改动准备好了，下面是要改的全部内容。', '两处都是你刚才说的改法，没问题就点批准。']) {
+    const words = view(page)('turn-note').filter({ hasText: said });
+    await expect(words).toBeVisible();
+    expect((await words.boundingBox())!.y).toBeLessThan((await card.boundingBox())!.y);
+    await expect(card).not.toContainText(said);
+  }
   await expect(card).toContainText('社交 Bot');
   await expect(card.getByTestId('permission-before')).toHaveText([`现在${OLD}`, '现在还没写']);
   const after = card.getByTestId('permission-after');
@@ -48,6 +55,12 @@ test('settings a chat asks for are saved once approved, and not when the page ch
   await expect(card).toContainText('共 2 处改动');
   await card.scrollIntoViewIfNeeded();
   await card.screenshot({ path: info.outputPath('card.png') });
+  const window = page.viewportSize()!;
+  await page.setViewportSize({ width: window.width, height: 1500 }); // the card and what is above it in one picture
+  await expect(view(page)('turn-note').last()).toBeInViewport();
+  await page.screenshot({ path: info.outputPath('above.png') });
+  await page.setViewportSize(window);
+  await info.attach('screenshot', { path: info.outputPath('above.png'), contentType: 'image/png' });
   await info.attach('screenshot', { path: info.outputPath('card.png'), contentType: 'image/png' });
   await card.getByRole('button', { name: '批准' }).click();
   await expect(view(page)('turn-result').last()).toContainText('两处都存好了。', { timeout: 60_000 });

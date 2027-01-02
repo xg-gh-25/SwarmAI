@@ -2486,6 +2486,11 @@ def create_dangerous_command_gate(
         card_tool = approved_change.CARD if change else "Bash"
         tool_input_data = change.shown if change else {"command": hit["command"]} if record \
             else input_data.get("tool_input", {})
+        # what the agent says for the card, in its call's own words: the chat shows it above
+        # the card, never in it (a direct call's input has it already)
+        words = input_data.get("tool_input", {}).get("description")
+        if (change or record) and isinstance(words, str) and words.strip():
+            tool_input_data = {**tool_input_data, "description": words.strip()}
         # what the person reads: what it does, to which target, can it be undone; a v1
         # authorization shows what it binds, read from the logged event (C1)
         reason_text = (_is_v1_land_request(command) and v1_land_card(command)) \

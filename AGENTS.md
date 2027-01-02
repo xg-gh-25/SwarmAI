@@ -304,7 +304,8 @@ implementations in `security_hooks.py`). By category:
    the person decides that a chat prepared (`core/approved_change`: today the Social Bot's
    settings) is asked the same way, with `py -m core.approved_change ask <id>`: the card is
    made from what the backend keeps in memory, and the approval writes exactly that, once,
-   for that chat. A push whose push URL is a
+   for that chat. The asking call's `description` is the agent's words to the person: the chat
+   shows them above the card (`turnZones.saidFor`), never in it. A push whose push URL is a
    local path changes no remote and is not listed. Where nobody can be asked (a dispatched
    task, `hive_exec`, a background job: `exec_shims.NOBODY_VAR`) the call is refused, as is an
    action reserved there. What no wrapper sees stays in the gate, read from the text in its

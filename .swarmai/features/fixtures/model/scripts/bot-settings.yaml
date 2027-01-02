@@ -24,6 +24,6 @@ steps:
     tool_use:
       name: Bash
       input:
-        description: 请你确认要改的设置
+        description: 两处都是你刚才说的改法，没问题就点批准。
         command: '"$SWARM_BACKEND_BIN" py -m core.approved_change ask {ask}'
   - text: "两处都存好了。"

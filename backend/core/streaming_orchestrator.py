@@ -396,6 +396,9 @@ class StreamingOrchestrator:
             return False  # a tool is still running — never cut it off
         if getattr(parent, "_pending_tool_use_id", None) is not None:
             return False  # an AskUserQuestion / approval is outstanding
+        from core.permission_manager import permission_manager as pm
+        if self._next_open_prompt(pm, self._board_keys()) is not None:
+            return False  # one is open and about to be shown
         if parent._interrupted or getattr(parent, "_user_stopped_current_turn", False):
             return False
         return True
@@ -1308,6 +1311,26 @@ class StreamingOrchestrator:
             self._sdk_read = None
         return fut.result()
 
+    @staticmethod
+    def _arrived(response_iter: Any, sdk_read: "asyncio.Future") -> int:
+        """How many messages of the turn came in and are not read yet."""
+        waiting = getattr(response_iter, "arrived", None)   # a TurnStream; a bare client has none
+        return int(sdk_read.done()) + (waiting() if callable(waiting) else 0)
+
+    @staticmethod
+    async def _reads_on(sdk_read: "asyncio.Future") -> bool:
+        """Whether *sdk_read* brings a message that arrived and goes on with the turn. Its
+        end (a Result, the stream's end, an error) is left for the read loop: an open
+        prompt is shown before it."""
+        from claude_agent_sdk import ResultMessage
+        if not sdk_read.done():
+            # it is in the queue: some loop steps away. The timeout is a hang guard only
+            await asyncio.wait([sdk_read], timeout=1.0)
+        if not sdk_read.done() or sdk_read.cancelled() or sdk_read.exception() is not None:
+            return False
+        message = sdk_read.result()
+        return message is not _STREAM_END and not isinstance(message, ResultMessage)
+
     def _discard_sdk_read(self) -> None:
         """Cancel the pending read: only when its stream is over (teardown, turn
         timeout, a new turn)."""
@@ -1693,6 +1716,11 @@ class StreamingOrchestrator:
         # writes (sub-agent/skill/CLI/hook — SDK-sidechain-filtered) are not surfaced
         # live; a v1 run's landed change shows in its summary card (pipeline_stage_events).
 
+        # The open prompt, and how many messages came in before it was seen here: they
+        # are what the agent said and did before it asked, so they go out before it.
+        _prompt_seen: Optional[str] = None
+        _before_prompt = 0
+
         while True:
             current_timeout = INIT_TIMEOUT if is_first_message else MESSAGE_TIMEOUT
             # Own deadline for this message instead of wait_for: a timeout must
@@ -1717,6 +1745,23 @@ class StreamingOrchestrator:
                     board_changed = _pm.wait_prompt_change(_board_keys[0])
                     _extra_changes = [_pm.wait_prompt_change(k) for k in _board_keys[1:]]
                     perm_request = self._next_open_prompt(_pm, _board_keys)
+                    if perm_request is not None:
+                        _asked = perm_request.get("requestId") or perm_request.get("tool_use_id")
+                        if _asked != _prompt_seen:
+                            # counted once: what background agents send on meanwhile
+                            # never holds the prompt back
+                            _prompt_seen, _before_prompt = _asked, self._arrived(response_iter, sdk_read)
+                        if _before_prompt > 0:
+                            _before_prompt -= 1
+                            if await self._reads_on(sdk_read):
+                                perm_request = None      # this message first
+                            else:
+                                _before_prompt = 0
+                                if self._next_open_prompt(_pm, _board_keys) is not perm_request:
+                                    # answered or withdrawn during that wait: nothing to show
+                                    for f in (board_changed, *_extra_changes):
+                                        f.cancel()
+                                    continue
                     if perm_request is not None or sdk_read.done():
                         for f in (board_changed, *_extra_changes):
                             f.cancel()
@@ -1765,9 +1810,10 @@ class StreamingOrchestrator:
                 raise
 
             # ── A prompt is open on the board: surface it ─────────
-            # (Before an SDK message that may have arrived too: while a gate
-            # blocks, that message stays in the persistent read and is
-            # delivered first by whichever stream reads on.)
+            # (What had arrived before it went out first, above: the person reads what
+            # the agent said before they answer. A message that comes while the gate
+            # blocks stays in the persistent read and is delivered first by whichever
+            # stream reads on.)
             if perm_request is not None and _held_result is not None:
                 # the steer's round asks before this loop read its first frame (the
                 # reader runs ahead): the held round is part of the turn now

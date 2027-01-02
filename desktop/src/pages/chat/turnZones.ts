@@ -8,12 +8,15 @@
  * pipeline. ONE rule decides the first level, for a chat turn and for the work before a
  * run alike: a question / permission, an unrecovered final failure and the
  * pipeline divider close the current phase. The text the agent wrote between calls
- * stays in the phase, in stream order, as written; so does a thought.
+ * stays in the phase, in stream order, as written; so does a thought. What it said for a
+ * question / permission stands on the first level right above it (`saidFor`): a phase
+ * folds, and the person answers from those words.
  *
  * Zone kinds:
  * - `thinking`      — the thoughts before anything was written or called (the receipt).
  * - `text`          — the restatement (before the first call), text with no phase open
- *                     (after a question, before any call) or the answer; `result` marks
+ *                     (after a question, before any call), what was said for a card, or
+ *                     the answer; `result` marks
  *                     the final answer of a turn that had calls, once it has ended.
  * - `phase`         — one WORKING / WORKED group: calls, thoughts and the text between
  *                     them, in stream order.
@@ -83,7 +86,9 @@ export type Zone =
   | { kind: 'thinking'; id: string; thoughts: ThoughtUnit[]; live: boolean }
   | { kind: 'text'; id: string; text: string; role: 'restatement' | 'note' | 'answer'; result: boolean;
     /** turnView's `resumed` note: a line of the app's, drawn in the UI language */
-    resumed?: true }
+    resumed?: true;
+    /** said for the card right below it: read before answering, so never dimmed */
+    forCard?: true }
   | { kind: 'phase'; id: string; members: PhaseMember[]; live: boolean; held?: boolean }
   | { kind: 'needs'; id: string; block: InterruptBlock }
   /** Files written and remote actions done by the calls just before it (§3.1). */
@@ -132,6 +137,72 @@ export function stageDocs(row: PipelineStageContent): PipelineDocRef[] {
   return row.doc ? [row.doc] : [];
 }
 
+/** The words an approval's call carries for the person: a Bash call's `description` (the
+ *  gate puts it beside what the card shows). Another tool's `description` is its own input. */
+function callWords(block: InterruptBlock): string {
+  if (block.type !== 'cmd_permission_request' || !['Bash', 'approved_change'].includes(block.toolName)) return '';
+  const words = block.toolInput?.description;
+  return typeof words === 'string' ? words.trim() : '';
+}
+
+/** A unit as the zones lay it out: a card brings what was said for it, and a text that
+ *  already stands on the first level is marked as said for the card below it. */
+type LaidUnit = TurnUnit & { said?: { text: string; textOrdinal: number }; forCard?: true };
+
+/** Whether the text at *i* is in a phase (`layOut`'s rule): work stands before it, with
+ *  nothing between that ends the phase. */
+function inPhase(units: LaidUnit[], i: number): boolean {
+  let thought = false;
+  for (let j = i - 1; j >= 0; j -= 1) {
+    const u = units[j];
+    if (u.kind === 'process') return !u.unrecoveredFailure || thought;
+    if (u.kind === 'thought') thought = true;
+    else if (u.kind !== 'note' && u.kind !== 'outcome') return thought && units.slice(0, j).some((x) => x.kind === 'process');
+  }
+  return false;
+}
+
+/**
+ * Gives every card the agent's last words before it: the text goes with the card, wherever
+ * the card is laid out (after a file, in a later stage, in a turn that ended on it). Not a
+ * text it thought on after: that was about other work. A text already on the first level
+ * stays where it is, only marked: what is shown never moves.
+ */
+function withWhatWasSaid(all: TurnUnit[]): LaidUnit[] {
+  const units: LaidUnit[] = [...all];
+  for (let c = 0; c < units.length; c += 1) {
+    const card = units[c];
+    if (card.kind !== 'interrupt') continue;
+    let i = c - 1;
+    while (i >= 0 && !['thought', 'interrupt', 'note', 'outcome'].includes(units[i].kind)) i -= 1;
+    const text = units[i];
+    if (!text || (text.kind !== 'note' && text.kind !== 'outcome') || (text.kind === 'note' && text.resumed)) continue;
+    if (i === c - 1 || inPhase(units, i)) {
+      units[c] = { ...card, said: { text: text.text, textOrdinal: text.textOrdinal } };
+      units.splice(i, 1);
+      c -= 1;
+    } else {
+      units[i] = { ...text, forCard: true };
+    }
+  }
+  return units;
+}
+
+/**
+ * What stands right above a card: the agent's text for it (`withWhatWasSaid`), then the
+ * words of the asking call. The second is there because a model may return what it writes
+ * before a call as a thought, which nothing tells from its reasoning.
+ */
+function saidFor(card: Extract<LaidUnit, { kind: 'interrupt' }>): Zone[] {
+  const { block, said } = card;
+  const note = (id: string, text: string): Zone => ({ kind: 'text', id, text, role: 'note', result: false, forCard: true });
+  const words = callWords(block);
+  return [
+    ...(said ? [note(`tx-${said.textOrdinal}`, said.text)] : []),
+    ...(words && !said?.text.includes(words) ? [note(`say-${block.type === 'cmd_permission_request' ? block.requestId : card.index}`, words)] : []),
+  ];
+}
+
 /**
  * Lays one run of units out as zones (the chat part, or one stage's body): needs and
  * failures close the open phase; calls, thoughts and the text written between calls
@@ -139,7 +210,7 @@ export function stageDocs(row: PipelineStageContent): PipelineDocRef[] {
  * joins it too (it cannot be told from a note yet); once the turn ended, the text
  * after the last call is the answer, on the first level.
  */
-function layOut(units: TurnUnit[], hasCalls: boolean, resultOrdinal: number | null, restatementAllowed: boolean, isStreaming = false): Zone[] {
+function layOut(units: LaidUnit[], hasCalls: boolean, resultOrdinal: number | null, restatementAllowed: boolean, isStreaming = false): Zone[] {
   const out: Zone[] = [];
   let phase: Extract<Zone, { kind: 'phase' }> | null = null;
   let seenCall = false;
@@ -162,7 +233,7 @@ function layOut(units: TurnUnit[], hasCalls: boolean, resultOrdinal: number | nu
     }
     if (u.kind === 'interrupt') {
       close();
-      out.push({ kind: 'needs', id: `i-${u.index}`, block: u.block });
+      out.push(...saidFor(u), { kind: 'needs', id: `i-${u.index}`, block: u.block });
       continue;
     }
     if (u.kind === 'products') {
@@ -207,6 +278,7 @@ function layOut(units: TurnUnit[], hasCalls: boolean, resultOrdinal: number | nu
       text: u.text,
       role: restatement && !(answer && !hasCalls) ? 'restatement' : answer ? 'answer' : 'note',
       result: answer && u.textOrdinal === resultOrdinal,
+      ...(u.forCard ? { forCard: true as const } : {}),
     });
   }
   return out;
@@ -238,7 +310,7 @@ function markHeld(zones: Zone[]): void {
  * WORKING reads Worked at once; only the moves wait, and then happen in one frame.
  */
 export function turnZones(view: TurnView, isStreaming: boolean, hold: boolean = isStreaming, continued = false): Zone[] {
-  const units = view.units;
+  const units = withWhatWasSaid(view.units);
   const hasCalls = units.some((u) => u.kind === 'process' && u.steps.length > 0);
   const zones: Zone[] = [];
 
@@ -262,7 +334,7 @@ export function turnZones(view: TurnView, isStreaming: boolean, hold: boolean = 
   // waiting for the user after it, in a turn that did not stop.
   let resultOrdinal: number | null = null;
   if (hasCalls && !hold && !stopped && !continued) {
-    const first = units.find((u): u is Extract<TurnUnit, { kind: 'outcome' }> => u.kind === 'outcome');
+    const first = units.find((u): u is Extract<LaidUnit, { kind: 'outcome' }> => u.kind === 'outcome');
     const waits = first && units.some((u) => u.kind === 'interrupt' && u.index > first.index && isUnanswered(u.block));
     if (first && !waits) resultOrdinal = first.textOrdinal;
   }
@@ -279,8 +351,8 @@ export function turnZones(view: TurnView, isStreaming: boolean, hold: boolean = 
   // The chat part: everything before the run's first block. A call that straddles it
   // (the run block arrives while `pipeline_v1.py create` runs) is split at the block.
   const start = view.pipelineStart?.index;
-  const chat: TurnUnit[] = [];
-  const pipe: TurnUnit[] = [];
+  const chat: LaidUnit[] = [];
+  const pipe: LaidUnit[] = [];
   for (const u of rest) {
     if (start === undefined) { chat.push(u); continue; }
     if (u.kind === 'process') {
@@ -316,17 +388,17 @@ function receiptView(r: TurnStopContent): StopReceiptView {
   return { at: r.at, calls: r.calls ?? [], agents: r.agents ?? [], ...(r.omitted ? { omitted: r.omitted } : {}) };
 }
 
-function pipelineZones(units: TurnUnit[], view: TurnView, hasCalls: boolean, isStreaming: boolean, resultOrdinal: number | null, hold: boolean = isStreaming): Zone[] {
+function pipelineZones(units: LaidUnit[], view: TurnView, hasCalls: boolean, isStreaming: boolean, resultOrdinal: number | null, hold: boolean = isStreaming): Zone[] {
   const out: Zone[] = [];
   const stages = new Map<string, StageZone>();
   const gates = new Map<string, Extract<Zone, { kind: 'gate' }>>();
   const plan = (view.run?.stages ?? []).filter((s) => !isGateStage(s));
   let current: StageZone | null = null;
-  const bodyUnits = new Map<StageZone, TurnUnit[]>();
+  const bodyUnits = new Map<StageZone, LaidUnit[]>();
   // The work before the first stage row. A resumed run announces its stage in progress
   // (pipelineStart.current): that work is the stage's, so the stage opens at once. A
   // fresh run's work stands below the divider, before the first stage, for good.
-  const held: TurnUnit[] = [];
+  const held: LaidUnit[] = [];
   const flushHeld = () => {
     if (held.length) { out.push(...layOut(held, hasCalls, resultOrdinal, false, hold)); held.length = 0; }
   };

@@ -240,6 +240,10 @@ class TurnStream:
         self._q.put_nowait(exc if exc is not None else _END)
         self.finished.set()
 
+    def arrived(self) -> int:
+        """How many frames came in that nobody has read yet."""
+        return self._q.qsize()
+
     def _take_buffer(self) -> list:
         out = []
         while not self._q.empty():

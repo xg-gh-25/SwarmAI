@@ -24,7 +24,7 @@ const ATTENTION: { [K in ZoneKind]: Rule<K> } = {
   products: 'know',
   dispatch: 'know',
   failure: 'know',
-  text: (z) => (z.role === 'answer' ? 'know' : 'process'),
+  text: (z) => (z.role === 'answer' || z.forCard ? 'know' : 'process'),
   thinking: 'process',
   phase: 'process',
   stage: 'process',

@@ -961,7 +961,7 @@ export function StageGroup({ zone, ctx, mustOpen }: { zone: StageZone; ctx: Zone
  *  a note is the agent's text; a needs card stays a card. */
 function BodyZone({ zone, ctx }: { zone: Zone; ctx: ZoneContext }) {
   if (zone.kind === 'phase') return <PhaseBody members={zone.members} live={zone.live} ctx={ctx} />;
-  if (zone.kind === 'text') return <div data-testid="zone-note" data-attn={zoneAttention(zone)} {...PROCESS_PROSE} className="text-[14px]" {...ANCHOR_PROPS}>{ctx.renderText(zone.text, `${zone.id}-b`)}</div>;
+  if (zone.kind === 'text') return <div data-testid="zone-note" {...attnProps(zone)} className="text-[14px]" {...ANCHOR_PROPS}>{ctx.renderText(zone.text, `${zone.id}-b`)}</div>;
   // a card and a stage-result row are positioned by kind, not by the stage body they
   // are in: back out to the first-level columns (card at 0, mark in the gutter)
   if (zone.kind === 'needs' || zone.kind === 'failure') return <div data-testid="card-slot" data-attn={zoneAttention(zone)} className={HANG}>{ctx.renderNeeds(zone)}</div>;

@@ -90,8 +90,8 @@ def _gate(answer="deny", ctx=None):
     pm.pop_decided_by = lambda request_id: "person"  # type: ignore[method-assign]
     gate = sh.create_dangerous_command_gate(ctx or {"sdk_session_id": "s"}, "s", pm, True)
 
-    def bash(command, cwd="/"):
-        out = asyncio.run(gate({"tool_name": "Bash", "cwd": str(cwd), "tool_input": {"command": command}}, "t", None))
+    def bash(command, cwd="/", **said):
+        out = asyncio.run(gate({"tool_name": "Bash", "cwd": str(cwd), "tool_input": {"command": command, **said}}, "t", None))
         said = out.get("hookSpecificOutput") or {}
         return said.get("permissionDecision") == "deny", said.get("permissionDecisionReason", "")
     return pm, bash
@@ -240,6 +240,14 @@ def test_asking_is_that_exact_command_and_nothing_else(box):
     out = box.run(ask)                                    # run without the gate: nobody was asked
     assert out.returncode == 1 and "not approved" in out.stderr
     assert box.run("sudo ls").returncode == 1 and box.ran() == []
+
+
+def test_the_agent_is_told_where_to_say_it_and_the_card_carries_it(box):
+    out = box.run("sudo ls /root")
+    assert "`description`" in out.stderr
+    pm, bash = _gate("approve")
+    bash(_ask_command(out), description="It lists a folder; approve if you want the list.")
+    assert pm.asked[0]["toolInput"] == {"command": "sudo ls /root", "description": "It lists a folder; approve if you want the list."}
 
 
 def test_the_card_says_what_an_approval_allows(box):
