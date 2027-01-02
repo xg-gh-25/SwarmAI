@@ -112,23 +112,21 @@ describe('turnZones — a chat turn', () => {
     expect(kinds(zs)).toEqual(['text', 'phase', 'needs', 'phase', 'failure']);
   });
 
-  describe('what the agent said for a card stands right above it', () => {
+  describe('what the agent said for a card is on the first level above it', () => {
     const perm = (toolInput: Record<string, unknown>, toolName = 'Bash'): ContentBlock =>
       ({ type: 'cmd_permission_request', requestId: 'p1', toolName, toolInput, reason: 'r' } as unknown as ContentBlock);
+    /** The words on the first level between the last card and this one. */
     const above = (blocks: ContentBlock[], streaming = false) => {
       const zs = zones(blocks, streaming);
       const at = zs.findIndex((z) => z.kind === 'needs');
-      const said = zs.slice(0, at).flatMap((z) => (z.kind === 'text' && z.forCard ? [z.text] : []));
-      expect(zs.slice(at - said.length, at).every((z) => z.kind === 'text' && z.forCard)).toBe(true);
-      return { zs, said };
+      return { zs, said: zs.slice(0, at).flatMap((z) => (z.kind === 'text' && z.forCard ? [z.text] : [])) };
     };
 
-    it.each([false, true])('its last text leaves the phase, the calls stay folded (streaming: %s)', (streaming) => {
+    it.each([false, true])('its last text ends the phase, where it was written; the calls stay folded (streaming: %s)', (streaming) => {
       const { zs, said } = above([tx('go'), tu('a'), tr('a'), tx('Please deny this one.'), tu('b'), tr('b'), tu('ask'), perm({ command: 'x' })], streaming);
       expect(said).toEqual(['Please deny this one.']);
-      expect(kinds(zs).slice(0, 4)).toEqual(['text', 'phase', 'text', 'needs']);
-      const phase = zs[1] as Extract<(typeof zs)[number], { kind: 'phase' }>;
-      expect(phase.members.some((m) => m.kind === 'text')).toBe(false); // said once
+      expect(kinds(zs).slice(0, 5)).toEqual(['text', 'phase', 'text', 'phase', 'needs']);
+      expect(zs.flatMap((z) => (z.kind === 'phase' ? z.members : [])).some((m) => m.kind === 'text')).toBe(false); // said once
       expect(zoneAttention(zs[2])).toBe('know'); // not dimmed like a note of the work
     });
 
@@ -137,7 +135,7 @@ describe('turnZones — a chat turn', () => {
       expect(above([tx('go'), tu('a'), tr('a'), tx('Two ways:'), tu('b'), tr('b'), ask]).said).toEqual(['Two ways:']);
     });
 
-    it.each([false, true])('wherever its work was folded: a file came between, or the next stage began (streaming: %s)', (streaming) => {
+    it.each([false, true])('also when a file came between (streaming: %s)', (streaming) => {
       const file = { type: 'turn_product', toolUseId: 'w', kind: 'file', title: 'a.md' } as unknown as ContentBlock;
       const { zs, said } = above([tx('go'), tu('a'), tr('a'), tx('Draft ready, please approve.'), tu('w'), tr('w'), file, tu('ask'), perm({ command: 'x' })], streaming);
       expect(said).toEqual(['Draft ready, please approve.']);

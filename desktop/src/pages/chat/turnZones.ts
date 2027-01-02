@@ -9,8 +9,8 @@
  * run alike: a question / permission, an unrecovered final failure and the
  * pipeline divider close the current phase. The text the agent wrote between calls
  * stays in the phase, in stream order, as written; so does a thought. What it said for a
- * question / permission stands on the first level right above it (`saidFor`): a phase
- * folds, and the person answers from those words.
+ * question / permission is on the first level above it (`markSaidForCards`) and ends the
+ * phase too: a phase folds, and the person answers from those words.
  *
  * Zone kinds:
  * - `thinking`      — the thoughts before anything was written or called (the receipt).
@@ -87,7 +87,7 @@ export type Zone =
   | { kind: 'text'; id: string; text: string; role: 'restatement' | 'note' | 'answer'; result: boolean;
     /** turnView's `resumed` note: a line of the app's, drawn in the UI language */
     resumed?: true;
-    /** said for the card right below it: read before answering, so never dimmed */
+    /** said for the card below it: read before answering, so never dimmed */
     forCard?: true }
   | { kind: 'phase'; id: string; members: PhaseMember[]; live: boolean; held?: boolean }
   | { kind: 'needs'; id: string; block: InterruptBlock }
@@ -145,62 +145,24 @@ function callWords(block: InterruptBlock): string {
   return typeof words === 'string' ? words.trim() : '';
 }
 
-/** A unit as the zones lay it out: a card brings what was said for it, and a text that
- *  already stands on the first level is marked as said for the card below it. */
-type LaidUnit = TurnUnit & { said?: { text: string; textOrdinal: number }; forCard?: true };
-
-/** Whether the text at *i* is in a phase (`layOut`'s rule): work stands before it, with
- *  nothing between that ends the phase. */
-function inPhase(units: LaidUnit[], i: number): boolean {
-  let thought = false;
-  for (let j = i - 1; j >= 0; j -= 1) {
-    const u = units[j];
-    if (u.kind === 'process') return !u.unrecoveredFailure || thought;
-    if (u.kind === 'thought') thought = true;
-    else if (u.kind !== 'note' && u.kind !== 'outcome') return thought && units.slice(0, j).some((x) => x.kind === 'process');
-  }
-  return false;
-}
+/** A unit as the zones lay it out; `forCard`: a text said for the card after it. */
+type LaidUnit = TurnUnit & { forCard?: true };
 
 /**
- * Gives every card the agent's last words before it: the text goes with the card, wherever
- * the card is laid out (after a file, in a later stage, in a turn that ended on it). Not a
- * text it thought on after: that was about other work. A text already on the first level
- * stays where it is, only marked: what is shown never moves.
+ * Marks the agent's last words before every card: they stand on the first level, where
+ * they were written, and what was called after them is a phase of its own (stream order is
+ * never changed). Not a text it thought on after: that was about other work.
  */
-function withWhatWasSaid(all: TurnUnit[]): LaidUnit[] {
+function markSaidForCards(all: TurnUnit[]): LaidUnit[] {
   const units: LaidUnit[] = [...all];
-  for (let c = 0; c < units.length; c += 1) {
-    const card = units[c];
-    if (card.kind !== 'interrupt') continue;
+  units.forEach((card, c) => {
+    if (card.kind !== 'interrupt') return;
     let i = c - 1;
     while (i >= 0 && !['thought', 'interrupt', 'note', 'outcome'].includes(units[i].kind)) i -= 1;
     const text = units[i];
-    if (!text || (text.kind !== 'note' && text.kind !== 'outcome') || (text.kind === 'note' && text.resumed)) continue;
-    if (i === c - 1 || inPhase(units, i)) {
-      units[c] = { ...card, said: { text: text.text, textOrdinal: text.textOrdinal } };
-      units.splice(i, 1);
-      c -= 1;
-    } else {
-      units[i] = { ...text, forCard: true };
-    }
-  }
+    if (text?.kind === 'outcome' || (text?.kind === 'note' && !text.resumed)) units[i] = { ...text, forCard: true };
+  });
   return units;
-}
-
-/**
- * What stands right above a card: the agent's text for it (`withWhatWasSaid`), then the
- * words of the asking call. The second is there because a model may return what it writes
- * before a call as a thought, which nothing tells from its reasoning.
- */
-function saidFor(card: Extract<LaidUnit, { kind: 'interrupt' }>): Zone[] {
-  const { block, said } = card;
-  const note = (id: string, text: string): Zone => ({ kind: 'text', id, text, role: 'note', result: false, forCard: true });
-  const words = callWords(block);
-  return [
-    ...(said ? [note(`tx-${said.textOrdinal}`, said.text)] : []),
-    ...(words && !said?.text.includes(words) ? [note(`say-${block.type === 'cmd_permission_request' ? block.requestId : card.index}`, words)] : []),
-  ];
 }
 
 /**
@@ -214,6 +176,7 @@ function layOut(units: LaidUnit[], hasCalls: boolean, resultOrdinal: number | nu
   const out: Zone[] = [];
   let phase: Extract<Zone, { kind: 'phase' }> | null = null;
   let seenCall = false;
+  let lastSaid = ''; // the text said for the next card
   const close = () => { phase = null; };
   for (const u of units) {
     if (u.kind === 'process') {
@@ -233,7 +196,14 @@ function layOut(units: LaidUnit[], hasCalls: boolean, resultOrdinal: number | nu
     }
     if (u.kind === 'interrupt') {
       close();
-      out.push(...saidFor(u), { kind: 'needs', id: `i-${u.index}`, block: u.block });
+      // The words of the asking call: a model may return what it writes before a call as a
+      // thought, which nothing tells from its reasoning.
+      const words = callWords(u.block);
+      if (words && !(lastSaid && lastSaid.includes(words))) {
+        out.push({ kind: 'text', id: `say-${(u.block as { requestId: string }).requestId}`, text: words, role: 'note', result: false, forCard: true });
+      }
+      lastSaid = '';
+      out.push({ kind: 'needs', id: `i-${u.index}`, block: u.block });
       continue;
     }
     if (u.kind === 'products') {
@@ -265,11 +235,12 @@ function layOut(units: LaidUnit[], hasCalls: boolean, resultOrdinal: number | nu
       continue;
     }
     // note / outcome. Text written after a call stays in the open phase.
-    if (phase && seenCall && (u.kind !== 'outcome' || isStreaming)) {
+    if (phase && seenCall && !u.forCard && (u.kind !== 'outcome' || isStreaming)) {
       (phase as Extract<Zone, { kind: 'phase' }>).members.push({ kind: 'text', text: u.text, textOrdinal: u.textOrdinal });
       continue;
     }
     close();
+    if (u.forCard) lastSaid = u.text;
     const restatement = restatementAllowed && !seenCall && !out.some((z) => z.kind === 'text');
     const answer = u.kind === 'outcome';
     out.push({
@@ -310,7 +281,7 @@ function markHeld(zones: Zone[]): void {
  * WORKING reads Worked at once; only the moves wait, and then happen in one frame.
  */
 export function turnZones(view: TurnView, isStreaming: boolean, hold: boolean = isStreaming, continued = false): Zone[] {
-  const units = withWhatWasSaid(view.units);
+  const units = markSaidForCards(view.units);
   const hasCalls = units.some((u) => u.kind === 'process' && u.steps.length > 0);
   const zones: Zone[] = [];
 
@@ -334,7 +305,7 @@ export function turnZones(view: TurnView, isStreaming: boolean, hold: boolean = 
   // waiting for the user after it, in a turn that did not stop.
   let resultOrdinal: number | null = null;
   if (hasCalls && !hold && !stopped && !continued) {
-    const first = units.find((u): u is Extract<LaidUnit, { kind: 'outcome' }> => u.kind === 'outcome');
+    const first = units.find((u): u is Extract<LaidUnit, { kind: 'outcome' }> => u.kind === 'outcome' && !u.forCard);
     const waits = first && units.some((u) => u.kind === 'interrupt' && u.index > first.index && isUnanswered(u.block));
     if (first && !waits) resultOrdinal = first.textOrdinal;
   }
@@ -454,7 +425,7 @@ function pipelineZones(units: LaidUnit[], view: TurnView, hasCalls: boolean, isS
     // The answer goes outside the stages once the plan is through (or the turn ended);
     // while a stage may still follow, text the agent writes stays in the stage it
     // follows, so it never moves out and back in mid-stream.
-    if (u.kind === 'outcome') {
+    if (u.kind === 'outcome' && !u.forCard) {
       const planDone = !!current && current.status !== 'running' && (plan.length === 0 || plan[plan.length - 1] === current.stage);
       if (!current || planDone || !hold) { flushHeld(); out.push(...layOut([u], hasCalls, resultOrdinal, false)); continue; }
     }

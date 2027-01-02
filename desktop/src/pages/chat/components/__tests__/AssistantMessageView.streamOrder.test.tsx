@@ -98,7 +98,7 @@ function checkStream(blocks: ContentBlock[], settleEvery = 3): string[] {
   return bad;
 }
 
-type Step = 'th' | 'tx' | 'call' | 'q' | 'mk';
+type Step = 'th' | 'tx' | 'call' | 'q' | 'perm' | 'mk';
 function turnOf(steps: Step[], lastCallOpen: boolean): ContentBlock[] {
   const out: ContentBlock[] = [];
   steps.forEach((s, i) => {
@@ -108,6 +108,8 @@ function turnOf(steps: Step[], lastCallOpen: boolean): ContentBlock[] {
     else if (s === 'q') out.push({ type: 'ask_user_question', toolUseId: `q${i}`,
       questions: [{ question: `${m} which way?`, header: 'Q', options: [{ label: 'a' }], multiSelect: false }],
       answers: { [`${m} which way?`]: 'a' } } as unknown as ContentBlock);
+    else if (s === 'perm') out.push({ type: 'cmd_permission_request', requestId: `p${i}`, toolName: 'Bash', reason: 'r',
+      toolInput: { command: `run ${m}`, description: 'what it is for' }, decision: 'approve' } as unknown as ContentBlock);
     else if (s === 'mk') {
       // a call that writes a product: its result, then the backend's turn_product
       // block (session-products design §3.1) — a first-level row after the work
@@ -136,7 +138,7 @@ describe('stream order', () => {
 
   it('a random turn reads in stream order at every frame, settled, reconciled and in history', () => {
     fc.assert(fc.property(
-      fc.array(fc.constantFrom<Step>('th', 'tx', 'call', 'call', 'q', 'mk'), { minLength: 2, maxLength: 12 }),
+      fc.array(fc.constantFrom<Step>('th', 'tx', 'call', 'call', 'q', 'perm', 'mk'), { minLength: 2, maxLength: 12 }),
       fc.boolean(),
       fc.integer({ min: 1, max: 4 }),
       (steps, open, every) => {
@@ -153,6 +155,11 @@ describe('stream order', () => {
     // found by the property above: [call, tx, th] — the note settled with no work, so
     // the thought that arrived under it showed already folded
     expect(checkStream(turnOf(['call', 'tx', 'th'], false)).join(' ; ')).toBe('');
+  });
+
+  it('regression: what was said for a card is on the first level, and the call after it stays after it', () => {
+    // found by the property above: the text before the question was moved below the call
+    for (const card of ['q', 'perm'] as const) expect(checkStream(turnOf(['call', 'tx', 'call', card, 'th'], false), 2).join(' ; ')).toBe('');
   });
 
   it('identical calls that merge into ×N keep their place in the stream', () => {
