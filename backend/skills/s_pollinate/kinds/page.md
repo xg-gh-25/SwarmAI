@@ -23,14 +23,7 @@ unit with id `main`. `cut` gives `out/page.png` and the HTML.
 
 A report is read and a dashboard is operated: put the conclusion, or the most urgent thing,
 first and use a layout people know; neither has to look unique (the design canon § 1,
-INSTRUCTIONS.md). Start from a template in `templates/html-report/` (all use `base.css`):
-
-| Template | Best for |
-|---|---|
-| `report.html` | an overview: key numbers, trends, sections |
-| `scorecard.html` | cards with ratings, an assessment |
-| `comparison.html` | options side by side ("A vs B", "对比") |
-| `base.css` only | a structure that fits none of the above |
+INSTRUCTIONS.md). Lay it out from its conclusion; there is no template to start from.
 
 - Width: a reading width of 1200–1440 px; set `--size` to match.
 - Numbers come from the sources or the project knowledge, with their unit and date. An
