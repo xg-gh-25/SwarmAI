@@ -18,7 +18,7 @@ Parts of these files are derived from
 
 - **License:** MIT
 - **Source:** https://github.com/zarazhangrui/frontend-slides (v2.1.0, retrieved 2026-07-02)
-- **Files:** design-judgment.md (§ 6, what a model reaches for by itself),
+- **Files:** design-judgment.md (§ 4, what a model reaches for by itself),
   slide_bold_previews/*.md (per-template preview cards)
 
 The preview cards in `slide_bold_previews/` catalog templates from

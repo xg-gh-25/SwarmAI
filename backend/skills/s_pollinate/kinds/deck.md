@@ -8,23 +8,16 @@ per slide, and on request a `deck.pptx`.
 "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/work.py" init --dir D --kind deck --title T --style <system id> --size 1920x1080
 ```
 
-## Pick the idea and its design system
-
-The person chooses between **three ideas**, not three skins. Each idea says in one sentence how
-this deck makes its point and how its slides are organised (the answer first, then the evidence;
-one comparison carried through; a route in stages; one day, hour by hour). The three differ in
-that structure: the same slides in the same order with other colours are one idea. Each comes
-with the one design system that suits it and that system's picture. The pick is part of the
-brief's one question (cards/brief.md, INSTRUCTIONS.md § 8 "Ask at most once"), never a second
-round.
+## Pick a design system
 
 `templates/html-deck/systems/` holds 34 design systems. Each `systems/<id>/design.md` has the
 system's Theme CSS (its palette, font stacks and type scale as CSS variables, plus a few
 signature classes), its font links (§ Loading) and the design itself in prose: palette, type
-roles, layouts, do's and don'ts. It has no ready-made slides; you write those.
+roles, layouts, do's and don'ts. It has no ready-made slides; you write those. There are too
+many to list, so recommend three and show them as pictures. The pick is part of the brief's one
+question (cards/brief.md, INSTRUCTIONS.md § 8 "Ask at most once"), never a second round:
 
-1. Write the three ideas: one sentence each, and the order of the slides in one line.
-2. Map the brief to the recommender's values and run it (`--lang zh` when the brief is
+1. Map the brief to the recommender's values and run it (`--lang zh` when the brief is
    Chinese: the thumbnails then carry a line of Chinese in each system's own Chinese face):
    ```
    "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/recommend_systems.py" --audience <a> --outcome <o> --context <c> --tone <t> --top 3 --offset 0 [--lang zh] --json
@@ -34,25 +27,21 @@ roles, layouts, do's and don'ts. It has no ready-made slides; you write those.
    - context: `meeting`, `email`, `social_media`, `search_learn`, `commute`, `analysis`
    - tone: `serious`, `professional`, `playful`, `bold`, `elegant`, `technical`, `warm`,
      `dramatic`, `quiet`, `creative`
-3. Give each idea the result that suits it, one system per idea. When none of the three suits
-   an idea, look at the next batch (`--offset 3`).
-4. For each idea show its sentence, its slide order, `![<slug>](<thumbnail_url>)` (use the
-   `thumbnail_url` field as it is) and one line on why that system suits it. A fresh workspace
-   has no thumbnails yet: then the results say `thumbnail_missing: true` with
-   `thumbnail_url: null`, and the output's `make_thumbnails` is the command that draws exactly
-   those. Run it once, then run the recommender again.
-5. **When the brief has questions to ask**, the three ideas go in that one message, with
-   the questions; the person's answer picks the idea and its system. **When the brief has nothing
-   to ask** (the person gave the audience, the formats and the look, as 「风格简洁专业」 does),
-   do not stop: take the first idea, say so, and name the other two with their pictures in the
-   same message as what you decided, so the person can pick another one. Either way
-   there is no second question. A later "use the orange one" is an ordinary change of system (with
-   no version cut yet, switch the Theme CSS in `src/shared.css` and cut again); a later "take the
-   second idea" changes the slides too.
-6. "Show more" → other systems for the same ideas: the same command with the next `--offset` you
-   have not shown, then 3 further each time (the order is stable, so batches never repeat). "See
-   all" → batches of 6. Neither is a question you ask.
-7. Load only the chosen system's `design.md`.
+2. For each result, show `![<slug>](<thumbnail_url>)` (use the `thumbnail_url` field as it
+   is), its tagline and one line on why it fits. A fresh workspace has no thumbnails yet: then
+   the results say `thumbnail_missing: true` with `thumbnail_url: null`, and the output's
+   `make_thumbnails` is the command that draws exactly those. Run it once, then run the
+   recommender again.
+3. **When the brief has questions to ask**, the three pictures go in that one message, with
+   the questions; the person's answer picks the system too. **When the brief has nothing to
+   ask** (the person gave the audience, the formats and the look, as 「风格简洁专业」 does),
+   do not stop to ask for a style: take the first result, say so, and show the three pictures
+   in the same message as what you decided, so the person can name another one. Either way
+   there is no second question; a later "use the orange one" is an ordinary change (with no
+   version cut yet, switch the Theme CSS in `src/shared.css` and cut again).
+4. "Show more" → the same command with `--offset 3`, then 6, 9 … (the order is stable, so
+   batches never repeat). "See all" → batches of 6. Neither is a question you ask.
+5. Load only the chosen system's `design.md`.
 
 A reference deck the person names overrides the gallery: match it (§ Reference deck).
 

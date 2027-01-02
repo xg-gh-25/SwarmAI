@@ -10,7 +10,7 @@ product's design rules; other guides point here and keep only what their own for
 The most common failure is to show every signal because the data is there. People read such a
 page as broken even when every number on it is right (Aesthetic-Usability).
 
-Idea and structure come before style. A new colour or typeface on the same filter bar and the
+Structure comes before style. A new colour or typeface on the same filter bar and the
 same three columns of cards is the same page. A product's own design system and the brief in
 the person's words rank above this file.
 
@@ -25,46 +25,14 @@ screens belongs in that project's knowledge:
 
 | Kind | For example | It is good when |
 |---|---|---|
-| **Persuade** | product page, launch page, poster, a deck's cover and key slides | its idea and its main picture belong to this subject and no other (§ 3) |
+| **Persuade** | product page, launch page, poster, a deck's cover and key slides | its main picture and its structure say what this subject is |
 | **Operate** | tool, dashboard, list, settings | it follows the layouts people already know, and the most urgent thing is the most visible. It does not try to be unique |
 | **Read** | report, document, proposal | the conclusion comes first and the thread is clear. It does not try to be unique |
 
 Judge each page by its own kind: a deck's cover persuades, its table of results is read. When
 unsure, ask what the person does there: acts on it → operate; reads to understand → read.
 
-## 2. Four lines before the style
-
-Only for a new work or a whole redo. Write them before any colour, typeface or layout:
-
-1. **Who it is for**, and what they come to decide, do or believe.
-2. **What they see first.**
-3. **The idea, in one sentence.**
-4. **How the information is organised** (by day, by urgency, as one comparison, as a route).
-
-A change to a page that exists starts from the product's own page and keeps its elements
-(check 7 d): no four lines. A small edit writes nothing.
-
-- **An idea may be plain.** A way to organise the information is an idea: "it moves forward day
-  by day", "the late boat is the biggest thing on the page". It need not be a metaphor or an
-  illustration. Take the device away in your mind: if the information gets clearer, it was
-  overdone and the page had become a prop.
-- **Directions differ in how the information is organised**, not in colours and fonts. Three
-  skins of one layout are one direction. Show each as a real first screen with the real
-  content, never as a card with style names, file paths and notes on it.
-- **From a reference take the mechanism, never the look.** The mechanism is how it orders,
-  navigates or draws its data; the look is its colours, type, shapes and illustration. Write
-  the mechanism in one sentence that someone who never saw the original could not use to
-  redraw it. (A work the person asks you to match is another job: match it.)
-
-## 3. The swap test (persuade only)
-
-Cover the words, also those on cards and labels (an empty card is only a box), and put a
-product of another trade in this page's place. If the composition and the pictures would still
-serve unchanged, it is a template: go back to lines 3 and 4. A colour or a typeface alone never
-makes a page belong to its subject. Never run this on an operate or read page: following a
-known layout is what makes those good.
-
-## 4. The checks before you show it
+## 2. The checks before you show it
 
 1. **Does every element earn its place?** Start from the 2-4 decisions the person makes here,
    not from the fields the data has. For each tile, number and badge ask "which decision does
@@ -87,7 +55,7 @@ known layout is what makes those good.
    space first, then a background or a soft shadow, a border last; one boundary per decision,
    not one per field. If a container is louder than its content, strip it. Keep ink that carries
    a comparison (a reference line, an icon with a meaning), and the main picture of a persuade
-   page: it is the idea. To compare N parts draw small charts on one shared scale. (Tufte;
+   page. To compare N parts draw small charts on one shared scale. (Tufte;
    Refactoring UI; Apple: deference; common region)
 4. **Exactly one thing stands out: the answer.** When every tile is bold and boxed, nothing
    does (Von Restorff). Build the order with weight and colour, not only size: the verdict
@@ -101,8 +69,8 @@ known layout is what makes those good.
    broken-looking page usually needs space, not another box: start with too much and take away.
    Work in this order: content, line length (about 50em; do not fill the screen just because it
    is there), type, space, softer contrast (body #555, headings #333, still readable), one
-   accent, pictures and identity last. On a persuade page the main picture belongs to the idea,
-   so it is decided in the four lines. Take sizes from a fixed scale (4/8/12/16/24 px, three
+   accent, pictures and identity last. On a persuade page choose the
+   main picture first. Take sizes from a fixed scale (4/8/12/16/24 px, three
    shadows), never by eye. (4 Minutes; Refactoring UI)
 6. **Budget the space before you touch the CSS; never tune one padding at a time.** Space inside
    a group must be smaller than space between groups, or the grouping reads wrong (proximity).
@@ -126,12 +94,12 @@ known layout is what makes those good.
    where it is, or named to the person as moved or gone. A request for a better feel moves
    nothing: offer a new structure apart from it.
    (e) Before you show a page or a mockup, give its screenshots to the
-   `ux` expert (s_expert-review); a persuade page also goes to `content-visual`. They have not
-   read your intent, so they see whether the page says it. You cannot: this list, read by the
+   `ux` expert (s_expert-review). It has not read your intent, so it sees whether the page
+   says it. You cannot: this list, read by the
    author who then looked at hundreds of screenshots, still let a page of same-looking rows
    through.
 
-## 5. Signs that you are going wrong, and how to measure
+## 3. Signs that you are going wrong, and how to measure
 
 - **A data dump.** You are listing signals as equal tiles, or keeping a diagnostics block on
   every row "because we have the data". Ask "which decision?" and put the rest behind a click.
@@ -156,7 +124,7 @@ known layout is what makes those good.
   filling the width needs height that is not there, lay the figure out again (stacked bands → an
   L-shape).
 
-## 6. What a model reaches for by itself
+## 4. What a model reaches for by itself
 
 Defaults to notice, not bans: a brief can earn any of them. If you chose one and the brief does
 not say why, you did not choose it.
@@ -173,11 +141,15 @@ not say why, you did not choose it.
   are not a sequence.
 - **Decoration:** stock-style people and spot illustrations, 3-D isometric scenes, frosted glass
   with no function, a coloured bar down the left of every card, emoji as icons. A simple shape
-  that carries the idea beats all of them.
+  that carries the content beats all of them.
 - **Motion:** every section fades up, every card lifts. One deliberate moment says more.
-- **Sameness:** the light or dark you used last time, and three versions of one safe look.
+- **Sameness:** the light or dark you used last time, and three versions of one safe look. Show
+  each direction as a real first screen with the real content, never as a card with style names
+  and file paths on it.
+- **Copying a reference's look.** Take how it orders, navigates or draws its data, not its
+  colours, type and shapes (unless the person asked you to match it).
 
-## 7. Surfaces: read the one you are building
+## 5. Surfaces: read the one you are building
 
 `data/design-surfaces.md` holds one short pattern per surface (who landed on it, why, what must
 hold, what goes wrong). Read only the section you need:

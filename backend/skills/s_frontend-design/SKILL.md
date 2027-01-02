@@ -1,6 +1,6 @@
 ---
 name: frontend-design
-description: "Build production-grade frontend UIs: the idea and the structure first, then the style, with current web patterns. TRIGGER: \"build a landing page\", \"create a website\", \"design a UI\", \"frontend prototype\". NOT FOR: reviewing an existing design."
+description: "Build production-grade frontend UIs with one design guide and current web patterns. TRIGGER: \"build a landing page\", \"create a website\", \"design a UI\", \"frontend prototype\". NOT FOR: reviewing an existing design."
 version: 2.2.0
 tier: lazy
 ---
@@ -10,8 +10,8 @@ tier: lazy
 
 ## Before any layout
 
-Read `data/design-judgment.md`: which kind of page it is (persuade, operate or read), the four
-lines to write before the style, and the checks before you show it.
+Read `data/design-judgment.md`: which kind of page it is (persuade, operate or read), and the
+checks before you show it.
 
 ## Before writing HTML, CSS or client-side JS for a UI pattern
 

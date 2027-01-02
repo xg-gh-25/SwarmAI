@@ -16,14 +16,9 @@ A poster is one HTML page rendered to PNG, for a feed or a phone screen. The sou
 
 Details per platform (sections, text size, padding): `references/platform-adaptive.md`.
 
-## Two variants, two ideas
+## Two variants, two directions
 
-A poster persuades. The first time, make **two variants**, so the person can choose. They differ
-in the **idea and the structure**, not only in the colour direction. Before either, write the
-four lines of the design canon (`$SKILL_DIR/../s_frontend-design/data/design-judgment.md`
-§ 2; on the quick path in your reply, else in `brief.md`): who it is for is shared, and each
-variant gets its own first thing to see, its own idea in one sentence and its own way of
-organising the information. Then run the canon's swap test (§ 3) on each.
+The first time, make **two variants** in two design directions, so the person can choose.
 Each variant is its own work, side by side: `<dir>-a/` and `<dir>-b/`.
 
 ```
@@ -31,9 +26,9 @@ Each variant is its own work, side by side: `<dir>-a/` and `<dir>-b/`.
 ```
 
 Directions live in `brand/directions/` (D1 Obsidian, D2 Paper, D3 Ink, D4 Neon, D5 Morandi).
-Give each idea the one direction that suits it: the person's wish first, then each file's
-`content_triggers` (strong 3, moderate 2, weak 1); D1 if nothing fits. Two ideas may share a
-direction. After the person picks, revise only that work.
+Pick by the person's wish first, then by each file's `content_triggers` (strong 3, moderate
+2, weak 1; the top two win); D1 if nothing fits. After the person picks, revise only that
+work.
 
 ## Write the source
 
@@ -59,7 +54,7 @@ most:
   700 px wide.
 - **Vary the cards.** Never the same card style twice in a row (the direction's `card_styles`).
 - **Limits.** The few that break a poster on a phone are in `brand/poster_design_system.md`
-  § Limits. What makes a design look generic is in the design canon § 6.
+  § Limits. What makes a design look generic is in the design canon § 4.
 - **Brand.** Every configured signature element is on the poster: footer (mark, name,
   tagline, link text, QR) and the watermark at the bottom right. QR at most 120 px:
   `dark_on_light` on D2, D3, D5 and `light_on_dark` on D1, D4. Copy the QR image into

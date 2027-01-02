@@ -1,7 +1,7 @@
 # Frontend Design
 
-Create production-ready frontend interfaces: the right idea and structure first, then a style
-that serves them. By default the output is one self-contained HTML file that works in a browser.
+Create production-ready frontend interfaces: the right structure first, then a style
+that serves it. By default the output is one self-contained HTML file that works in a browser.
 
 ## Pinned upstream guidance
 
@@ -52,25 +52,19 @@ capability, search the guides, then read the ones that match:
 ## Design judgment
 
 `data/design-judgment.md` is the one home of the design rules. Read it before you lay out
-anything: the three kinds of page (persuade, operate, read), the four lines before the style,
-the swap test for a persuade page, the checks before you show it, how to measure text and
+anything: the three kinds of page (persuade, operate, read), the checks before you show it, how to measure text and
 SVGs, and the looks a model falls into by itself. For a named surface (chat, canvas, command
-palette, app frame, knowledge view, agent panel, whiteboard) its § 7 names the section of
+palette, app frame, knowledge view, agent panel, whiteboard) its § 5 names the section of
 `data/design-surfaces.md` to read.
 
 ## Workflow
 
-### Step 1: The four lines
+### Step 1: The brief
 
-A change to a page that exists starts from that page and keeps its elements (check 7 d); a
-small edit writes nothing. Both go to Step 3.
+A change to a page that exists starts from that page and keeps its elements (check 7 d); it goes
+to Step 3.
 
-For a new work or a whole redo, write the four lines of `data/design-judgment.md` § 2: who it
-is for and what they come for, what they see first, the idea in one sentence, how the
-information is organised. Say which kind of page it is. When you offer several directions,
-each has its own way of organising the information.
-
-Then settle what the request leaves open, and say what you assumed:
+For a new work, say which kind of page it is (`data/design-judgment.md` § 1). Then settle what the request leaves open, and say what you assumed:
 
 | Dimension | Question | Default |
 |-----------|----------|---------|
@@ -80,10 +74,10 @@ Then settle what the request leaves open, and say what you assumed:
 | **Responsive** | Mobile-first? Desktop-only? Both? | Both |
 | **Tech constraints** | Single HTML? React? Tailwind? | Single HTML + inline CSS/JS |
 
-### Step 2: Style, from the idea
+### Step 2: Style
 
 A repository's own design system or the brand the person gave decides; use its tokens and
-components. Where neither does, choose from the idea and the subject, and write down:
+components. Where neither does, choose from the subject and the audience, and write down:
 
 - **Type:** one family or two that are clearly different, and the scale h1 > h2 > h3 > body >
   caption. Google Fonts CDN or a system stack.
@@ -91,7 +85,7 @@ components. Where neither does, choose from the idea and the subject, and write 
 - **Layout:** the grid the information asks for, the breakpoints (mobile 375px, tablet 768px,
   desktop 1200px), and what the eye hits first.
 
-Then read `data/design-judgment.md` § 6 against the plan: a choice the brief does not explain is
+Then read `data/design-judgment.md` § 4 against the plan: a choice the brief does not explain is
 a default, not a choice.
 
 ### Step 3: Build
@@ -149,13 +143,13 @@ Keep JavaScript minimal. CSS-first for all animations and transitions.
 
 ### Step 6: Check, have it looked at, deliver
 
-- [ ] The checks of `data/design-judgment.md` § 4, on screenshots; on a persuade page also the swap test (§ 3)
+- [ ] The checks of `data/design-judgment.md` § 2, on screenshots
 - [ ] Test in browser (open file or `"$SWARM_BACKEND_BIN" py -m http.server`), also at mobile width
 - [ ] Verify all links and interactions work
 - [ ] Optimize any large images
 - [ ] Remove placeholder/lorem ipsum content
-- [ ] Give the screenshots of a new or redone page to the `ux` expert; for a **persuade** page also
-      to `content-visual`, saying it is one (both through `s_expert-review`). Fix each finding or
+- [ ] Give the screenshots of a new or redone page to the `ux` expert
+      (through `s_expert-review`). Fix each finding or
       answer it in one line, then deliver
 
 ---
@@ -181,7 +175,7 @@ Keep JavaScript minimal. CSS-first for all animations and transitions.
 
 | Problem | Solution |
 |---------|----------|
-| Design looks generic | Go back to Step 1: change the idea and how the information is organised, not the colours |
+| Design looks generic | Change how the information is organised, not the colours |
 | Too much JavaScript | Refactor to CSS transitions/animations first |
 | Mobile layout broken | Start mobile-first, add desktop overrides |
 | Fonts not loading | Check CDN URL, add `font-display: swap` |

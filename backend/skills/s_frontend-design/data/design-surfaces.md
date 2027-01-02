@@ -1,6 +1,6 @@
 # Design surfaces
 
-Read on demand, from the table in `design-judgment.md` § 7: only the section of the surface
+Read on demand, from the table in `design-judgment.md` § 5: only the section of the surface
 you are building. `design-judgment.md` says how to lay out a dense card; this file says what
 shape a surface takes, and the foundation layer (F1-F8) how the parts beneath it are built.
 

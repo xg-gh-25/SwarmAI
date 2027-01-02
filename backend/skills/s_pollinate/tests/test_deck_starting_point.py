@@ -215,7 +215,7 @@ def test_viewport_base_is_the_start_of_shared_css():
 
 def test_kind_page_promises_what_design_md_holds():
     kind = _read(KIND)
-    para = kind[kind.index("## Pick the idea and its design system"):kind.index("2. Map the brief")]
+    para = kind[kind.index("## Pick a design system"):kind.index("1. Map the brief")]
     assert "Theme CSS" in para and "§ Loading" in para
     assert "font link, theme CSS and layouts" not in kind
     for slug in SYSTEMS:
@@ -435,19 +435,18 @@ def test_cards_row_sizes_to_its_content():
 
 
 def test_gallery_rides_in_the_one_ask():
-    """kinds/deck.md's three ideas and the brief's "ask at most once" agree: the pick rides in the
+    """kinds/deck.md's gallery and the brief's "ask at most once" agree: the pick rides in the
     brief's one message, or is decided and shown when there is nothing to ask; never a second
     question."""
     kind = _read(KIND)
-    sec = kind[kind.index("## Pick the idea and its design system"):kind.index("## Write the source")]
+    sec = kind[kind.index("## Pick a design system"):kind.index("## Write the source")]
     flat = " ".join(sec.split())
     assert "Ask at most once" in flat and "never a second round" in flat
-    assert "take the first idea" in flat and "no second question" in flat
+    assert "take the first result" in flat and "no second question" in flat
     for stale in ("When the person picks", "ask after each batch", "If the person does not want to choose"):
         assert stale not in flat, stale
     brief = " ".join(_read(SKILL / "cards" / "brief.md").split())
     assert "Ask the person **once**" in brief and "the one message of step 2" in brief
-    assert "(kinds/deck.md § Pick the idea and its design system)" in brief
     rules = " ".join(_read(SKILL / "INSTRUCTIONS.md").split())
     assert "**Ask at most once.**" in rules
 

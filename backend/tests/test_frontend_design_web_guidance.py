@@ -7,7 +7,7 @@ Questions this answers:
   - Does no printed text tell the agent to run the npm package (the guides' own
     cross-references name ``npx -y modern-web-guidance@latest retrieve``)?
   - Does every guide id INSTRUCTIONS.md cites exist?
-  - Does every section the design guide's index (design-judgment.md § 7) sends the reader to
+  - Does every section the design guide's index (design-judgment.md § 5) sends the reader to
     exist in design-surfaces.md, and is no section left out of the index?
   - Does retrieve fail loud on an unknown id instead of printing nothing?
   - Is no listed guide hidden by .gitignore (the root planning-note rule once hid
@@ -118,7 +118,7 @@ def test_list_names_every_guide_once():
 def test_the_surface_index_and_the_surfaces_file_name_the_same_sections():
     judgment = (SKILL / "data" / "design-judgment.md").read_text(encoding="utf-8")
     surfaces = (SKILL / "data" / "design-surfaces.md").read_text(encoding="utf-8")
-    index = judgment[judgment.index("## 7. Surfaces"):]
+    index = judgment[judgment.index("## 5. Surfaces"):]
     heads = re.findall(r"^### (Surface \d|Cross-surface|The frontier|F\d)", surfaces, re.M)
     assert len(heads) == len(set(heads)) == 17
     for h in heads:

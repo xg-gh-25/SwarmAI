@@ -14,11 +14,9 @@ adding one fails CI (`scripts/sync-version.sh check`). Installers and full notes
 
 ### Changed
 
-- Designs start from the idea and the structure. Before a new page, deck or poster, SwarmAI writes
-  who it is for, what they see first, the idea in one sentence and how the information is
-  organised; the directions it offers differ in structure, not only in colours and fonts. Tools,
-  dashboards and reports follow the layouts people know. A poster's small text is now readable
-  (18 px and up), and a poster has one alignment chosen for its content.
+- The design rules are one guide. Tools, dashboards and reports follow the layouts people know,
+  with the most urgent thing or the conclusion first. A poster's small text is now readable (18 px
+  and up), and a poster has one alignment chosen for its content.
 
 ### Removed
 

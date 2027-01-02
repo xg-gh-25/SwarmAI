@@ -13,7 +13,7 @@ You manage only the two ends:
 
 The middle (how you write the HTML, how you lay out a slide) is your craft. The general design
 rules are in one place, the **design canon**: `$SKILL_DIR/../s_frontend-design/data/design-judgment.md`
-(the kinds of page, the four lines before the style, the swap test, the checks). Read it before
+(the kinds of page, the checks, the looks a model falls into). Read it before
 you lay out a new work. The kind page adds only what its format needs.
 
 ## 1. Route by intent
@@ -41,7 +41,7 @@ yourself and say them in the delivery paragraph. Then:
 1. `work.py init --dir D --kind poster --title T --size 1080x1440` (for a post: `--kind copy`
    and no `--size`). The first time a poster is two works, `D-a` and `D-b` (kinds/poster.md):
    do each step for both.
-2. Write `src/index.html` (poster; its four lines first) or `src/copy.md` (copy), following the kind page.
+2. Write `src/index.html` (poster) or `src/copy.md` (copy), following the kind page.
 3. `work.py cut --dir D`. Fix what fails in `src/`, cut again, deliver (cards/deliver.md).
 
 The quick path still makes a work, so the next "change the title" is a normal revise.
