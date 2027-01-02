@@ -9,9 +9,9 @@ id is its file name without ``.md``.
     web_guidance.py retrieve <id>[,<id>...]           whole guides, separated by a rule line
     web_guidance.py list                              every id, by category (JSON)
 
-Search is BM25 (this skill's ``core.BM25``) over each guide's id, title and headings,
-weighted three times, and its whole text. A result names the guide whole (id, title,
-category, length) and gives its first paragraph; ``retrieve`` prints the guide uncut.
+Search is BM25 over each guide's id, title and headings, weighted three times, and its
+whole text. A result names the guide whole (id, title, category, length) and gives its
+first paragraph; ``retrieve`` prints the guide uncut.
 
 The guides point to each other with the upstream command
 ``npx -y modern-web-guidance@latest retrieve "<id>"``. Every text this script prints
@@ -21,10 +21,11 @@ cross-reference never fetches and runs the npm package.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import re
 import sys
+from collections import defaultdict
+from math import log
 from pathlib import Path
 
 GUIDES = Path(__file__).resolve().parent.parent / "data" / "modern-web-guidance" / "guides"
@@ -37,14 +38,67 @@ def _local(text: str) -> str:
     return _UPSTREAM_CMD.sub(r"web_guidance.py \1", text)
 
 
-def _bm25():
-    # The sibling core.py, loaded by path: a plain ``import core`` could resolve to the
-    # backend's own ``core`` package when this runs inside the backend binary.
-    spec = importlib.util.spec_from_file_location(
-        "_frontend_design_core", Path(__file__).resolve().parent / "core.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.BM25()
+# From UI UX Pro Max (MIT; data/ATTRIBUTION.md).
+class BM25:
+    """BM25 ranking algorithm for text search"""
+
+    def __init__(self, k1=1.5, b=0.75):
+        self.k1 = k1
+        self.b = b
+        self.corpus = []
+        self.doc_lengths = []
+        self.avgdl = 0
+        self.idf = {}
+        self.doc_freqs = defaultdict(int)
+        self.N = 0
+
+    def tokenize(self, text):
+        """Lowercase, split, remove punctuation, filter short words"""
+        text = re.sub(r'[^\w\s]', ' ', str(text).lower())
+        return [w for w in text.split() if len(w) > 2]
+
+    def fit(self, documents):
+        """Build BM25 index from documents"""
+        self.corpus = [self.tokenize(doc) for doc in documents]
+        self.N = len(self.corpus)
+        if self.N == 0:
+            return
+        self.doc_lengths = [len(doc) for doc in self.corpus]
+        self.avgdl = sum(self.doc_lengths) / self.N
+
+        for doc in self.corpus:
+            seen = set()
+            for word in doc:
+                if word not in seen:
+                    self.doc_freqs[word] += 1
+                    seen.add(word)
+
+        for word, freq in self.doc_freqs.items():
+            self.idf[word] = log((self.N - freq + 0.5) / (freq + 0.5) + 1)
+
+    def score(self, query):
+        """Score all documents against query"""
+        query_tokens = self.tokenize(query)
+        scores = []
+
+        for idx, doc in enumerate(self.corpus):
+            score = 0
+            doc_len = self.doc_lengths[idx]
+            term_freqs = defaultdict(int)
+            for word in doc:
+                term_freqs[word] += 1
+
+            for token in query_tokens:
+                if token in self.idf:
+                    tf = term_freqs[token]
+                    idf = self.idf[token]
+                    numerator = tf * (self.k1 + 1)
+                    denominator = tf + self.k1 * (1 - self.b + self.b * doc_len / self.avgdl)
+                    score += idf * numerator / denominator
+
+            scores.append((idx, score))
+
+        return sorted(scores, key=lambda x: x[1], reverse=True)
 
 
 def _summary(lines: list[str]) -> str:
@@ -92,7 +146,7 @@ def load() -> list[dict]:
 
 def search(query: str, top: int = TOP) -> list[dict]:
     guides = load()
-    bm25 = _bm25()
+    bm25 = BM25()
     bm25.fit([g["index"] for g in guides])
     ranked = [(i, s) for i, s in bm25.score(query) if s > 0][:top]
     return [{k: guides[i][k] for k in ("id", "title", "category", "chars", "summary")}
@@ -138,4 +192,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # the guides hold characters (→, ✓) that a redirected Windows stdout (cp1252) cannot print
+    sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())

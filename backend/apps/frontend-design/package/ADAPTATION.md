@@ -3,9 +3,9 @@
 Source: `anthropics/skills@dbd4588f9e1033efb41dad4bef2f7947c8993d44`
 
 The original `frontend-design` Skill is retained verbatim in `upstream/SKILL.md`.
-SwarmAI already had a richer `s_frontend-design` Skill with a design database,
-scripts and product-specific output conventions, so this package does not register
-a duplicate Skill name.
+SwarmAI already had a richer `s_frontend-design` Skill with its own design judgment,
+pinned web guides and product-specific output conventions, so this package does not
+register a duplicate Skill name.
 
 The existing SwarmAI Skill incorporates the upstream emphasis on deliberate,
 subject-specific typography, color, motion and composition. Repository instructions

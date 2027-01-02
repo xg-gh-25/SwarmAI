@@ -8,7 +8,7 @@ visibility: public
 ---
 
 # Content Visual Review
-<!-- version: 2026-11-25 -->
+<!-- version: 2027-01-02 -->
 
 Scope: a rendered visual work (deck, poster, long page or report) before it is handed to
 the person. Called by the content engine's review step or by a native review, as the
@@ -36,7 +36,8 @@ The caller names the work directory. Read these (paths are inside the work direc
   and a reference work when the person named one.
 
 When the images are missing, say so as your first finding and review what measure.json
-alone shows.
+alone shows. A page built in code comes as screenshots only: judge those, and say nothing
+about the missing numbers.
 
 ## What to check
 
@@ -57,6 +58,17 @@ These come from the design-judgment rules of the frontend design skill
    that only fill space make the slide look busy. Separate with space.
 5. **Hierarchy before polish.** Title, then the main point, then the support: weight and
    colour build it, not only size.
+6. **The swap test, for persuade work only.** First say which kind the page is:
+   *persuade* (a product or launch page, a poster, a deck's cover and key slides), *operate* (a
+   tool, dashboard, list, settings) or *read* (a report, document, proposal, a data slide).
+   Operate and read pages are meant to follow the layouts people know: for them this check is
+   passed, always. For a persuade page, cover the words in your mind, also those on cards,
+   labels and buttons: an empty card is only a box, whatever its fields said. Put a product of
+   another trade there. If the composition and the pictures would still serve unchanged, it is
+   a template: report it at MEDIUM at most, and name what would have to belong to this subject.
+   It passes when the main picture, or the way the information is laid out, could only be about
+   this subject. A colour or a typeface alone is not enough, and a plain page whose layout
+   follows its subject passes. A matter of taste is not a finding.
 
 ### B. The craft table (from the person's own complaints)
 Use measure.json for each; name the slide and the measured value.
@@ -92,7 +104,8 @@ id in one finding. A finding that says only "looks off" is not usable.
 - HIGH: text that cannot be read (too small, overflow, overlap, cut off), a missing image,
   content outside the safe area, a slide where the main point cannot be found.
 - MEDIUM: a broken grouping, misalignment, a wrapped one-line title, too much text, a
-  slide that is clearly too empty or too cramped, a drift from the named reference.
+  slide that is clearly too empty or too cramped, a drift from the named reference, a
+  persuade page that fails the swap test (never higher).
 - LOW: small inconsistencies between slides.
 
 ## Anti-rationalization

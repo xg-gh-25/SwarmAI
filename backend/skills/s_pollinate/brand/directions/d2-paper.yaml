@@ -36,7 +36,7 @@ typography:
 visual_elements:
   - "Diffused box-shadow (0 24px 60px -20px rgba(0,0,0,0.08))"
   - "Thin hairline borders (0.5px, border color)"
-  - "Generous whitespace (section spacing 120px+)"
+  - "Generous whitespace (72px between sections, the most a phone allows)"
   - "NO decorative elements — content IS the decoration"
   - "Coral accent only for CTAs and key emphasis"
 
@@ -47,7 +47,7 @@ card_styles:
   3: "Subtle surface — bg-surface background, no border"
   4: "Coral accent line — thin top-border accent"
   5: "Pull number — oversized stat in text-muted"
-  6: "Centered statement — single sentence, large type"
+  6: "Statement — single sentence, large type"
 
 # ─── Content Affinity ─────────────────────────────────────
 content_triggers:

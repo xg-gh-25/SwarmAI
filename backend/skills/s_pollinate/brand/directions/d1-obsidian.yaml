@@ -36,14 +36,14 @@ typography:
 visual_elements:
   - "Radial gold glow behind hero text (accent-glow, 200px radius)"
   - "Geometric ring/orb decorations (accent at 8% opacity)"
-  - "Gold left-border (3px) for pullquotes"
+  - "Gold-tinted block (accent-dim) for pullquotes"
 
 # ─── Card Variety (6 styles, never consecutive repeat) ─────
 card_styles:
-  1: "Full dramatic — gold left-border on body"
+  1: "Full dramatic — large statement on the gold glow"
   2: "Visual accent — abstract geometric (rings/orbs)"
   3: "Contained card — border + 16px radius + watermark"
-  4: "Centered manifesto — minimal, text-only"
+  4: "Manifesto — minimal, text-only"
   5: "Pullquote — gold-tinted quote block"
   6: "Finale — elevated bg + geometric accent"
 

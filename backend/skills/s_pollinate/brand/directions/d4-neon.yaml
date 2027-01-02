@@ -37,7 +37,7 @@ typography:
 visual_elements:
   - "4px cut corners (clip-path: polygon — top-right and bottom-left)"
   - "Neon border glow (box-shadow: accent-glow on cards)"
-  - "HUD-style decorative codes (monospace, text-muted, 12px)"
+  - "HUD-style decorative codes (monospace, text-muted, 18px)"
   - "Scan line overlay (horizontal lines, 2% opacity)"
   - "Grid dot background (8px spacing, 3% opacity)"
   - "80/15/5 color ratio rule enforced across all elements"

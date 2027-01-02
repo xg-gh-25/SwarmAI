@@ -11,7 +11,10 @@ You manage only the two ends:
 - **The back end is checks, review and delivery.** Cut a version, review it (at most 2
   rounds), and hand it over in a form the person can copy (cards/cut.md, cards/deliver.md).
 
-The middle (how you write the HTML, how you lay out a slide) is your craft. Use the kind page.
+The middle (how you write the HTML, how you lay out a slide) is your craft. The general design
+rules are in one place, the **design canon**: `$SKILL_DIR/../s_frontend-design/data/design-judgment.md`
+(the kinds of page, the four lines before the style, the swap test, the checks). Read it before
+you lay out a new work. The kind page adds only what its format needs.
 
 ## 1. Route by intent
 
@@ -36,8 +39,9 @@ make an HTML deck; if they give a .pptx template, use it at export (kinds/deck.m
 yourself and say them in the delivery paragraph. Then:
 
 1. `work.py init --dir D --kind poster --title T --size 1080x1440` (for a post: `--kind copy`
-   and no `--size`).
-2. Write `src/index.html` (poster) or `src/copy.md` (copy), following the kind page.
+   and no `--size`). The first time a poster is two works, `D-a` and `D-b` (kinds/poster.md):
+   do each step for both.
+2. Write `src/index.html` (poster; its four lines first) or `src/copy.md` (copy), following the kind page.
 3. `work.py cut --dir D`. Fix what fails in `src/`, cut again, deliver (cards/deliver.md).
 
 The quick path still makes a work, so the next "change the title" is a normal revise.
@@ -297,7 +301,7 @@ CATALOG.md). Spawn only the ones the version needs, in parallel, with the Agent 
 | Expert | Use it when | Give it |
 |---|---|---|
 | `content-accuracy` | the content states facts, numbers, names or claims | the source text, the sources and project knowledge it may look up; an approximate number must not become an exact one |
-| `content-visual` | anything was rendered | `review/` contact sheet and frames, `measure.json`, the kind page; it judges against s_frontend-design's design-judgment and the checks above |
+| `content-visual` | anything was rendered | `review/` contact sheet and frames, `measure.json`, the kind page; it judges against the design canon and the checks above |
 | `content-copy` | there is text for an audience or a platform | the copy, the audience, the platforms |
 
 Name the expert's prompt file by the path in the catalog. Treat each finding as a lead:

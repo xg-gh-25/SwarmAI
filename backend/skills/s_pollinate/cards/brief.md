@@ -38,11 +38,26 @@ Write the answers to `<work>/brief.md` (next to `work.json`, not in `src/`), in 
 the six answers, the sources (paths or links), and "decided for you: …". Read it again
 before each version.
 
-## 4. Pick the look
+## 4. Write the four lines
 
-- deck: pick a design system (kinds/deck.md § Pick a design system). Its three pictures go in
-  the one message of step 2, or, with nothing to ask, you take the first and show them there.
-- poster: pick two directions (kinds/poster.md).
+For a deck, a poster or a page, before you pick a look, add the four lines of the design canon
+to `brief.md` (`$SKILL_DIR/../s_frontend-design/data/design-judgment.md` § 2, which
+says what makes a good one). Questions 1 to 3 already hold most of the first:
+
+1. **Who it is for**, and what they come to decide, do or believe.
+2. **What they see first.**
+3. **The idea, in one sentence.** A plain way to organise the information is an idea.
+4. **How the information is organised.**
+
+A deck's cover and key slides and a poster persuade; a report is read; a dashboard is operated.
+Several directions differ in lines 3 and 4, never only in colours and fonts.
+
+## 5. Pick the look
+
+- deck: three ideas, each with its design system and picture (kinds/deck.md § Pick the idea and
+  its design system). They go in the one message of step 2, or, with nothing to ask, you take
+  the first and name the other two there.
+- poster: two ideas, each with its direction (kinds/poster.md).
 - page, copy: see their kind pages.
 
 Then `work.py init` and write the source.

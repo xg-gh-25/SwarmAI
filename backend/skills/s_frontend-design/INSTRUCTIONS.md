@@ -1,6 +1,7 @@
 # Frontend Design
 
-Create high-quality, production-ready frontend interfaces that are visually striking and functionally complete. Every output should be a self-contained HTML file that works in a browser.
+Create production-ready frontend interfaces: the right idea and structure first, then a style
+that serves them. By default the output is one self-contained HTML file that works in a browser.
 
 ## Pinned upstream guidance
 
@@ -48,146 +49,50 @@ capability, search the guides, then read the ones that match:
 - **Disclose:** when a guide shaped the code, say which (`<id>`) and the pitfall it
   avoided, in one line each, when you deliver.
 
-## Design Intelligence Database
+## Design judgment
 
-This skill includes a searchable design knowledge base (UI styles, color palettes, font pairings, industry reasoning rules, UX guidelines, chart types). Use it to make informed design decisions.
-
-### Scripts & Entry Points
-
-All scripts are in the `scripts/` directory relative to this skill. Run from the skill directory.
-
-| Script | Purpose | Usage |
-|--------|---------|-------|
-| `search.py` | BM25 search across all design databases | `"$SWARM_BACKEND_BIN" py scripts/search.py "<query>" [--domain <d>]` |
-| `search.py --design-system` | Generate complete design system recommendation | `"$SWARM_BACKEND_BIN" py scripts/search.py "<query>" --design-system -p "ProjectName"` |
-
-**Search domains:** `style`, `color`, `chart`, `landing`, `product`, `ux`, `typography`
-
-**Examples:**
-```bash
-# Generate a full design system for a product type
-"$SWARM_BACKEND_BIN" py scripts/search.py "beauty spa wellness" --design-system -p "Serenity Spa" -f markdown
-
-# Search for a specific style
-"$SWARM_BACKEND_BIN" py scripts/search.py "glassmorphism" --domain style
-
-# Find typography pairings
-"$SWARM_BACKEND_BIN" py scripts/search.py "elegant serif" --domain typography
-
-# Get industry-specific color palette
-"$SWARM_BACKEND_BIN" py scripts/search.py "fintech banking" --domain color
-
-# Check UX guidelines
-"$SWARM_BACKEND_BIN" py scripts/search.py "touch target accessibility" --domain ux
-```
-
-### Data Files
-
-| File | Content |
-|------|---------|
-| `data/ui-reasoning.csv` | Industry-specific rules: style, color mood, typography, effects, anti-patterns per product type |
-| `data/styles.csv` | UI styles with keywords, colors, effects, performance, accessibility, CSS variables |
-| `data/colors.csv` | Full color systems (primary, secondary, accent, background, muted, border, destructive, ring) |
-| `data/typography.csv` | Font pairings with Google Fonts URLs, CSS imports, Tailwind config |
-| `data/ux-guidelines.csv` | Do/Don't rules with code examples, severity, platform specificity |
-| `data/landing.csv` | Landing page patterns with section order, CTA placement, conversion strategy |
-| `data/products.csv` | Product type → style + color + layout recommendations |
-| `data/charts.csv` | Chart type selection by data type with accessibility notes |
-| `data/anti_slop.md` | Anti-AI-slop rules: banned patterns (fonts/colors/layouts/decoration) + positive counter-rules. Read before any deck/landing generation. |
-| `data/design-judgment.md` | **The info-density + surface-pattern judgment skeleton.** The pre-ship checklist (does every element earn its place / erase redundant + non-data ink / one thing stands out / compared-to-what / drawn for the person and the number it grows to, looked at by someone else) distilled from Laws of UX + Refactoring UI + Tufte + Apple HIG, PLUS 7 surface patterns (chat / artifact-canvas / command-palette / nav-shell / knowledge / agent-panel / whiteboard) with invariants + anti-patterns. **Read BEFORE laying out any info-dense card / dashboard / detail panel / gallery, or before designing a named surface.** |
-
-## Design Philosophy
-
-### Avoid Generic AI Aesthetics
-
-The biggest risk with AI-generated UI is looking like every other AI-generated UI. Before writing code:
-
-1. **Run the Design System Generator** -- `"$SWARM_BACKEND_BIN" py scripts/search.py "<product description>" --design-system -p "Name"` to get industry-specific recommendations
-2. **Follow anti-patterns** -- the database tells you what NOT to do for each industry
-3. **Read `data/anti_slop.md`** -- the anti-AI-slop checklist: banned fonts (Inter/Roboto/Arial as display, over-converged Space Grotesk), banned colors (generic indigo `#6366f1`, purple-on-white gradients), banned layouts (all-centered, identical card grids, cookie-cutter dashboards), banned decoration (realistic illustrations, gratuitous glassmorphism) — plus the positive counter-rules (distinctive type, cohesive palette with dominant+accent, atmospheric layered backgrounds).
-4. **Read `data/design-judgment.md` BEFORE laying out any info-dense surface** — a card, dashboard, detail panel, gallery, report, or a named surface (chat / canvas / palette / nav / agent-panel). It is the density skeleton (the pre-ship checklist) + the 7 surface-pattern references. The single most common failure of a capable builder is "surface every signal" → a data-dump that reads as broken even when every number is correct; this file is the antidote. The tell you need it: you're about to render a grid of equal-weight tiles or a per-row diagnostics block "because we have the data."
-
-### Aesthetic Directions
-
-Here are the most common starting points from the style database:
-
-| Direction | Characteristics | Good For |
-|-----------|----------------|----------|
-| **Brutalist** | Raw, bold typography, stark contrast, visible grid | Developer tools, manifestos, statements |
-| **Glassmorphism** | Frosted panels, transparency, gradients, blur | Dashboards, SaaS landing pages |
-| **Neo-Retro** | CRT effects, monospace fonts, terminal vibes | Tech/hacker audience, dev blogs |
-| **Editorial** | Magazine-quality type hierarchy, generous whitespace | Content-heavy pages, portfolios |
-| **Maximalist** | Dense, layered, animated, information-rich | Data dashboards, creative portfolios |
-| **Minimal Swiss** | Grid-based, Helvetica/system fonts, restrained color | Corporate, B2B, documentation |
-| **Organic** | Soft shapes, nature palette, fluid animations | Wellness, creative, lifestyle brands |
-| **Dark Premium** | Rich blacks, luminous accents, elegant typography | Luxury, fintech, premium products |
-| **Playful** | Rounded shapes, bright colors, micro-interactions | Consumer apps, onboarding, kids |
-| **Cinematic** | Large hero images, minimal text, dramatic lighting | Product launches, storytelling |
-
-For every style with CSS variables, implementation checklists, and AI prompt keywords, search the database:
-```bash
-"$SWARM_BACKEND_BIN" py scripts/search.py "<your style>" --domain style
-```
+`data/design-judgment.md` is the one home of the design rules. Read it before you lay out
+anything: the three kinds of page (persuade, operate, read), the four lines before the style,
+the swap test for a persuade page, the checks before you show it, how to measure text and
+SVGs, and the looks a model falls into by itself. For a named surface (chat, canvas, command
+palette, app frame, knowledge view, agent panel, whiteboard) its § 7 names the section of
+`data/design-surfaces.md` to read.
 
 ## Workflow
 
-### Step 1: Understand the Brief
+### Step 1: The four lines
 
-Extract from the user's request:
+A change to a page that exists starts from that page and keeps its elements (check 7 d); a
+small edit writes nothing. Both go to Step 3.
+
+For a new work or a whole redo, write the four lines of `data/design-judgment.md` § 2: who it
+is for and what they come for, what they see first, the idea in one sentence, how the
+information is organised. Say which kind of page it is. When you offer several directions,
+each has its own way of organising the information.
+
+Then settle what the request leaves open, and say what you assumed:
 
 | Dimension | Question | Default |
 |-----------|----------|---------|
-| **Purpose** | What is this page for? | Landing page |
 | **Page for** | Who comes to it, and which two to four questions do they come to answer? (In a task sent to a Hive: `--page-for`) | Ask, or say what you assumed |
-| **Audience** | Who will see this? | General |
-| **Tone** | Professional, playful, bold, minimal? | Match audience |
-| **Content** | What sections/content are needed? | Infer from purpose |
-| **Interactions** | Any animations, forms, dynamic behavior? | Subtle animations |
+| **Content** | What real content is there? | Infer from the purpose; never lorem ipsum |
+| **Interactions** | Any animations, forms, dynamic behavior? | Only what the page needs |
 | **Responsive** | Mobile-first? Desktop-only? Both? | Both |
 | **Tech constraints** | Single HTML? React? Tailwind? | Single HTML + inline CSS/JS |
 
-### Step 2: Generate Design System
+### Step 2: Style, from the idea
 
-Run the design system generator (a repository's own design system stays authoritative):
+A repository's own design system or the brand the person gave decides; use its tokens and
+components. Where neither does, choose from the idea and the subject, and write down:
 
-```bash
-"$SWARM_BACKEND_BIN" py scripts/search.py "<product description keywords>" --design-system -p "ProjectName" -f markdown
-```
+- **Type:** one family or two that are clearly different, and the scale h1 > h2 > h3 > body >
+  caption. Google Fonts CDN or a system stack.
+- **Colour roles:** primary, secondary, accent, background, surface, text, muted.
+- **Layout:** the grid the information asks for, the breakpoints (mobile 375px, tablet 768px,
+  desktop 1200px), and what the eye hits first.
 
-This outputs: **pattern** (page structure + CTA placement), **style** (with effects and CSS keywords), **colors** (full semantic palette with CSS variables), **typography** (heading + body fonts with Google Fonts URL), **key effects**, **anti-patterns to avoid**, and a **pre-delivery checklist**.
-
-Use the output to populate Step 2 decisions. If the user specifies a style preference, search that style directly:
-```bash
-"$SWARM_BACKEND_BIN" py scripts/search.py "glassmorphism" --domain style
-```
-
-**If the design system generator is unavailable** (e.g., Python not accessible), fall back to the manual definitions below.
-
-### Step 2 (Fallback): Design Before Coding
-
-Before writing any code, define:
-
-**Typography:**
-- Primary font (headings) -- avoid default sans-serif
-- Body font -- optimize for readability
-- Use Google Fonts CDN or system font stacks
-- Define a clear hierarchy: h1 > h2 > h3 > body > caption
-
-**Color System:**
-```
-Primary:    {dominant brand color}
-Secondary:  {supporting color}
-Accent:     {call-to-action, highlights}
-Background: {page background}
-Surface:    {card/panel backgrounds}
-Text:       {primary text color}
-Muted:      {secondary text, captions}
-```
-
-**Layout:**
-- Define the grid (12-col, asymmetric, masonry, etc.)
-- Plan responsive breakpoints (mobile: 375px, tablet: 768px, desktop: 1200px)
-- Identify the visual hierarchy -- what does the eye hit first?
+Then read `data/design-judgment.md` § 6 against the plan: a choice the brief does not explain is
+a default, not a choice.
 
 ### Step 3: Build
 
@@ -242,52 +147,16 @@ Keep JavaScript minimal. CSS-first for all animations and transitions.
 - [ ] `aria-label` on interactive elements without visible text
 - [ ] `<html lang="...">` set correctly
 
-### Step 6: Polish & Deliver
+### Step 6: Check, have it looked at, deliver
 
-Before delivering:
-- [ ] Test in browser (open file or `"$SWARM_BACKEND_BIN" py -m http.server`)
-- [ ] Check mobile responsive (browser dev tools)
+- [ ] The checks of `data/design-judgment.md` § 4, on screenshots; on a persuade page also the swap test (§ 3)
+- [ ] Test in browser (open file or `"$SWARM_BACKEND_BIN" py -m http.server`), also at mobile width
 - [ ] Verify all links and interactions work
 - [ ] Optimize any large images
 - [ ] Remove placeholder/lorem ipsum content
-
----
-
-## Component Patterns
-
-### Hero Section
-```
-[Full-width hero]
-  - Compelling headline (5-8 words)
-  - Supporting subtext (1-2 sentences)
-  - Primary CTA button
-  - Optional: background image/gradient, floating elements, subtle animation
-```
-
-### Feature Grid
-```
-[3-4 column grid at desktop, stacks on mobile]
-  - Icon or illustration
-  - Feature name (2-3 words)
-  - Description (1-2 sentences)
-```
-
-### Social Proof
-```
-[Testimonials or logos]
-  - Avatar + name + role
-  - Quote (2-3 sentences max)
-  - Or: logo strip with grayscale filter
-```
-
-### Pricing Table
-```
-[2-3 tier comparison]
-  - Tier name + price
-  - Feature list with check/cross
-  - Highlighted "recommended" tier
-  - CTA per tier
-```
+- [ ] Give the screenshots of a new or redone page to the `ux` expert; for a **persuade** page also
+      to `content-visual`, saying it is one (both through `s_expert-review`). Fix each finding or
+      answer it in one line, then deliver
 
 ---
 
@@ -312,10 +181,11 @@ Before delivering:
 
 | Problem | Solution |
 |---------|----------|
-| Design looks generic | Go back to Step 2, pick a bolder aesthetic direction |
+| Design looks generic | Go back to Step 1: change the idea and how the information is organised, not the colours |
 | Too much JavaScript | Refactor to CSS transitions/animations first |
 | Mobile layout broken | Start mobile-first, add desktop overrides |
 | Fonts not loading | Check CDN URL, add `font-display: swap` |
+| A negative `clamp()` has no effect | `-clamp(…)` is dropped without an error; write `calc(-1 * clamp(…))` |
 | Performance issues | Lazy-load images, minimize DOM nodes, use CSS `contain` |
 | User wants React/Vue | Scaffold with Vite: `npm create vite@latest` |
 

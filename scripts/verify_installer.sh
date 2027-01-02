@@ -578,7 +578,7 @@ fi
 # every skill's declared python-deps import, and a real skill script runs from the deployed skills
 # ---------------------------------------------------------------------------
 PY_LABEL="$LABEL.py"; PYS_LABEL="$LABEL.pys"
-SKILL_SCRIPT="$RT/_internal/skills/s_frontend-design/scripts/search.py"
+SKILL_SCRIPT="$RT/_internal/skills/s_frontend-design/scripts/web_guidance.py"
 if [ "$DEPLOYED" = 1 ]; then
     PY_OUT="$WORK/py.out"; PYS_OUT="$WORK/pys.out"
     # the declared list is read from the DEPLOYED skills with the same helper the build uses,
@@ -586,7 +586,7 @@ if [ "$DEPLOYED" = 1 ]; then
     start_job "$PY_LABEL" "$PY_OUT" "$RT/${BIN##*/}" py -c \
         "import sys, importlib; from scripts.skill_python_deps import bundled_imports; mods = ['json.tool', 'http.server', 'csv', 'sqlite3', 'xml.dom.minidom', 'email.mime.text'] + bundled_imports(sys.argv[1]); [importlib.import_module(m) for m in mods]; print('py-imports-ok', len(mods))" \
         "$RT/_internal/skills" >/dev/null 2>&1
-    start_job "$PYS_LABEL" "$PYS_OUT" "$RT/${BIN##*/}" py "$SKILL_SCRIPT" "fintech banking" --domain color >/dev/null 2>&1
+    start_job "$PYS_LABEL" "$PYS_OUT" "$RT/${BIN##*/}" py "$SKILL_SCRIPT" search "light dismiss dialog" >/dev/null 2>&1
     c1=""; c2=""
     for _ in $(seq 1 60); do
         c1="$(job_exit_code "$PY_LABEL")"; c2="$(job_exit_code "$PYS_LABEL")"

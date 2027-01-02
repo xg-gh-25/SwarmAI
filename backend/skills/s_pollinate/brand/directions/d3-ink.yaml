@@ -46,7 +46,7 @@ card_styles:
   3: "Vertical phrase — short Chinese text rotated 90deg"
   4: "Quote card — large serif quote, attribution below"
   5: "Ink wash — subtle SVG background texture"
-  6: "Statement — single centered line, maximum weight"
+  6: "Statement — single line, maximum weight"
 
 # ─── Content Affinity ─────────────────────────────────────
 content_triggers:

@@ -55,10 +55,10 @@ visual_elements:
 card_styles:
   1: "Gradient card — Morandi palette, 32px radius, soft shadow"
   2: "Frosted badge — white at 80%, blur(8px), pill shape"
-  3: "Two-tone — accent-secondary left bar, body right"
-  4: "Quote float — large italic text, centered, no container"
+  3: "Two-tone — accent-secondary tint on the upper third, body below"
+  4: "Quote float — large italic text, no container"
   5: "Stacked pills — key points as pill-shaped badges"
-  6: "Full bleed gradient — edge-to-edge Morandi, white text"
+  6: "Full bleed gradient — edge-to-edge Morandi, text in text-primary"
 
 # ─── Content Affinity ─────────────────────────────────────
 content_triggers:

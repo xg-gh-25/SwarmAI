@@ -21,6 +21,7 @@ Read the diff, then pick from CATALOG.md:
 | A hot path or large data | `performance` |
 | Background jobs, retries, timeouts, logging, failure recovery | `operational` |
 | A page or a mockup, new or laid out anew (before you show it to anyone), or a UI interaction | `ux` |
+| The same, when the page persuades (a product or launch page, not a tool or a report) | `ux` and `content-visual` |
 | A tiny change or docs only | usually nobody |
 
 A content work (a deck, poster, long page or report, or platform copy; usually from the
@@ -94,7 +95,8 @@ the snapshot). Instead give: the work directory, its source file (`src/deck.html
 `<section data-slide-id=...>` per slide, `src/index.html` or `src/copy.md`), the brief
 (audience, platform, language), the sources the work cites and the person's own words on
 the subject; for `content-visual` also the `review/` images (contact sheet and full-size
-frames) and the version's `measure.json` and `checks.json`. Ask for findings with
+frames) and the version's `measure.json` and `checks.json` (a page built in code has neither:
+give its screenshots and say so), and whether the work persuades, is operated or is read. Ask for findings with
 severity, the slide id (or `main`, or the copy section), the exact text or measured value
 (it stands in for the command), and what is wrong, in the same two lists. When you record
 the review (step 4), give the git repository that holds the work as `"repo"` (no snapshot),

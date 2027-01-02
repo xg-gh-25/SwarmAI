@@ -1,20 +1,17 @@
 ---
 name: frontend-design
-description: "Build production-grade frontend UIs with a design database (styles, palettes, fonts, industry rules). TRIGGER: \"build a landing page\", \"create a website\", \"design a UI\", \"frontend prototype\". NOT FOR: reviewing an existing design."
-version: 2.0.0
+description: "Build production-grade frontend UIs: the idea and the structure first, then the style, with current web patterns. TRIGGER: \"build a landing page\", \"create a website\", \"design a UI\", \"frontend prototype\". NOT FOR: reviewing an existing design."
+version: 2.2.0
 tier: lazy
 ---
 # Frontend Design
 
 > This skill loads full instructions on activation. Read INSTRUCTIONS.md before proceeding.
 
-## Design system generator
+## Before any layout
 
-Run the design system generator to get industry-specific style, color, typography, and anti-pattern recommendations:
-
-```bash
-"$SWARM_BACKEND_BIN" py scripts/search.py "<product description>" --design-system -p "ProjectName" -f markdown
-```
+Read `data/design-judgment.md`: which kind of page it is (persuade, operate or read), the four
+lines to write before the style, and the checks before you show it.
 
 ## Before writing HTML, CSS or client-side JS for a UI pattern
 

@@ -578,6 +578,8 @@ obvious story, read logs LAST. A stale comment is legibility decay, not evidence
   file of both languages, beside the keys it belongs with; a new component gets its own
   `ui/<Component>.json` in both. Nothing to register: `locales/index.ts` loads every file. Code
   reads `t('ui.ChatPage.key')`; a test or tool reads `en` / `zh` from `i18n/locales`
+- **A chat turn** (work groups, tool strips, the Agents panel, the pipeline inside the turn, the
+  ending, spacing): `docs/design/agent-panel-surface.md`
 
 ### Nav visual system (Left Nav, overlays, Workspace)
 

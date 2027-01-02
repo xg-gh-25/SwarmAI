@@ -12,6 +12,18 @@ adding one fails CI (`scripts/sync-version.sh check`). Installers and full notes
   the real state first and answers in plain words: what is done, what waits on you, and what it
   recommends. Work you asked for that it can still do itself, it goes on with.
 
+### Changed
+
+- Designs start from the idea and the structure. Before a new page, deck or poster, SwarmAI writes
+  who it is for, what they see first, the idea in one sentence and how the information is
+  organised; the directions it offers differ in structure, not only in colours and fonts. Tools,
+  dashboards and reports follow the layouts people know. A poster's small text is now readable
+  (18 px and up), and a poster has one alignment chosen for its content.
+
+### Removed
+
+- The style, colour and font database of the frontend design skill, and its recommender.
+
 ## [2.11.0] - 2026-12-30
 
 [Full notes](docs/releases/v2.11.0.md).

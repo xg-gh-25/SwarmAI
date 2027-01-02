@@ -15,13 +15,15 @@ unit with id `main`. `cut` gives `out/page.png` and the HTML.
 - 1080 wide. Height at most 8000 px (feeds may cut longer images).
 - At most 6 sections. Number them (1/6, 2/6 …) so the reader knows where they are.
 - Each section makes sense alone, so a screenshot of it still works.
-- Use the poster rules for tokens, centering, spacing, type and brand (kinds/poster.md).
+- Use the poster rules for tokens, alignment, spacing, type and brand (kinds/poster.md).
 - Section spacing may be more generous than a poster (up to 96 px), because the reader
   scrolls a long way.
 
 ## Report
 
-Start from a template in `templates/html-report/` (all use `base.css`):
+A report is read and a dashboard is operated: put the conclusion, or the most urgent thing,
+first and use a layout people know; neither has to look unique (the design canon § 1,
+INSTRUCTIONS.md). Start from a template in `templates/html-report/` (all use `base.css`):
 
 | Template | Best for |
 |---|---|

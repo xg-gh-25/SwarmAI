@@ -7,6 +7,8 @@ Questions this answers:
   - Does no printed text tell the agent to run the npm package (the guides' own
     cross-references name ``npx -y modern-web-guidance@latest retrieve``)?
   - Does every guide id INSTRUCTIONS.md cites exist?
+  - Does every section the design guide's index (design-judgment.md § 7) sends the reader to
+    exist in design-surfaces.md, and is no section left out of the index?
   - Does retrieve fail loud on an unknown id instead of printing nothing?
   - Is no listed guide hidden by .gitignore (the root planning-note rule once hid
     guides/ui-components/progress.md, so a clean checkout lacked it), while the
@@ -111,3 +113,14 @@ def test_list_names_every_guide_once():
     listed = [i for ids in web.listing().values() for i in ids]
     assert len(listed) == len(set(listed)) == len(web.load())
     json.dumps(web.listing())
+
+
+def test_the_surface_index_and_the_surfaces_file_name_the_same_sections():
+    judgment = (SKILL / "data" / "design-judgment.md").read_text(encoding="utf-8")
+    surfaces = (SKILL / "data" / "design-surfaces.md").read_text(encoding="utf-8")
+    index = judgment[judgment.index("## 7. Surfaces"):]
+    heads = re.findall(r"^### (Surface \d|Cross-surface|The frontier|F\d)", surfaces, re.M)
+    assert len(heads) == len(set(heads)) == 17
+    for h in heads:
+        assert h in index or (h[0] == "F" and "F1-F8" in index), h
+    assert set(re.findall(r"Surface \d", index)) <= set(heads)

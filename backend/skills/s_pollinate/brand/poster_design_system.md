@@ -19,7 +19,7 @@ Every poster MUST map to exactly ONE named direction. Never mix directions.
 2. Content-type heuristic (see each file's `content_triggers`)
 3. Default: D1 (Obsidian) if unclear
 
-**Output rule: ALWAYS produce 2 direction variants.** Pick the 2 most fitting directions for the content. User selects which to publish. This gives creative choice without overwhelming options. Example: a philosophy piece → D3 (Ink) + D5 (Morandi) as choices.
+**Output rule: ALWAYS produce 2 variants, with two different ideas and structures** (`kinds/poster.md` § Two variants). Each idea takes the direction that suits it. Example: a piece on slow work → one sentence that fills the page in D3 (Ink), and one day told hour by hour in D5 (Morandi).
 
 **How to apply:** Load the direction's `css_snippet` into the poster's `:root` block. ALL colors/fonts reference semantic tokens (`var(--accent)`, `var(--text-primary)`, etc.). Never hardcode hex values in poster HTML.
 
@@ -27,22 +27,23 @@ Every poster MUST map to exactly ONE named direction. Never mix directions.
 
 ## Typography Scale (Chinese + English Mixed)
 
-Based on heti CLReq + tailwindcss-typography. **All sizes computed for 1080px canvas width.**
+Based on heti CLReq + tailwindcss-typography. **All sizes computed for 1080px canvas width.** The hero and body size of a platform are set in `references/platform-adaptive.md`; that table decides.
 
 | Role | Size | Line-height | Weight | Font | Letter-spacing |
 |------|------|-------------|--------|------|---------------|
-| Hero headline | 52-56px | 1.3 | 600-700 | PingFang SC | 0 |
+| Hero headline | the platform table (48-72px) | 1.3 | 600-700 | PingFang SC | 0 |
 | Section headline | 40-44px | 1.35 | 600 | PingFang SC | 0 |
-| Body (Chinese) | 24px | 2.0-2.2 | 300 | PingFang SC | 0.02em |
-| Body (English) | 24px | 1.8 | 300 | Inter | 0 |
+| Body (Chinese) | the platform table, 24px or more | 2.0-2.2 | 300 | PingFang SC | 0.02em |
+| Body (English) | the platform table, 24px or more | 1.8 | 300 | Inter | 0 |
 | Highlight text | 24px | 2.0 | 400 | PingFang SC | 0 |
-| Eyebrow / label | 12-13px | 1.4 | 500-600 | SF Mono / Inter | 3-4px |
-| Caption / URL | 13-14px | 1.4 | 400 | SF Mono | 0.3px |
-| Tagline (EN) | 20-24px | 1.4 | 500-600 | Inter | 0.5px |
+| Eyebrow / label | 18-20px | 1.4 | 500-600 | SF Mono / Inter | 3-4px |
+| Caption / URL / watermark | 18-20px | 1.4 | 400 | SF Mono | 0.3px |
+| Tagline (EN) | 24px | 1.4 | 500-600 | Inter | 0.5px |
 
 **Rules:**
+- Smallest size: 18px for an eyebrow, label, caption, link or watermark, 24px for everything else (on a 1080px short side). `cut` fails anything below. Mark the small ones with `data-role="label"` or `data-role="caption"`; unmarked text may be judged as body text
 - Chinese body line-height: **2.0 minimum** (heti recommendation for readability)
-- Max reading width: 42em (~700px at 24px base) — never stretch text full-width
+- Max reading width: 700px, at every body size — never stretch text full-width
 - Paragraph indent: 0 (modern style, use spacing instead)
 - Auto-spacing between CJK/Latin (pangu.js principle): add 0.25em conceptual gap
 
@@ -74,8 +75,8 @@ Based on heti CLReq + tailwindcss-typography. **All sizes computed for 1080px ca
 
 1. **CJK-Latin spacing:** Add ~0.25em between Chinese and English/numbers (CSS `word-spacing` or post-processing)
 2. **Punctuation compression:** `font-feature-settings: "halt" 1` — CJK punctuation occupies half-width
-3. **Chinese paragraph justify:** `text-align: justify; text-justify: inter-ideograph` for body blocks
-4. **Reading width limit:** `max-width: 42em` (~700px at 24px) — mandatory, no exceptions
+3. **Chinese paragraph justify:** on a left-aligned poster, `text-align: justify; text-justify: inter-ideograph` for body blocks
+4. **Reading width limit:** `max-width: 700px` — mandatory, no exceptions
 5. **Line-height rules:** CJK body ≥ 2.0, Latin body ≥ 1.75, Headlines = 1.3
 
 ## Vertical Rhythm
@@ -100,13 +101,13 @@ Based on heti CLReq + tailwindcss-typography. **All sizes computed for 1080px ca
 | Element | Top padding | Bottom padding | Derived from | Note |
 |---------|-------------|----------------|-------------|------|
 | Hero header | 72px | 48px | 3× / 2× | First section has extra top breathing room |
-| Card section | 48px | 48px | 2× / 2× | Standard — keeps sections flowing |
-| Between sections | 0px | 0px | — | **NO extra divider space** — section padding IS the gap |
-| Footer | 48px | 48px | 2× / 2× | Same rhythm as content sections |
+| Card section | 24px | 48px | 1× / 2× | Standard — keeps sections flowing |
+| Between sections | 0px | 0px | — | **NO extra divider space** — section padding IS the gap (48px + 24px = 72px) |
+| Footer | 24px | 48px | 1× / 2× | Same rhythm as content sections |
 | Card internal (heading → body) | 24px | 0 | 1× | Tight internal coupling |
 | Eyebrow → heading | 12px | 0 | 0.5× | Near-attached |
 
-**Critical rule: total visible gap between two content blocks ≤ 72px.** Anything larger = user loses scroll context on mobile. If you need visual separation, use background color changes or subtle borders — not whitespace.
+**Critical rule: total visible gap between two content blocks ≤ 72px** (a story or a long image: up to the section spacing of its row in `references/platform-adaptive.md`). Anything larger = user loses scroll context on mobile. If you need visual separation, use background color changes or subtle borders — not whitespace.
 
 **Deleted pattern:** Explicit divider elements (vertical lines, dots) between sections are REMOVED in v2. They waste vertical space. Section transitions use **color contrast** instead:
 - Dark section → Light card = clear boundary without spacer
@@ -114,24 +115,16 @@ Based on heti CLReq + tailwindcss-typography. **All sizes computed for 1080px ca
 
 ## Alignment System
 
-**One rule: CENTER everything. No exceptions. No mixed alignment.**
+**One alignment per poster, chosen for its content.** A statement, a quote or a few words: centred. Steps, lists, a story or text to read: left. Every headline, body text and pullquote of the poster uses it; changing it from section to section looks broken on a narrow screen. What may differ on purpose: a code block or a bullet list (left) on a centred poster, and the signature on any poster (the footer block centred, the watermark at the bottom right).
 
-Long-form social posters are viewed on phones at 375px viewport width. Any left-bias creates dead space on the right. Mixed alignment (some sections centered, some left) looks chaotic.
+On a centred poster each container sits in the middle of the canvas (`margin: 0 auto`). A left-aligned poster has one column in the middle of the canvas and every block starts at its left edge; the text fills the column, so no empty strip is left at the right on a phone.
 
-| Element | Alignment | Max-width |
-|---------|-----------|-----------|
-| Card container | Center (margin: 0 auto) | 100% of poster width |
-| Eyebrow | Center | — |
-| Headline | Center | 800px |
-| Body text | **Center** | 700px (42em at 24px) |
-| Highlight / pullquote | Center | 700px |
-| Lists / principles | Center | 700px |
-| Tech grid | Center | 920px (full - 80px×2) |
-| Footer | Center | 920px |
-
-**v2 change: body text is CENTER-ALIGNED, not left-aligned.** The old exception ("body text within block is left-aligned") created visual inconsistency — headline centered, then body left, then next headline centered again. On a narrow poster this looks broken.
-
-**Exception:** Only code blocks and bullet lists MAY be left-aligned within their centered container. Everything else = center.
+| Element | Max-width |
+|---------|-----------|
+| Card container | 100% of poster width |
+| Headline | 800px |
+| Body text, highlight, pullquote, lists | 700px |
+| Tech grid, footer | 920px (full - 80px×2) |
 
 ## Semantic Token System (Direction-Driven)
 
@@ -158,14 +151,16 @@ For a 6-section poster, alternate card treatments to prevent monotony. Each dire
 
 | Position | Card Style | Visual Element | Purpose |
 |----------|-----------|----------------|---------|
-| 1 | Full dramatic | Accent left-border on body | Strong opening |
+| 1 | Full dramatic | Large statement on a glow or tinted surface | Strong opening |
 | 2 | Visual accent | Abstract geometric or texture | Visual break |
 | 3 | Contained card | Border + radius + subtle bg | Tactile variety |
-| 4 | Centered manifesto | Minimal, text-only | Breathing room |
+| 4 | Manifesto | Minimal, text-only | Breathing room |
 | 5 | Pullquote | Accent-tinted quote block | Emphasis shift |
 | 6 | Finale | Elevated bg + decorative accent | Strong close |
 
 **Never use the same card style twice consecutively.** Alternation creates page-turn energy.
+
+**No coloured bar down the left edge of a card or a quote**, in any direction. Set it apart with a tinted surface (`--accent-dim`), a thin line on top, or size.
 
 ---
 
@@ -182,9 +177,9 @@ For a 6-section poster, alternate card treatments to prevent monotony. Each dire
 
 ```html
 <!-- Always at the bottom-right of the last section -->
-<div style="padding: 24px 36px; text-align: right;">
-  <span style="
-    font-size: 13px;
+<div style="padding: 24px 60px 72px; text-align: right;">
+  <span data-role="caption" style="
+    font-size: 18px;
     font-weight: 500;
     color: var(--text-muted);
     font-family: 'Manrope', 'Inter', sans-serif;
@@ -197,7 +192,7 @@ For a 6-section poster, alternate card treatments to prevent monotony. Each dire
 | Property | Value | Rule |
 |----------|-------|------|
 | Position | Bottom-right, below last section | Never overlay content |
-| Font | Manrope / Inter, 13px, weight 500 | Matches en-display |
+| Font | Manrope / Inter, 18px, weight 500 | Matches en-display |
 | Color | `var(--text-muted)` at 60% opacity | Visible but unobtrusive |
 | Text | `signature.watermark`, verbatim | Never reword |
 | Exceptions | `branding: none` in user request | Only if user explicitly opts out |
@@ -206,9 +201,9 @@ For a 6-section poster, alternate card treatments to prevent monotony. Each dire
 
 | Property | Value | Rule |
 |----------|-------|------|
-| Link text | `signature.link_text`, monospace, `--text-muted` | Under the QR, or alone if no QR |
+| Link text | `signature.link_text`, monospace, 18px, `--text-muted` | Under the QR, or alone if no QR |
 | QR image | `signature.qr.dark_on_light` (D2, D3, D5) / `signature.qr.light_on_dark` (D1, D4) | Copy the file next to the HTML and reference it by its file name |
-| Size | 120px × 120px | Never larger (ban: QR > 120px) |
+| Size | 120px × 120px | Never larger |
 | Position | Centered in footer, above the link text | Part of CTA section |
 | Border-radius | 16px container | Soft corners |
 
@@ -220,13 +215,13 @@ only. The user makes their QR images (any QR tool); Pollinate does not generate 
 Every poster with ≥ 4 sections includes a footer section. Omit each line whose value is unset:
 
 ```html
-<section class="footer-section" style="padding: 120px 80px; text-align: center;">
+<section class="footer-section" style="padding: 24px 80px 48px; text-align: center;">
   <!-- Brand mark: signature.footer.mark -->
   <div style="font-size: 48px; margin-bottom: 24px;">{footer.mark}</div>
   <!-- signature.footer.name -->
   <div style="font-size: 40px; font-weight: 600; margin-bottom: 12px; color: var(--text-primary);">{footer.name}</div>
   <!-- signature.footer.tagline -->
-  <div style="font-size: 22px; font-weight: 500; color: var(--accent); margin-bottom: 48px; font-family: 'Manrope', 'Inter', sans-serif;">
+  <div style="font-size: 24px; font-weight: 500; color: var(--accent); margin-bottom: 48px; font-family: 'Manrope', 'Inter', sans-serif;">
     {footer.tagline}
   </div>
 
@@ -236,7 +231,7 @@ Every poster with ≥ 4 sections includes a footer section. Omit each line whose
        style="border-radius: 16px; margin: 24px auto; display: block;" />
 
   <!-- signature.link_text -->
-  <p style="font-size: 16px; color: var(--text-muted); font-family: 'SF Mono', monospace; letter-spacing: 0.5px;">
+  <p data-role="caption" style="font-size: 18px; color: var(--text-muted); font-family: 'SF Mono', monospace; letter-spacing: 0.5px;">
     {signature.link_text}
   </p>
 </section>
@@ -254,61 +249,15 @@ Every poster with ≥ 4 sections includes a footer section. Omit each line whose
 
 ---
 
-## Anti-Slop Quality Gate
+## Limits
 
-> "What you ban matters more than what you allow." — huashu-design philosophy
-> "Hard constraints stop the model from freestyling." — html-anything
+Only what can be measured or what breaks the poster on a phone. What makes a design look generic is not listed here: it is in the design canon (`../s_frontend-design/data/design-judgment.md` § 6), as defaults to notice.
 
-### Visual Ban List (BAN — regenerate if detected)
-
-**Colors:**
-- ❌ Purple gradient backgrounds (AI's #1 default aesthetic — always ban)
-- ❌ Rainbow gradient text
-- ❌ Pure `#000000` background (use direction's `--bg-deep` instead)
-- ❌ Pure `#FFFFFF` text on pure black (use direction's `--text-primary`)
-- ❌ Saturated neon colors on white background (eye-straining)
-- ❌ More than 2 hues in the same poster (direction controls the palette)
-
-**Typography:**
-- ❌ Inter used as Chinese headline font (Inter is for English display/body; Chinese headlines use PingFang SC or STSongti)
-- ❌ All-caps Chinese text (CJK has no uppercase concept — looks broken)
-- ❌ Comic Sans, Papyrus, or any novelty fonts
-- ❌ Font size < 18px for body/headline text (eyebrow/caption labels at 12-14px are acceptable per Typography Scale)
-- ❌ More than 3 font families in one poster
-- ❌ Letter-spacing > 0.5px on Chinese text (destroys character rhythm)
-
-**Layout:**
-- ❌ Left-border accent cards as primary repeating pattern (overused in AI output)
-- ❌ Centered emoji used as section icons (emoji is not iconography)
-- ❌ Generic SVG human illustrations (Undraw/Storyset style)
-- ❌ Drop shadow blur > 20px (dated "2018 card UI" aesthetic)
-- ❌ Mixed border-radius (some rounded, some square in same poster)
-- ❌ Cards touching poster edges without padding (minimum 48px margin)
-
-**Content:**
-- ❌ Stock photo backgrounds (never use photos as poster base)
-- ❌ QR code larger than 120px (QR should not dominate visual hierarchy)
-- ❌ More than 2 decorative elements per section
-- ❌ Decorative elements competing with text for attention
-- ❌ Watermark/logo larger than 48px height
-- ❌ More than 6 sections per poster (information overload)
-- ❌ Isometric 3D illustrations (AI-generated aesthetic, dated)
-- ❌ Glassmorphism card stacked on gradient background (overused 2023 trend)
-- ❌ The exact purple gradient `linear-gradient(135deg, #667eea, #764ba2)` (LLM default #1)
-- ❌ Rounded avatar circles in testimonial layouts (AI cargo-cult pattern)
-
-### Structural Ban List (BAN — always enforce)
-
-- ❌ Spacing that isn't a multiple of 24px (base unit rule)
-- ❌ Text running full canvas width without max-width constraint
-- ❌ Same card style used consecutively (must alternate)
-- ❌ Body line-height < 2.0 for Chinese (CJK readability minimum)
-- ❌ Section with > 3 key points (each screen = one core idea)
-- ❌ Headline longer than 12 Chinese characters (poster titles are SHORT)
-- ❌ English and Chinese mixed in same line without visual spacing
-- ❌ Gradient direction inconsistent across cards in same poster (pick one angle)
-- ❌ Text directly on gradient without surface/card container
-- ❌ Mixed alignment (some left, some center) in same poster
-- ❌ Headline > 56px (overwhelming on phone)
-- ❌ More than 3 opacity levels for text (100% / 70% / 40% only)
-- ❌ Direction mixing — using tokens from two different directions in one poster
+- **Too small:** text under 24px, or a label, caption, link or watermark under 18px (`cut` measures it)
+- **Too wide:** text without a max-width, or a card less than 48px from the poster's edge
+- **Too tight:** Chinese body line-height under 2.0
+- **Broken Chinese:** letter-spacing over 0.02em on Chinese text, or Chinese set in a Latin-only headline font
+- **Looks finished too early:** a gap between two blocks over the limit of § Section Spacing
+- **Too much:** more than 6 sections, or more than 3 key points in one
+- **Unreadable:** text on a gradient, a glow or a texture where its contrast falls under 4.5:1; put a surface under it
+- **Broken system:** a raw colour value in the body, tokens of two directions in one poster, more than 3 font families

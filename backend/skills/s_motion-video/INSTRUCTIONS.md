@@ -85,7 +85,8 @@ stays approximate ("上万" never becomes "9,325").
 The first line of `brief.md` is the film's title, `# <title>` (the title it is listed under in Pollinate; the
 storyboard's `title` is the same). Answer the six questions in `director.md` (audience, the one thing they must
 remember, the thesis as a judgement not a topic, why now, proof, what they do after). Choose writing method,
-mode, style, length, format, voice, music; mark each as *asked* or *decided by me*.
+mode, style, length, format, voice, music; mark each as *asked* or *decided by me*. Before the style, write the
+four lines of `$SKILL_DIR/../s_frontend-design/data/design-judgment.md` § 2; several directions differ in structure.
 
 As soon as `brief.md` is written, register the project folder as a Pollinate work, so the
 person sees the film on the Outputs page (Decks and videos) while it is being made (its stage, brief →
